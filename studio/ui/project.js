@@ -24,7 +24,7 @@ import {
 import { readCurrentTransform, syncPlatformTransforms } from './sync.js'
 import { hitTest, inspectorDto, layoutTree, painterBoxes, treeRows } from './inspector.js'
 import { rawFieldDefinition, sanitizeRawFieldValue } from '../gia/raw-fields.js'
-import { assignGuids } from '../gia/codec.js'
+import { assignGuids, restoreStoredAnimationLayer } from '../gia/codec.js'
 import { collectUsedGuids, nextFreeGuid } from '../gia/guid.js'
 import { migrateLayout } from './migrate-layout.js'
 import { ensureClientAssetIndices } from '../gia/asset-indices.js'
@@ -73,6 +73,7 @@ export function createProject(seed, { warnings = [] } = {}) {
     selectedId: seed.selectedId || base.selectedId,
     root: sanitizeNode(seed.root || base.root),
   }
+  walk(project.root, restoreStoredAnimationLayer)
   validateProjectReferences(project)
   ensureClientAssetIndices(project, { warnings })
   return project
@@ -417,6 +418,7 @@ function applyPatchMutating(project, op) {
       }
       if (node.kind === 'keyhint' && rawKey === 'keyHintField501') node.keyboardKeyCode = node.giaRaw[rawKey]
       if (node.kind === 'keyhint' && rawKey === 'keyHintField502') node.controllerKeyCode = node.giaRaw[rawKey]
+      if (node.kind === 'animation' && rawKey === 'effectSlot') node.animationId = node.giaRaw[rawKey]
       return project
     }
     if (key === 'syncAllDevices') {

@@ -113,10 +113,10 @@ export function createGiaRaw(kind, source = {}) {
     const value = Object.hasOwn(source || {}, definition.key) ? source[definition.key] : definition.defaultValue
     out[definition.key] = sanitizeRawFieldValue(definition, value)
   }
-  if (kind === 'reference') {
-    // Opaque wire payloads are internal preservation fields, never inspector
-    // properties or inferred template indices. Keep them across JSON reloads.
-    for (const key of ['templateRefSlotBase64', 'templateRefOuterBase64']) {
+  if (kind === 'reference' || kind === 'animation') {
+    // Internal preservation fields survive JSON reloads and stay out of the inspector.
+    const keys = kind === 'reference' ? ['templateRefSlotBase64', 'templateRefOuterBase64'] : ['effectConfigBase64', 'effectOuterBase64']
+    for (const key of keys) {
       if (!Object.hasOwn(source || {}, key)) continue
       const value = source[key]
       if (typeof value !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {

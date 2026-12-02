@@ -36,11 +36,68 @@ const all = (b, n) => fields(b).filter(([k]) => k === n).map(([, v]) => v)
 const first = (b, n) => all(b, n)[0] ?? Buffer.alloc(0)
 const details = u => all(first(first(u, 19), 1), 505).map(d => first(d, 503))
 const slot = (n, value) => msg(505, msg(503, msg(n, value)))
-function keyHintFixture(wire) {
+function clientSlotFixture(field, bytes) {
   const platforms = PLATFORMS.map((_, i) => msg(501, cat(num(501, i), msg(502, Buffer.alloc(0)))))
-  const content = cat(num(501, 1073744900), slot(13, msg(12, cat(...platforms))), slot(83, hex(wire)))
+  const content = cat(num(501, 1073744900), slot(13, msg(12, cat(...platforms))), slot(field, bytes))
   return envelope(msg(1, cat(msg(1, num(4, 1073744900)), str(3, 'hint'), num(5, 70), msg(19, msg(1, content)))))
 }
+const keyHintFixture = wire => clientSlotFixture(83, hex(wire))
+
+test('#31 migrates legacy decimal effect IDs to a nested integer and rejects invalid text', () => {
+  const { project } = importGia(clientSlotFixture(86, Buffer.from('10001017')))
+  const studio = createStudio(project)
+  const id = project.root.children[0].id
+  const output = () => exportGia(studio.archiveData().assets.client).buffer.subarray(20, -4)
+  const effect = () => all(output(), 1).flatMap(details).flatMap(d => all(d, 86))[0]
+  assert.deepEqual(effect(), cat(num(501, 10001017), num(502, 1)))
+  studio.patch({ op: 'set', id, key: 'animationId', value: '' })
+  assert.deepEqual(effect(), Buffer.alloc(0))
+  for (const value of ['effect-index-1007', '-1', '4294967296']) {
+    studio.patch({ op: 'set', id, key: 'animationId', value })
+    assert.throws(output, /动效索引必须/)
+  }
+})
+
+test('#31 preserves unknown settings while normalizing the old explicit mute flag', () => {
+  const unknown = msg(511, hex('ff80'))
+  const wire = cat(unknown, num(501, 10001017), num(502, 0))
+  const { project } = importGia(clientSlotFixture(86, wire))
+  const node = project.root.children[0]
+  assert.equal(node.animationId, '10001017')
+  assert.equal(node.playSoundEffect, false)
+  const studio = createStudio(createStudio(project).archiveData())
+  const effect = () => all(exportGia(studio.archiveData().assets.client).buffer.subarray(20, -4), 1).flatMap(details).flatMap(d => all(d, 86))[0]
+  assert.deepEqual(effect(), cat(num(501, 10001017), unknown))
+  studio.patch({ op: 'set', id: node.id, key: 'animationId', value: '10001001' })
+  assert.deepEqual(effect(), cat(num(501, 10001001), unknown))
+  studio.patch({ op: 'set', id: node.id, key: 'animationId', value: '' })
+  assert.deepEqual(effect(), unknown)
+})
+
+test('#31 native effect slots decode and re-encode after independent sound and layer edits', () => {
+  // Slot 86 from the two children of the PC 7.2.0 界面动效.gia container.
+  const above = 'AboveAllControls', below = 'BelowAllControls'
+  const mutedAbove = 'a81ff9b4e204', audibleBelow = 'a81ff9b4e204b01f01b81f01'
+  for (const [wire, sound, layer] of [[mutedAbove, false, above], [audibleBelow, true, below]]) {
+    const { project } = importGia(clientSlotFixture(86, hex(wire)))
+    const node = project.root.children[0]
+    assert.deepEqual([node.animationId, node.playSoundEffect, node.layer], ['10001017', sound, layer])
+    node.layer = null // Old saves kept this field only inside effectConfigBase64.
+    assert.equal(createStudio(project).archiveData().assets.client.root.children[0].layer, layer)
+    node.layer = layer
+    // Force reconstruction from editable properties rather than returning the imported bytes.
+    delete node.giaRaw.effectConfigBase64
+    const studio = createStudio(project)
+    const set = (key, value) => studio.patch({ op: 'set', id: node.id, key, value })
+    const effect = () => all(exportGia(studio.archiveData().assets.client).buffer.subarray(20, -4), 1).flatMap(details).flatMap(d => all(d, 86))[0]
+    assert.deepEqual(effect(), hex(wire))
+    set('playSoundEffect', !sound)
+    assert.deepEqual(effect(), hex(mutedAbove + (sound ? 'b81f01' : 'b01f01')))
+    set('layer', sound ? above : below)
+    assert.deepEqual(effect(), hex(sound ? mutedAbove : audibleBelow))
+  }
+})
+
 test('native key hint 501=1 and 502=24 is preserved, and explicit None changes only the keyboard slot', () => {
   const input = keyHintFixture('a81f01b01f18')
   const project = importGia(input).project
