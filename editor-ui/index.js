@@ -6,6 +6,7 @@ import { createUIVfxComponents } from './ui-vfx-preview.js'
 import { createColorField } from './color-field.js'
 import { controlTransformStyle } from './control-transform.js'
 import { createTextPreview } from './text-preview.js'
+import { textAnchor } from '../studio/play/text-alignment.js'
 import { createKeyHintPreview } from './key-hint-preview.js'
 import { createMaskedControls } from './mask-preview.js'
 import { GUID_MIN, GUID_MAX, isValidGuid } from '../studio/gia/guid.js'
@@ -580,7 +581,13 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
         kind !== 'container' ? ['tl', 'tr', 'bl', 'br'].map(pos => e('i', { key: pos, className: `qxsim-handle ${pos}` })) : null)
       if (textKind && fontFamily) style.fontFamily = fontFamily
       if (kind === 'image') Object.assign(style, shape(item.primitive, argb(item.imageColor, 0xffffffff)))
-      else if (textKind) { style.background = argb(item.bgColor, 0x00ffffff); style.justifyContent = item.horizontalAlignment === 'Right' ? 'flex-end' : item.horizontalAlignment === 'Middle' ? 'center' : 'flex-start'; style.alignItems = item.verticalAlignment === 'Bottom' ? 'flex-end' : item.verticalAlignment === 'Middle' ? 'center' : 'flex-start'; style.textShadow = item.enableOutline === false ? 'none' : `0 0 2px ${argb(item.outlineColor, 0xff000000)}` }
+      else if (textKind) {
+        const anchor = textAnchor(item)
+        style.background = argb(item.bgColor, 0x00ffffff)
+        style.justifyContent = anchor.x === 1 ? 'flex-end' : anchor.x === 0.5 ? 'center' : 'flex-start'
+        style.alignItems = anchor.y === 1 ? 'flex-end' : anchor.y === 0.5 ? 'center' : 'flex-start'
+        style.textShadow = item.enableOutline === false ? 'none' : `0 0 2px ${argb(item.outlineColor, 0xff000000)}`
+      }
       else if (kind === 'container') style.background = 'transparent'
       else if (kind === 'keyhint') { style.background = 'transparent'; style.border = 'none' }
       const content = kind === 'keyhint' ? e(KeyHintPreview, { item, zoom }) : kind === 'image' && item.primitive === 'sprite' ? e(ImagePreview, { key: imageAssetKey(item.imageId, item.imageSource), item }) : textKind ? e(TextPreview, { item, zoom, fontFamily }) : kind === 'image' && item.primitive === 'missing' ? e('span', { className: 'qxsim-box-label' }, t`缺少图片 ${item.imageId || ''}`) : kind !== 'container' && kind !== 'image' ? e('span', { className: 'qxsim-box-label' }, item.name || t(KIND_META[kind]?.[1]) || kind) : null
