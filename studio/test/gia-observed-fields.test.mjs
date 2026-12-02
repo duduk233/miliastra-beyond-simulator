@@ -36,21 +36,88 @@ const all = (b, n) => fields(b).filter(([k]) => k === n).map(([, v]) => v)
 const first = (b, n) => all(b, n)[0] ?? Buffer.alloc(0)
 const details = u => all(first(first(u, 19), 1), 505).map(d => first(d, 503))
 const slot = (n, value) => msg(505, msg(503, msg(n, value)))
-test('key hint native keyboard sample 502=24 is preserved, and explicit None clears the old raw slot', () => {
-  // Independent wire leaf from the key-hint single-variable sample (7.1.0).
-  // field501=1 is only an unchanged default; no controller mapping is asserted.
+function keyHintFixture(wire) {
   const platforms = PLATFORMS.map((_, i) => msg(501, cat(num(501, i), msg(502, Buffer.alloc(0)))))
-  const content = cat(num(501, 1073744900), slot(13, msg(12, cat(...platforms))), slot(83, hex('a81f01b01f18')))
-  const input = envelope(msg(1, cat(msg(1, num(4, 1073744900)), str(3, 'hint'), num(5, 70), msg(19, msg(1, content)))))
+  const content = cat(num(501, 1073744900), slot(13, msg(12, cat(...platforms))), slot(83, hex(wire)))
+  return envelope(msg(1, cat(msg(1, num(4, 1073744900)), str(3, 'hint'), num(5, 70), msg(19, msg(1, content)))))
+}
+test('native key hint 501=1 and 502=24 is preserved, and explicit None changes only the keyboard slot', () => {
+  const input = keyHintFixture('a81f01b01f18')
   const project = importGia(input).project
   const key = project.root.children[0]
-  assert.equal(key.keyboardKeyCode, 24)
+  assert.equal(key.keyboardKeyCode, 1)
+  assert.equal(key.controllerKeyCode, 24)
   const studio = createStudio(project)
   assert.equal(studio.get().boxes.find(b => b.kind === 'keyhint').keyHint.tokens[0].label, '1')
   studio.patch({ op: 'set', id: key.id, key: 'keyboardKeyCode', value: 'None' })
   const payload = exportGia(studio.archiveData().assets.client).buffer.subarray(20, -4)
   const hint = all(payload, 1).flatMap(details).flatMap(d => all(d, 83))[0]
-  assert.equal(first(hint, 502), 1)
+  assert.equal(first(hint, 501), 0)
+  assert.equal(first(hint, 502), 24)
+})
+
+test('native skill key hints resolve to the correct device and export from named choices', () => {
+  // KeyHintConfig bytes from the PC editor 7.2.0 export 技能1、4.gia.
+  const wire = 'a81f1bb01f17'
+  const { project } = importGia(keyHintFixture(wire))
+  const studio = createStudio(project)
+  const hint = () => studio.get().boxes.find(box => box.kind === 'keyhint').keyHint
+  assert.equal(hint().name, 'CharacterSkill1Key')
+  assert.equal(hint().tokens[0].label, 'E')
+  studio.patch({ op: 'setKeyHintDevice', device: 'controller' })
+  assert.equal(hint().name, 'CharacterSkill4Key')
+  assert.equal(hint().tokens[0].direction, 'right')
+
+  const id = project.root.children[0].id
+  studio.patch({ op: 'set', id, key: 'keyboardKeyCode', value: 'CharacterSkill1Key' })
+  studio.patch({ op: 'set', id, key: 'controllerKeyCode', value: 'CharacterSkill4Key' })
+  const payload = exportGia(studio.archiveData().assets.client).buffer.subarray(20, -4)
+  const exportedHint = all(payload, 1).flatMap(details).flatMap(d => all(d, 83))[0]
+  assert.equal(exportedHint.toString('hex'), wire)
+})
+
+test('PC attack and jump hints use field 501 and leave the controller slot unchanged', () => {
+  const { project } = importGia(keyHintFixture('a81f1ab01f13'))
+  const studio = createStudio(project)
+  assert.equal(studio.get().boxes.find(box => box.kind === 'keyhint').keyHint.name, 'NormalAttackKey')
+  const id = project.root.children[0].id
+  studio.patch({ op: 'set', id, key: 'keyboardKeyCode', value: 'JumpKey' })
+  const result = exportGia(studio.archiveData().assets.client)
+  const hint = all(result.buffer.subarray(20, -4), 1).flatMap(details).flatMap(d => all(d, 83))[0]
+  assert.equal(hint.toString('hex'), 'a81f16b01f13')
+})
+
+test('old JSON imports recover swapped numeric key hints from raw GIA slots', () => {
+  const { project } = importGia(keyHintFixture('a81f1bb01f17'))
+  const node = project.root.children[0]
+  delete node.keyHintFieldOrder
+  node.keyboardKeyCode = 23
+  node.controllerKeyCode = 27
+  const studio = createStudio(project)
+  const restored = studio.archiveData().assets.client.root.children[0]
+  assert.equal(restored.keyboardKeyCode, 27)
+  assert.equal(restored.controllerKeyCode, 23)
+  assert.equal(createStudio(studio.archiveData()).archiveData().assets.client.root.children[0].keyboardKeyCode, 27)
+})
+
+test('legacy GIA and named JSON with controller 15 can be opened and repaired without changing keyboard 15', () => {
+  const { project } = importGia(keyHintFixture('a81f0fb01f0f'))
+  const node = project.root.children[0]
+  for (const invalid of [15, 'CraftspersonKey15']) {
+    node.controllerKeyCode = invalid
+    const studio = createStudio(project)
+    studio.patch({ op: 'select', id: node.id })
+    const field = studio.get().inspector.fields.find(f => f.key === 'controllerKeyCode')
+    assert.equal(field.value, 15)
+    assert.match(field.options.find(o => o.value === '15').label, /无效/)
+    assert.ok(!field.options.some(o => o.value === 'CraftspersonKey15'))
+    assert.throws(() => exportGia(studio.archiveData().assets.client), /手柄键码 15 无效/)
+    studio.patch({ op: 'set', id: node.id, key: 'controllerKeyCode', value: 'None' })
+    const fixed = createStudio(studio.archiveData()).archiveData().assets.client
+    assert.equal(fixed.root.children[0].giaRaw.keyHintField502, 24)
+    const payload = exportGia(fixed).buffer.subarray(20, -4)
+    assert.deepEqual(all(payload, 1).flatMap(details).flatMap(d => all(d, 83)), [hex('a81f0fb01f18')])
+  }
 })
 
 function unit(id, name, rotation, hidden, vertical) {

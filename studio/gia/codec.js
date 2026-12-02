@@ -101,7 +101,7 @@ message ButtonPresetConfig {
   int32 disabledChild = 504; int32 interactable = 505; int32 clickAudioId = 506;
   int32 raycastTarget = 507;
 }
-message KeyHintConfig { int32 field501 = 501; int32 field502 = 502; }
+ message KeyHintConfig { optional int32 field501 = 501; optional int32 field502 = 502; }
 message ImageSlotConfig { uint32 field502 = 502; uint32 assetId = 503; int32 imageType = 504; }
 message ImageConfig {
   int32 enableMask = 501; int32 field502 = 502; int32 field504 = 504; int32 field505 = 505;
@@ -446,8 +446,8 @@ function typeData(node, guid, guidById, warnings) {
   }
   if (node.kind === 'keyhint') {
     return [generic, ref(72, 95, 'empty82', 'keyHint', {
-      field501: keyHintWireCode(node.controllerKeyCode ?? raw.keyHintField501, 'controller', node.name),
-      field502: keyHintWireCode(node.keyboardKeyCode ?? raw.keyHintField502, 'keyboard', node.name),
+      field501: keyHintWireCode(node.keyboardKeyCode ?? raw.keyHintField501, 'keyboard', node.name),
+      field502: keyHintWireCode(node.controllerKeyCode ?? raw.keyHintField502, 'controller', node.name),
     }), footer]
   }
   if (node.kind === 'animation') {
@@ -1054,12 +1054,12 @@ function materializeControlForest(units, { reverseSiblings = false, idOffset = 0
       } : {}),
       ...(reference ? { referencedPrefabId: reference.referencedPrefabId } : {}),
       ...(kind === 'keyhint' ? {
-        keyboardKeyCode: keyHint?.field502 ?? null,
-        controllerKeyCode: keyHint?.field501 ?? null,
+        keyboardKeyCode: keyHint?.field501 ?? null,
+        controllerKeyCode: keyHint?.field502 ?? null,
       } : {}),
       ...(kind === 'animation' ? { animationId: effectSlot ?? '' } : {}),
       ...(kind === 'fullscreen' ? { animationId: fullscreenEffectSlot ?? '' } : {}),
-    })
+    }, { preserveInvalidKeyHint: true })
     nodes.set(unit.id?.id, node)
     if (reference?.raw.templateRefSlotBase64 || reference?.raw.templateRefOuterBase64) {
       warnings.push(`${node.name}: 模板引用配置含尚未解析的二进制字段，已原样保存；引用目标未推断，预览不会自动展开。`)

@@ -59,8 +59,8 @@ const KIND_FIELDS = Object.freeze({
     { key: 'gridField512', label: '网格标记 field512', type: 'number', defaultValue: 1, wire: 'GridViewConfig.field512' },
   ],
   keyhint: [
-    { key: 'keyHintField501', label: '按键提示 field501', type: 'number', defaultValue: 1, wire: 'KeyHintConfig.field501' },
-    { key: 'keyHintField502', label: '键鼠键位原始值', type: 'number', defaultValue: 1, wire: 'KeyHintConfig.field502' },
+    { key: 'keyHintField501', label: '键鼠键位原始值', type: 'number', defaultValue: 1, wire: 'KeyHintConfig.field501' },
+    { key: 'keyHintField502', label: '手柄键位原始值', type: 'number', defaultValue: 1, wire: 'KeyHintConfig.field502' },
   ],
   image: [
     { key: 'imageSlotType', label: '图片类型原始值', type: 'number', defaultValue: 0, wire: 'ImageSlotConfig.imageType' },
