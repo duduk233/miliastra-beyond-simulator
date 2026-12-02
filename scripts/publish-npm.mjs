@@ -13,7 +13,7 @@ if (product !== undefined && !['dsh-plugin', 'mcp', 'web'].includes(product)) {
   throw new Error('--product must be dsh-plugin, mcp, or web')
 }
 if (!checkOnly && (process.env.GITHUB_ACTIONS !== 'true'
-  || process.env.GITHUB_REPOSITORY !== '1475505/miliastra-beyond-simulator'
+  || process.env.GITHUB_REPOSITORY !== 'duduk233/miliastra-beyond-simulator'
   || !process.env.GITHUB_REF?.startsWith('refs/tags/npm-'))) {
   throw new Error('Staging is allowed only from this repository’s npm-* GitHub Actions tag workflow')
 }

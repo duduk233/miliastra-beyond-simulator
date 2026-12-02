@@ -32,7 +32,7 @@ Harness 将 `plugin add` 的参数交给 pnpm，可直接从 GitHub 源码安装
 从仓库默认分支安装：
 
 ```sh
-dsh plugin --profile web add github:1475505/miliastra-beyond-simulator
+dsh plugin --profile web add github:duduk233/miliastra-beyond-simulator
 ```
 
 安装流程如下：
@@ -58,7 +58,7 @@ Docker 使用相同的 tarball 流程，以非 root 用户运行并保留 `/data
 
 ## 仓库与许可证
 
-源码仓库为 `1475505/miliastra-beyond-simulator`，采用 [GPL-3.0-only](LICENSE)，三个分发包均附带完整许可证。自动发布流程见下节，公开发布说明见 [GitHub Releases](https://github.com/1475505/miliastra-beyond-simulator/releases)。
+源码仓库为 `duduk233/miliastra-beyond-simulator`，采用 [GPL-3.0-only](LICENSE)，三个分发包均附带完整许可证。自动发布流程见下节，公开发布说明见 [GitHub Releases](https://github.com/duduk233/miliastra-beyond-simulator/releases)。
 
 源码版本以各产品 `package.json` 为准，本地安装包以 `release/manifest.json` 为准，npm 公开版本以 registry 为准；暂存工作流成功不表示已经公开上线。
 
@@ -70,7 +70,7 @@ Ubuntu CI 显式安装 Fontconfig、DejaVu 和 Noto CJK，不依赖 runner 镜�
 
 仅验证测试或文档改动时，可手动运行同一工作流；仍执行完整验收，但跳过 npm 暂存，不必为重复验收创建发布 tag。
 
-在 npm 的以下三个包页面分别进入 **Settings → Trusted publishing → GitHub Actions**，配置相同的发布者：[DSH 插件](https://www.npmjs.com/package/dsh-plugin-beyond-simulator)、[Web](https://www.npmjs.com/package/beyond-simulator-web)、[MCP](https://www.npmjs.com/package/beyond-simulator-mcp)。填写 **Organization or user** `1475505`、**Repository** `miliastra-beyond-simulator`、**Workflow filename** `publish-npm.yml`；**Environment name** 留空，**Allow npm publish** 保持不勾选，只允许 `npm stage publish`。不需要在 GitHub 配置 `NPM_TOKEN`。工作流使用 `id-token: write` 获取 npm 的短期 OIDC 凭据。
+在 npm 的以下三个包页面分别进入 **Settings → Trusted publishing → GitHub Actions**，配置相同的发布者：[DSH 插件](https://www.npmjs.com/package/dsh-plugin-beyond-simulator)、[Web](https://www.npmjs.com/package/beyond-simulator-web)、[MCP](https://www.npmjs.com/package/beyond-simulator-mcp)。填写 **Organization or user** `duduk233`、**Repository** `miliastra-beyond-simulator`、**Workflow filename** `publish-npm.yml`；**Environment name** 留空，**Allow npm publish** 保持不勾选，只允许 `npm stage publish`。不需要在 GitHub 配置 `NPM_TOKEN`。工作流使用 `id-token: write` 获取 npm 的短期 OIDC 凭据。
 
 发布时，为发生变更的包更新 `package.json` 版本并提交推送，再在该提交创建并推送新 tag。未变化的包会跳过。工作流成功后，在 npmjs.com 的 **Staged Packages** 页面逐个检查并点击 **Approve**，通过 2FA 后版本才会公开；也可用 `npm stage list <包名>` 查找 stage ID，再运行 `npm stage approve <stage-id>`。审批后到 registry 可查询可能有几分钟延迟。
 
