@@ -15,7 +15,7 @@ if (product !== undefined && !['dsh-plugin', 'mcp', 'web'].includes(product)) {
 if (!checkOnly && (process.env.GITHUB_ACTIONS !== 'true'
   || process.env.GITHUB_REPOSITORY !== 'duduk233/miliastra-beyond-simulator'
   || !process.env.GITHUB_REF?.startsWith('refs/tags/npm-'))) {
-  throw new Error('Staging is allowed only from this repository’s npm-* GitHub Actions tag workflow')
+  throw new Error('Publishing is allowed only from this repository’s npm-* GitHub Actions tag workflow')
 }
 
 const { artifacts } = JSON.parse(await readFile(join(root, 'release/manifest.json'), 'utf8'))
@@ -50,15 +50,15 @@ for (const artifact of artifacts.filter(artifact => product === undefined || art
     console.log(`Already published: ${name}@${version}`)
   } else {
     pending.push({ name, version, path })
-    console.log(`Ready to stage: ${name}@${version}`)
+    console.log(`Ready to publish: ${name}@${version}`)
   }
 }
 
 if (checkOnly) {
-  console.log('Check only; no packages staged')
+  console.log('Publish preflight complete')
 } else {
   for (const artifact of pending) {
-    npm(['stage', 'publish', artifact.path, '--access', 'public', `--registry=${registry}`], { stdio: 'inherit', timeout: 180000 })
-    console.log(`Staged for maintainer approval: ${artifact.name}@${artifact.version}`)
+    npm(['publish', artifact.path, '--access', 'public', `--registry=${registry}`], { stdio: 'inherit', timeout: 180000 })
+    console.log(`Published ${artifact.name}@${artifact.version}`)
   }
 }

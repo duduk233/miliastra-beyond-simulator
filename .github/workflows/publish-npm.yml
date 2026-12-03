@@ -1,4 +1,4 @@
-name: Stage npm packages
+name: Publish npm packages
 
 on:
   workflow_dispatch:
@@ -46,6 +46,6 @@ jobs:
         run: pnpm test:packages
       - name: Verify Harness 0.2 host integration
         run: pnpm test:harness
-      - name: Stage changed versions
+      - name: Publish changed versions
         if: github.event_name == 'push'
         run: node scripts/publish-npm.mjs ${{ startsWith(github.ref_name, 'npm-dsh-') && '--product=dsh-plugin' || startsWith(github.ref_name, 'npm-mcp-') && '--product=mcp' || startsWith(github.ref_name, 'npm-web-') && '--product=web' || '' }}

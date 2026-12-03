@@ -60,7 +60,7 @@ Docker 使用相同的 tarball 流程，以非 root 用户运行并保留 `/data
 
 源码仓库为 `duduk233/miliastra-beyond-simulator`，采用 [GPL-3.0-only](LICENSE)，三个分发包均附带完整许可证。自动发布流程见下节，公开发布说明见 [GitHub Releases](https://github.com/duduk233/miliastra-beyond-simulator/releases)。
 
-源码版本以各产品 `package.json` 为准，本地安装包以 `release/manifest.json` 为准，npm 公开版本以 registry 为准；暂存工作流成功不表示已经公开上线。
+源码版本以各产品 `package.json` 为准，本地安装包以 `release/manifest.json` 为准，npm 公开版本以 registry 为准。
 
 ## 自动发布到 npm
 
@@ -68,13 +68,13 @@ Docker 使用相同的 tarball 流程，以非 root 用户运行并保留 `/data
 
 Ubuntu CI 显式安装 Fontconfig、DejaVu 和 Noto CJK，不依赖 runner 镜像预装字体。字体只安装在验收环境，不进入源码或发布包；文字绘制由常规渲染回归验证，不另设重复的 CI 绘字检查。
 
-仅验证测试或文档改动时，可手动运行同一工作流；仍执行完整验收，但跳过 npm 暂存，不必为重复验收创建发布 tag。
+手动运行同一工作流可执行完整验收。发布步骤只在推送 `npm-*` tag 时运行。
 
-在 npm 的以下三个包页面分别进入 **Settings → Trusted publishing → GitHub Actions**，配置相同的发布者：[DSH 插件](https://www.npmjs.com/package/dsh-plugin-beyond-simulator)、[Web](https://www.npmjs.com/package/beyond-simulator-web)、[MCP](https://www.npmjs.com/package/beyond-simulator-mcp)。填写 **Organization or user** `duduk233`、**Repository** `miliastra-beyond-simulator`、**Workflow filename** `publish-npm.yml`；**Environment name** 留空，**Allow npm publish** 保持不勾选，只允许 `npm stage publish`。不需要在 GitHub 配置 `NPM_TOKEN`。工作流使用 `id-token: write` 获取 npm 的短期 OIDC 凭据。
+在 npm 的以下三个包页面分别进入 **Settings → Trusted publishing → GitHub Actions**，配置相同的发布者：[DSH 插件](https://www.npmjs.com/package/dsh-plugin-beyond-simulator)、[Web](https://www.npmjs.com/package/beyond-simulator-web)、[MCP](https://www.npmjs.com/package/beyond-simulator-mcp)。填写 **Organization or user** `duduk233`、**Repository** `miliastra-beyond-simulator`、**Workflow filename** `publish-npm.yml`。**Environment name** 留空，勾选 **Allow npm publish**。工作流使用 `id-token: write` 获取 npm 的短期 OIDC 凭据。
 
-发布时，为发生变更的包更新 `package.json` 版本并提交推送，再在该提交创建并推送新 tag。未变化的包会跳过。工作流成功后，在 npmjs.com 的 **Staged Packages** 页面逐个检查并点击 **Approve**，通过 2FA 后版本才会公开；也可用 `npm stage list <包名>` 查找 stage ID，再运行 `npm stage approve <stage-id>`。审批后到 registry 可查询可能有几分钟延迟。
+发布时，为发生变更的包更新 `package.json` 版本并提交推送，再在该提交创建并推送新 tag。验收通过后，工作流对每个待发布的安装包执行 `npm publish`，直接公开新版本。可用 `npm view <包名>@<版本> version` 核对结果。
 
-按产品发布时使用以下 tag；仍执行完整构建/验收，最后仅校验和暂存所选产品的 tarball，不检查或发布其他产品的同版本产物：
+下表列出各发布范围对应的 tag。每种 tag 均执行完整构建和验收，发布步骤只处理所选产品。
 
 | 发布范围 | Tag 示例 | 本地预检 |
 |---|---|---|
