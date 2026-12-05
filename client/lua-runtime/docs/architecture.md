@@ -1,14 +1,14 @@
 # Lua 运行时架构
 
 包路径：`simulator/client/lua-runtime`（npm name：`qxqy-lua-runtime`）  
-语言：Fengari（Lua 5.3，32-bit integer）+ 自写宿主。  
+语言：LuaNode-VM（Lua 5.3，有符号 64 位整数）+ 自写宿主。
 不负责 UI JSON / GIA / 编辑器 / DSH 插件壳。
 
 ## 分层
 
 ```text
 LuaRuntime          时钟、日志、模板、脚本映射、信号/变量
-  Lua VM (Fengari)  沙箱 + require + userdata 桥
+  Lua VM             沙箱 + require + userdata 桥
   Control tree      控件字段/方法（无像素级布局引擎）
   Tween / Sequence  绝对默认；Linear 已对照真机
 ```
@@ -45,7 +45,7 @@ Runtime 管理逻辑状态；宿主提供画布、输入与素材能力。像素
 | 文件 | 职责 |
 |---|---|
 | `src/runtime.js` | 会话、game/script、require、生命周期 |
-| `src/lua-bridge.js` | Fengari 值转换、沙箱 |
+| `src/lua-bridge.js` | Lua 与 JavaScript 值转换、沙箱 |
 | `src/scene.js` | 控件树 |
 | `src/tween.js` | Tween / Sequence |
 | `src/color.js` | 打包色 |

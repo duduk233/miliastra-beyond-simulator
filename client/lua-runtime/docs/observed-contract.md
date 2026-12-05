@@ -12,10 +12,17 @@
 ## 沙箱与值类型
 
 - `_VERSION` 为 nil；裁剪 `io/load/loadfile/dofile/package/coroutine/collectgarbage`、`string.dump/pack/unpack`。保留 `utf8`、`os.time/date/clock/difftime`、`debug.traceback` 和字符串方法语法，但全局 `getmetatable` 对字符串隐藏。
-- math 按正式服探针保留 `modf/ult`，提供 `isnan/isinf`；文档异常拼写 `isnaf` 无已知语义，不提供。Fengari 整数为 32 位，这是底层限制，不是客户端整数结论。
+- math 按正式服探针保留 `modf/ult`，提供 `isnan/isinf`；文档异常拼写 `isnaf` 无已知语义，不提供。
 - `typeof` 区分 Script、控件类、EnumItem、CursorEventData、Tween、TweenSequence、ServerSignal；普通 Lua 表返回 table。Enum 是 userdata，以身份比较，提供 `Name/FullName/EnumType`。
 - Color 为 AARRGGBB 打包整数，提供 `Color()`、`FromRGB`、`ToRGBA`；后者返回整数通道。
 - 本地化策略：`GetText` 原样返回 id；`GetLanguageType` 未注入时默认 `LanguageChs`。DSH/Web/MCP 试玩从本机原神 `output_log.txt` 最近一次 `Request to set language` 读取语言，无法映射时回退默认；这不是千星真机契约。
+
+### Lua 整数位宽
+
+- 模拟器中，Lua 使用 `-9223372036854775808` 到 `9223372036854775807` 的有符号整数。溢出按 64 位回绕，位运算也按 64 位执行。要截取低 32 位，可以用 `& 0xFFFFFFFF`。
+- JavaScript 桥接用 `Number` 表示安全整数，超出安全范围的 Lua 整数使用 `BigInt`。跨脚本 `Invoke` 保留整数、浮点子类型和整数表键。信号和回放的 JSON 表示见[薄服务端](../../../server/README.md#lua-信号与-json-中的整数)。
+- 固定 `math.randomseed` 后，无参 `math.random` 和旧版支持的 32 位区间沿用 Fengari 0.1.5 的随机序列。更大的区间交给 64 位 VM。
+- `test/integer.test.mjs` 通过挂载脚本核对溢出、位运算、格式化、跨脚本传值及种子序列（`observed / simulator`）。2026-12-05 用户在会话中回传真机 Lua 整数位宽为 64 位（`provided_unverified / device`，原始日志待补，客户端版本和平台未知）。
 
 ## 控件字段与调用校验
 
@@ -68,7 +75,7 @@
 - 捕获与顺序（`src/tween.js`）：Tween 在 Play/子项开始时捕获。子 Tween 由序列时间线驱动，同刻按“子项结束 → 回调 → 子项开始”处理，最后插值运行中的子项；`Play()` 不同步触发 0 秒条目；`Complete()`/`Kill(true)` 按时间顺序执行剩余时间线（未播放序列同样），再触发步骤完成与完成。Tween 与序列在同一集合中按 Play 顺序更新。
 - 循环边界：到达终点的帧显示终值并触发步骤完成，下一帧以该帧 dt 从头开始，丢弃溢出，单 Tween 与序列一致。
 - 取整：`fontSize` 补间和颜色通道截断为整数。
-- 已知差异：Fengari 的 `string.format`/`tostring` 不输出 `-0.0` 的负号（真机 X=0 可显示 `-0.000`），不保证浮点日志文本逐字相同。
+- 真机 X=0 可显示 `-0.000`。浮点日志按数值比较，避免依赖输出文本中的零符号。
 - 回归：`test/runtime.test.mjs` 的捕获、同刻顺序、循环边界、旋转读回与取整用例。Pause/Resume、相对循环及重复 Complete 见上节 TWALL；X/Y 渲染见 [控件支持](../../../studio/docs/control-support.md#xy-旋转投影)。
 
 <a id="tweensequence-循环与-scriptinvoke-传递2026-09-29"></a>

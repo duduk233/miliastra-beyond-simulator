@@ -30,6 +30,12 @@ npm test
 
 试玩层通过 `attachRuntime(runtime, { playerIndex })` 或 `attachRuntimes(list)` 接到 `lua-runtime`，不要在本目录实现 Lua 绑定。服务端日志只存在 `server.snapshot().logs` / 试玩快照的 `serverLogs`，不会写入客户端脚本 `print`/`printerr` 通道。
 
+## Lua 信号与 JSON 中的整数
+
+试玩信号可以在 Lua 脚本之间转发完整的有符号 64 位整数。JavaScript 安全范围（`±9007199254740991`）内的整数在试玩 JSON 中直接写成数字。超出安全范围的整数用 `{"$int64":"9223372036854775807"}` 表示。`serverSend`、服务端规则参数、试玩快照和回放用例采用同一表示。只有一个 `$int64` 字段的对象保留给整数编码，字段值是十进制字符串。
+
+全局自定义变量 `Int` 按组件自身的范围校验。信号里的大整数超出该范围时，写入保留上一次合法值。Studio 的 `test/autotest.test.mjs` 覆盖信号转发、超限写入、快照和回放，属于模拟器观测。
+
 ## 可执行服务端逻辑
 
 `serverLogic` 是模拟器存档格式，不是官方节点图格式。每条规则按触发事件顺序执行 `actions`：
