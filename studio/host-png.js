@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { clipImageFill, imageFillClip, imageFillRect } from './play/image-fill.js'
+import { clipImageFill, imageFillClip } from './play/image-fill.js'
 import { imageMaskSpec, createMaskSampler, groupMaskedPaint, isHardRectMask } from './play/image-mask.js'
 import { applyMatrix, invertMatrix, multiplyMatrix } from './ui/layout.js'
 import { tintedImage } from './assets/raster.js'
@@ -479,9 +479,9 @@ function drawEditorItem(ctx, item, canvasHeight, assets) {
     // Slice before parent/local scaling: borders are local UI units.
     const width = Math.max(0, finite(item.width, box.width)), height = Math.max(0, finite(item.height, box.height))
     ctx.scale(width ? box.width / width : 1, height ? box.height / height : 1)
-    const fill = item.enableFill ? imageFillRect(item, width, height) : null
-    if (fill) { ctx.beginPath(); ctx.rect(fill.x, fill.y, fill.width, fill.height); ctx.clip() }
-    drawPrimitive(ctx, item, width, height, assets)
+    if (clipImageFill(ctx, item.enableFill ? imageFillClip(item, width, height) : null)) {
+      drawPrimitive(ctx, item, width, height, assets)
+    }
     ctx.restore()
   } else if (item.kind === 'textbox' || item.kind === 'textwindow') {
     drawTextItem(ctx, item, box.width, box.height)

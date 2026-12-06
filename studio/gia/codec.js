@@ -7,6 +7,7 @@ import { GUID_BASE, assertExportGuid, collectUsedGuids, isStoredGuid, isValidGui
 import { ensureClientAssetIndices, isValidAssetIndex } from './asset-indices.js'
 import { collectClientNodes } from './client-order.js'
 import { keyHintWireCode } from '../key-hints.js'
+import { IMAGE_FILL_ORIGINS } from './raw-fields.js'
 
 export { GUID_BASE, collectUsedGuids, isValidGuid, nextFreeGuid }
 
@@ -105,8 +106,8 @@ message ButtonPresetConfig {
  message KeyHintConfig { optional int32 field501 = 501; optional int32 field502 = 502; }
 message ImageSlotConfig { uint32 field502 = 502; uint32 assetId = 503; int32 imageType = 504; }
 message ImageConfig {
-  int32 enableMask = 501; int32 field502 = 502; int32 field504 = 504; int32 field505 = 505;
-  int32 field507 = 507; int32 field508 = 508; int32 enableSoftEdge = 509; int32 softEdgePixel = 510;
+  int32 enableMask = 501; int32 field502 = 502; int32 field503 = 503; int32 field504 = 504; int32 field505 = 505;
+  int32 field506 = 506; int32 field507 = 507; int32 field508 = 508; int32 enableSoftEdge = 509; int32 softEdgePixel = 510;
   SliceVector border = 511; float field512 = 512; float field513 = 513; int32 enableFill = 514;
   int32 fillType = 515; int32 reverseMask = 516;
   message SliceVector { float field501 = 501; float field502 = 502; }
@@ -354,12 +355,12 @@ function typeData(node, guid, guidById, warnings) {
     const semanticFillType = { Horizontal: 1, Vertical: 2, Radial90: 3, Radial180: 4, Radial360: 5 }[node.fillType]
     const fillType = Number.isFinite(raw.imageFillType) ? Math.trunc(raw.imageFillType) : (semanticFillType || 1)
     if (node.enableFill && !fillType) warnings.push(`${node.name}: 填充形状原始枚举为 0，已关闭导出文件中的进度填充。`)
-    if (node.fillType === 'Horizontal' && node.fillHorizontalType !== 'Left') warnings.push(`${node.name}: 当前横向填充方向暂不支持写入 GIA。`)
-    if (node.fillType === 'Radial180' && node.fillRadialType !== 'Bottom') warnings.push(`${node.name}: 当前 180 度填充起点暂不支持写入 GIA。`)
     const image = {
       field502: raw.imageField502 ?? 1,
+      field503: raw.imageField503 ?? 0,
       field504: raw.imageField504 ?? 1,
       field505: raw.imageField505 ?? 1,
+      field506: raw.imageField506 ?? 0,
       field507: raw.imageField507 ?? 2,
       field508: Math.round(Math.max(0, Math.min(1, Number(node.fillAmount) || 0)) * 100),
       border: {
@@ -374,6 +375,14 @@ function typeData(node, guid, guidById, warnings) {
       ...(node.softEdgeMode === 'Pixel' ? { softEdgePixel: 1 } : {}),
       ...(node.enableFill && fillType ? { enableFill: 1 } : {}),
       ...(node.reverseMaskArea ? { reverseMask: 1 } : {}),
+    }
+    // The origin belongs to its fill family; changing it must update the wire
+    // field rather than restoring the value retained by an earlier import.
+    for (const origin of IMAGE_FILL_ORIGINS) {
+      if (!origin.types.includes(node.fillType)) continue
+      // Preserve an unknown imported enum until an explicit origin edit replaces it.
+      if (Number.isFinite(raw[origin.raw]) && !origin.names[raw[origin.raw]]) continue
+      image[origin.wire] = Math.max(0, origin.names.indexOf(node[origin.key]))
     }
     return [
       generic,
@@ -1063,8 +1072,10 @@ function materializeControlForest(units, { reverseSiblings = false, idOffset = 0
         ...(kind === 'image' ? {
           imageSlotType: imageSlot?.imageType ?? 0,
           imageField502: image?.field502 ?? 1,
+          imageField503: image?.field503 ?? 0,
           imageField504: image?.field504 ?? 1,
           imageField505: image?.field505 ?? 1,
+          imageField506: image?.field506 ?? 0,
           imageField507: image?.field507 ?? 2,
           imageFillType: image?.fillType ?? 1,
         } : {}),
@@ -1091,13 +1102,22 @@ function materializeControlForest(units, { reverseSiblings = false, idOffset = 0
         imageSource: 'StaticReference',
         imageId: imageSlot?.assetId ?? 0,
         imageType: imageSlot?.imageType === 1 ? 'Stretch' : 'Basic',
-        imageColor: Number.isFinite(imageSlot?.field502) ? (imageSlot.field502 >>> 0) : 0xffffffff,
+        // Proto3 omits scalar zero: an existing color slot without field502
+        // is transparent black. Use editor defaults only for a missing slot.
+        imageColor: imageSlot ? ((imageSlot.field502 ?? 0) >>> 0) : 0xffffffff,
         enableMask: image?.enableMask === 1,
         enableSoftEdge: image?.enableSoftEdge === 1, enableFill: image?.enableFill === 1,
         softEdgeMode: image?.softEdgePixel === 1 ? 'Pixel' : 'Percentage',
-        softEdgeWidthX: image?.border?.field501 ?? 8, softEdgeWidthY: image?.border?.field502 ?? 8,
+        // A present but empty vector is (0, 0), including explicit zeros that
+        // the protobuf decoder normalizes away. A missing vector keeps 8/8.
+        softEdgeWidthX: image?.border ? (image.border.field501 ?? 0) : 8,
+        softEdgeWidthY: image?.border ? (image.border.field502 ?? 0) : 8,
         horizontalSoftRange: image?.field512 ?? 85, verticalSoftRange: image?.field513 ?? 85,
         fillType: { 1: 'Horizontal', 2: 'Vertical', 3: 'Radial90', 4: 'Radial180', 5: 'Radial360' }[image?.fillType] || 'Horizontal',
+        fillHorizontalType: image?.field503 === 1 ? 'Right' : 'Left',
+        fillVerticalType: image?.field504 === 1 ? 'Top' : 'Bottom',
+        fillRadial90Type: ['BottomLeft', 'TopLeft', 'TopRight', 'BottomRight'][image?.field506 ?? 0] || 'BottomLeft',
+        fillRadialType: ['Bottom', 'Left', 'Top', 'Right'][image?.field507 ?? 0] || 'Bottom',
         // field508 is a proto3 scalar, so a valid encoded zero is omitted.
         // When filling is enabled, its absence therefore means exactly 0.
         fillAmount: Number.isFinite(image?.field508)

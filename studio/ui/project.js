@@ -23,7 +23,7 @@ import {
 } from './layout.js'
 import { readCurrentTransform, syncPlatformTransforms } from './sync.js'
 import { hitTest, inspectorDto, layoutTree, painterBoxes, treeRows } from './inspector.js'
-import { rawFieldDefinition, sanitizeRawFieldValue } from '../gia/raw-fields.js'
+import { IMAGE_FILL_ORIGINS, rawFieldDefinition, sanitizeRawFieldValue } from '../gia/raw-fields.js'
 import { assignGuids, restoreStoredAnimationLayer } from '../gia/codec.js'
 import { collectUsedGuids, nextFreeGuid } from '../gia/guid.js'
 import { migrateLayout } from './migrate-layout.js'
@@ -416,6 +416,10 @@ function applyPatchMutating(project, op) {
         const fillType = { 1: 'Horizontal', 2: 'Vertical', 3: 'Radial90', 4: 'Radial180', 5: 'Radial360' }[node.giaRaw[rawKey]]
         if (fillType) node.fillType = fillType
       }
+      if (node.kind === 'image') {
+        const origin = IMAGE_FILL_ORIGINS.find(origin => origin.raw === rawKey)
+        if (origin?.names[rawValue]) node[origin.key] = origin.names[rawValue]
+      }
       if (node.kind === 'keyhint' && rawKey === 'keyHintField501') node.keyboardKeyCode = node.giaRaw[rawKey]
       if (node.kind === 'keyhint' && rawKey === 'keyHintField502') node.controllerKeyCode = node.giaRaw[rawKey]
       if (node.kind === 'animation' && rawKey === 'effectSlot') node.animationId = node.giaRaw[rawKey]
@@ -481,6 +485,10 @@ function applyPatchMutating(project, op) {
       if (node.kind === 'image' && key === 'fillType') {
         const rawFillType = { Horizontal: 1, Vertical: 2, Radial90: 3, Radial180: 4, Radial360: 5 }[value]
         if (rawFillType) node.giaRaw.imageFillType = rawFillType
+      }
+      if (node.kind === 'image') {
+        const origin = IMAGE_FILL_ORIGINS.find(origin => origin.key === key)
+        if (origin) node.giaRaw[origin.raw] = origin.names.indexOf(value)
       }
       if (node.kind === 'reference' && key === 'referencedPrefabId') {
         node.giaRaw.templateRefSlot = value

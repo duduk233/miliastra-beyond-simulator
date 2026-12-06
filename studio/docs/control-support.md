@@ -143,7 +143,9 @@
 
 父子组合依据是 2026-11-21 的 IMGGEOM PC 回传（完整知识工作区 `probes/image-transform-type/device-20261121.md`，客户端版本未知，截图原件待补）。相对 100×42 的基准矩形，父子 Y `+45°/+45°` 侧立，`+45°/−45°` 恢复为原宽；反向组父 `localScaleZ=2` 后约为 1.5 倍宽。局部布局尺寸仍是 100×42。
 
-- **组合策略**：`ui/layout.js` 先解算未变换的锚点和尺寸，在各自轴心应用局部 XYZ 缩放与 Z-X-Y 欧拉旋转（`Ry * Rx * Rz`），保留深度合成父子后再正交投影。参考 `ugc-tool` `7bdf307` 的主动画画布；通用混合轴顺序仍是模拟器策略。保留背面镜像，不做透视、深度排序或深度平面裁切；层序不变。
+TORDER-01 的 2026-12-05 六行静态回传进一步支持父非等比缩放与子旋转的先后关系，以及 XYZ=`30/45/20°` 与“外 Y→中 X→内 Z”相同、与逆序嵌套不同；偏心轴心的彩色角标与参考白环相符。原图和测量在完整知识工作区 `probes/transform-order-20261205/`，设备、客户端版本与编辑态/试玩态未另行注明。
+
+- **组合策略**：`ui/layout.js` 先解算未变换的锚点和尺寸，在各自轴心应用局部 XYZ 缩放与 Z-X-Y 欧拉旋转（`Ry * Rx * Rz`），保留深度合成父子后再正交投影。受测组合已有 IMGGEOM/TORDER-01 证据；其它条件沿用此策略。保留背面镜像，不做透视、深度排序或深度平面裁切；层序不变。
 - DOM 编辑器、编辑 PNG、试玩 PNG/扁平 paint、Pixi WebGL 使用同一投影策略。填充、切片仍在控件本地绘制；遮罩和视窗按自身投影裁切。选择和命中使用各自的投影矩形：侧立的面本身不命中，未裁切的布局父级不拦下转回正面的子控件。这些是模拟器规则，不是 IMGGEOM 对真机命中或裁切的验证。
 - 回归：`test/rotation-xy.test.mjs` 覆盖 R0–R3 宽度、侧立／翻面、父字段／方法／Tween 的增量、轴心与选择；`web/test/image-mask-browser.test.mjs` 检查 WebGL 像素、遮罩、视窗与扁平回退；`test/gia-observed-fields.test.mjs` 验证独立 wire 字节。测试不读取外部探针文件。
 
@@ -162,19 +164,24 @@
 
 MASK v1 的 PC 真机回传确认：`enableMask` 裁切图片的后代，不裁切兄弟；`imageColor` alpha=0 不取消遮罩。像素羽化从对应两边向内衰减，羽化宽度 0 仍是硬边。真机两组软边并非逐像素相同：不透明遮罩组有较亮条带，具体合成过程未确认，详见完整工作区 `knowledge/fact.md` 的 MASK v1 条目。
 
-取形和羽化沿用 [Miliastra-image-editor-webui `103025f`](https://github.com/1475505/Miliastra-image-editor-webui/tree/103025f)；反转边界按 [`3b60f6a`](https://github.com/1475505/Miliastra-image-editor-webui/commit/3b60f6a00a24ca0991fe9014363cace658ff5d40) 对齐：
+TORDER-01 第 2/3 行确认受测祖先/后代变换与嵌套硬蒙版的有限反转；第 4 行量化支持矩形两轴透明度相乘、Pixel 羽化不随父 `(1.6,.65)` 拉宽或压窄。FEATHER-02 补充六种基础蒙版的 Pixel 对照：非矩形保留原轮廓，再乘控件矩形边界的渐变。预览与 Miliastra-image-editor-webui 同步修正：
+
+2026-12-06 实际导入原包并对照编辑、Pixi 试玩与 PNG 后，主要区域关系相符，圆形反转的小碎片边缘仍有残差；把整板统一到 1600×900 后，4A/B/C 过渡约为真机 5.3–5.5、本地 6.0 画布单位。原图的约 6.1 JPEG 像素不能直接当作 6.1 画布单位。当前父缩放补偿不等于绝对屏幕宽度已对齐；证据副本位于完整知识工作区 `probes/transform-order-20261205/local-import.md`。
 
 - **取形**：100001–100006 使用矩形、椭圆、三角、四角星、五角星、圆环代理。圆环内半轴为外半轴的80%，图片本体与遮罩采用同一几何；宽高分别缩放。白名单静态／Prefab 图片取素材原始 alpha，保留孔洞、半透明和留白，按 Basic／Stretch 先缩放或切片。图片着色与着色 alpha 不改变遮罩；进度填充仍只裁图片本体。
-- **羽化**：矩形沿四边线性向内；其它轮廓沿启用的 X/Y 轴双向扫描到透明像素，孔洞同样算边缘，覆盖率取原 alpha 与各轴渐变的最小值。Pixel 使用 `softEdgeWidthX/Y`；Percentage 使用 `轴尺寸 × (1-clamp(range,0,100)/100)/2`，其中 range 对应 `horizontalSoftRange/verticalSoftRange`。100为硬边、0为从两边渐变到中心；非当前模式的字段仍保留，不回写保存值。旧版忽略范围字段、将像素宽度当百分比的近似已替代。
+- **羽化**：矩形 Pixel 沿四边向内平滑过渡，两轴透明度相乘。先将 `softEdgeWidthX/Y` 除以累计变换的轴长度，再按 `t=clamp(边缘内距/(局部宽度×0.83),0,1)`、`alpha=t²(3−2t)` 采样。0.83 来自 FEATHER-01 的 3840×2160 原始 PNG（原生编辑器画布缩放 90%，客户端版本未知），用于减小软边偏宽和两端形状差异；这是显示校准，不是原生引擎常数，保存、Lua 与 GIA 原参数不变。独立观测样本与来源摘要保存在 `test/fixtures/feather-observed.json`；更换分辨率或编辑器缩放后不保证逐像素一致。
+- **非矩形 Pixel**：FEATHER-02 取自 2026-12-06 的 3840×2160 原始 PNG，原生编辑器画布缩放 90%。圆形、三角形、四角星、五角星和圆环在 Basic、112×112、缩放 1、关闭反转的条件下，渐变来自矩形框。栅格 alpha 乘以矩形两轴渐变，边缘距离从控件边界起算。其它素材使用同一预览策略，图形代理和抗锯齿仍有差异。原图采样和摘要在 `test/fixtures/contour-feather-observed.json`。[GIA 与原图局部对照](https://github.com/1475505/Miliastra-image-editor-webui/tree/main/demo/contour-feather-probe)
+- **Percentage**：保留先前近似，使用 `轴尺寸 × (1-clamp(range,0,100)/100)/2` 的线性过渡；非矩形仍按启用轴双向扫描到透明像素，取原 alpha 与各轴渐变的最小值。range 对应 `horizontalSoftRange/verticalSoftRange`，100 为硬边、0 为从两边渐变到中心。切换模式保留参数并立即重绘，扁平回退也保留模式。倾转/斜切换算与 Percentage 公式仍为近似。
+- **GIA 零值**：羽化宽度向量存在时，省略的分量按 0 读取，空向量为 `(0,0)`；只有整个向量缺失才沿用编辑器的 `8/8` 默认值。图片颜色槽存在但颜色值省略时按透明黑 `0x00000000` 读取，避免零透明度标尺变成白色。`test/gia-observed-fields.test.mjs` 用独立合成字节覆盖显式零、省略零、单轴羽化、JSON 重载与 GIA 往返，属于本地编解码验证。
 - **反转与合成**：先计算取形和羽化，只在遮罩自身的矩形内取 `1-alpha`，框外仍裁掉。这个矩形随控件变换，不是屏幕上的轴对齐包围盒。零尺寸或投影侧立的遮罩在正向、反向都不显示内容；反转实心矩形硬遮罩也不显示内容，这与关闭遮罩不同。按遮罩身份先合成整组（包括图片自身），再应用一次覆盖率；兄弟独立、嵌套逐层相乘。
 - **资源与边界**：轮廓栅格最长边1536（另加透明边界）；缺失／加载中的素材取空覆盖，反向也最多显示遮罩框内。异步加载及显式刷新会重绘静态场景，迟到结果不覆盖新来源／ID；Host 的 `assetWarnings` 与图片预览继续报告加载失败。点击命中仍按原布局矩形。
 
-证据：[图片编辑器 #1](https://github.com/1475505/Miliastra-image-editor-webui/issues/1) 报告真机开启反转后，移离矩形遮罩的圆环仍不可见（`provided_unverified / device`，版本未知）；`3b60f6a` 是其网页预览修复，不是真机实现。反转时的半透明边缘、非矩形轮廓、百分比及精确合成仍 `device_status=pending`。以下回归只验证模拟器。
+证据：[图片编辑器 #1](https://github.com/1475505/Miliastra-image-editor-webui/issues/1) 报告真机开启反转后，移离矩形遮罩的圆环仍不可见（`provided_unverified / device`，版本未知）；后续 TORDER-01 原图直接确认了受测嵌套矩形/圆形硬蒙版、有限反转和父缩放，FEATHER-02 确认受测基础形状的 Pixel 渐变来自矩形框（均为 `observed / device / passed`，范围如上）。反转时的半透明边缘、其它素材软边、百分比及倾转/斜切叠羽化仍 `device_status=pending`。以下回归验证模拟器实现，不增加真机覆盖范围。
 
 - PNG 与 Pixi 的树形及扁平回退使用相同分组边界，重叠子图不会叠加同一个遮罩的覆盖率；独立兄弟遮罩即使几何相同也分别合成。
 - PNG 两种方向都在与目标画布相交的遮罩包围盒内合成，像素按逆矩阵回到本地矩形采样。
-- Pixi 外层保留视窗裁切，内层执行图片遮罩；两者独立更新和释放。正向矩形硬边使用 Graphics，轮廓／羽化使用自有 alpha Sprite。反向直接把框内补集写入纹理，不对整个画面取反。相同栅格尺寸复用纹理，删除时释放；不销毁共享素材纹理。
-- 实现：`play/image-mask.js` 保存描述、采样与分组；`play/image-mask-raster.js` 绘制轮廓和扫描羽化；`assets/primitives.js` 共用代理几何。`session.js` 的场景指纹比较 `reverseMaskArea`、`horizontalSoftRange`、`verticalSoftRange`；Lua 单独写入其中任一字段，或 Tween 推进范围值，都能在下一次读取场景时更新试玩和试玩截图，不必同时改位置或素材。扁平回退保留遮罩素材身份。动效平面也使用同一覆盖率。
+- Pixi 外层保留视窗裁切，内层执行图片遮罩；两者独立更新和释放。正向矩形硬边使用 Graphics，轮廓／羽化使用自有 alpha Sprite。反向直接把框内补集写入纹理，不对整个画面取反。父级单独缩放会刷新受影响后代的 Pixel 局部宽度；扁平回退只补偿一次。相同栅格尺寸复用纹理，删除时释放；不销毁共享素材纹理。
+- 实现：`play/image-mask.js` 保存描述、采样与分组；`play/image-mask-raster.js` 绘制轮廓，Pixel 乘矩形渐变、Percentage 保留扫描羽化；`assets/primitives.js` 共用代理几何。`session.js` 的场景指纹比较 `reverseMaskArea`、`horizontalSoftRange`、`verticalSoftRange`；Lua 单独写入其中任一字段，或 Tween 推进范围值，都能在下一次读取场景时更新试玩和试玩截图，不必同时改位置或素材。扁平回退保留遮罩素材身份。动效平面也使用同一覆盖率。
 - 回归入口：`test/image-mask.test.mjs` 覆盖六种形状、孔洞、半透明、切片、羽化、嵌套、零尺寸、旋转、高 DPI 和 Lua 增量；`web/test/image-mask-browser.test.mjs` 核对 WebGL、PNG、编辑 DOM 和扁平回退，包含圆环与反向矩形完全错开的 0°／45°／90° 对照。动效组合见 `web/test/ui-vfx.test.mjs`。浏览器用例通过 `QXQY_BROWSER` 启用。
 
 <a id="编辑画布遮罩与羽化2026-10-20"></a>

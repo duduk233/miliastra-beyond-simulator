@@ -6,16 +6,26 @@
  * or hide children; pixel feather fades inward from both edges of that axis and
  * does not reveal content outside the rectangle. Width 0 stays a hard edge.
  *
- * Preview policy aligned with Miliastra-image-editor-webui 103025f: primitive /
- * texture alpha contours, inward scanline feather and percentage opaque spans.
+ * TORDER-01 (2026-12-05), rectangular Pixel masks: the two axis fades multiply,
+ * and parent scale does not scale the on-screen feather width.
+ * FEATHER-02 (2026-12-06): the five basic nonrectangular masks multiply their
+ * original contour by the rectangle's Pixel fades, preserving sloped edges and
+ * holes. The same preview policy is used for other textures (not measured).
+ * Percentage retains the earlier scanline approximation and opaque spans.
+ * Pixel fades use the FEATHER-01 PNG calibration (native editor,
+ * 90% canvas zoom): smoothstep over 0.83 of the compensated width. This is a
+ * display approximation; GIA/Lua parameters are not converted.
  * 3b60f6a bounds the complement after feathering to the mask rectangle.
  */
 import { applyMatrix } from '../ui/layout.js'
 import { imagePrimitive } from '../constants.js'
 import { imageSourceName } from '../assets/catalog.js'
-import { rasterizeMask, sampleMaskRaster } from './image-mask-raster.js'
+import { featherAxisCoverage, rasterizeMask, sampleMaskRaster } from './image-mask-raster.js'
 
 const nonnegative = value => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0
+
+const maskAxisScale = matrix => ({ x: Math.max(1e-8, Math.hypot(matrix.a, matrix.b)),
+  y: Math.max(1e-8, Math.hypot(matrix.c, matrix.d)) })
 
 export function imageMaskSpec(item, matrix) {
   if (!item || item.kind !== 'image' || item.enableMask !== true || !matrix) return null
@@ -26,6 +36,7 @@ export function imageMaskSpec(item, matrix) {
   const rawX = soft ? nonnegative(item.softEdgeWidthX) : 0
   const rawY = soft ? nonnegative(item.softEdgeWidthY) : 0
   const edge = (size, range) => size * (1 - Math.max(0, Math.min(100, Number(range ?? 85))) / 100) / 2
+  const scale = maskAxisScale(matrix)
   return {
     id: item.id,
     matrix,
@@ -36,8 +47,9 @@ export function imageMaskSpec(item, matrix) {
     imageSource: imageSourceName(item.imageSource),
     imageType: item.imageType?.Name ?? item.imageType ?? null,
     reverseMaskArea: item.reverseMaskArea === true,
-    featherX: soft && percent ? edge(width, item.horizontalSoftRange) : rawX,
-    featherY: soft && percent ? edge(height, item.verticalSoftRange) : rawY,
+    softEdgeMode: percent ? 'Percentage' : 'Pixel',
+    featherX: soft && percent ? edge(width, item.horizontalSoftRange) : rawX / scale.x,
+    featherY: soft && percent ? edge(height, item.verticalSoftRange) : rawY / scale.y,
   }
 }
 
@@ -54,17 +66,9 @@ export function imageMaskCoverage(localX, localY, mask, raster) {
   // A reversed mask only complements in local rectangle coordinates, never
   // outside the box (including the corners of a rotated box's screen bounds).
   if (!(Math.abs(localX) < mask.width / 2 && Math.abs(localY) < mask.height / 2)) return 0
-  const fade = (distance, feather) => {
-    if (distance <= 0) return 0
-    if (!(feather > 0) || distance >= feather) return 1
-    return distance / feather
-  }
-  const coverage = mask.primitive && mask.primitive !== 'rect' ? sampleMaskRaster(localX, localY, mask, raster) : Math.min(
-    fade(localX + mask.width / 2, mask.featherX),
-    fade(mask.width / 2 - localX, mask.featherX),
-    fade(localY + mask.height / 2, mask.featherY),
-    fade(mask.height / 2 - localY, mask.featherY),
-  )
+  const coverage = mask.primitive && mask.primitive !== 'rect' ? sampleMaskRaster(localX, localY, mask, raster)
+    : featherAxisCoverage(mask.width / 2 - Math.abs(localX), mask.featherX, mask.softEdgeMode)
+      * featherAxisCoverage(mask.height / 2 - Math.abs(localY), mask.featherY, mask.softEdgeMode)
   return mask.reverseMaskArea ? 1 - coverage : coverage
 }
 
@@ -109,11 +113,16 @@ export function maskedPaintScene(items) {
       const z = entries.length - 1 - index
       if (entry.mask) {
         const mask = entry.mask
+        const scale = maskAxisScale(mask.matrix)
         nodes.push({ id, parent, z, group: false, kind: 'image', primitive: mask.primitive || 'rect', imageColor: 0,
           imageId: mask.imageId, imageSource: mask.imageSource, imageType: mask.imageType, reverseMaskArea: mask.reverseMaskArea,
           sourceWidth: mask.width, sourceHeight: mask.height, projectedMatrix: mask.matrix,
-          enableMask: true, enableSoftEdge: true, softEdgeMode: 'Pixel',
-          softEdgeWidthX: mask.featherX, softEdgeWidthY: mask.featherY })
+          enableMask: true, enableSoftEdge: true, softEdgeMode: mask.softEdgeMode ?? 'Pixel',
+          horizontalSoftRange: mask.width > 0 ? 100 * (1 - 2 * mask.featherX / mask.width) : 100,
+          verticalSoftRange: mask.height > 0 ? 100 * (1 - 2 * mask.featherY / mask.height) : 100,
+          // Flattened masks already contain local widths. Restore Pixel units
+          // before imageMaskSpec converts them, so scaling is applied once.
+          softEdgeWidthX: mask.featherX * scale.x, softEdgeWidthY: mask.featherY * scale.y })
         visit(entry.children, id)
       } else {
         const item = entry.item

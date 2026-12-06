@@ -15,6 +15,9 @@ import { createStudio } from '../../studio/index.js'
 import { createWebServer } from '../server.js'
 import { ImageAssetStore } from '../../studio/host/image-assets.js'
 import { imageAssetKey } from '../../studio/assets/catalog.js'
+import { createNode } from '../../studio/ui/authoring.js'
+import { createRectTransform } from '../../studio/ui/layout.js'
+import { PLATFORMS } from '../../studio/constants.js'
 
 // Native Canvas instances must come from the same module as Host PNG.
 const { createCanvas, loadImage } = createRequire(new URL('../../studio/package.json', import.meta.url))('@napi-rs/canvas')
@@ -74,15 +77,45 @@ renderer.ready.then(() => window.ready = true);
     await check(scene, maskAlphas[name])
     await check(scene, maskAlphas[name], true)
   }
+  const feather = contourScene('rect', { sourceWidth: 120, sourceHeight: 68,
+    enableSoftEdge: true, softEdgeWidthX: 10, softEdgeWidthY: 10 })
+  const featherSamples = [[29, 80], [120, 63], [29, 63], [120, 80]]
+  // TORDER-01 row 4: parent (1.6,.65) leaves the Pixel transition width fixed.
+  for (const flat of [false, true]) {
+    Object.assign(feather.nodes[0].matrix, { a: 1, d: 1 })
+    await check(feather, [188, 188, 138, 255], flat, [[65, 80], [120, 51], [65, 51], [120, 80]])
+    Object.assign(feather.nodes[0].matrix, { a: 1.6, d: .65 })
+    await check(feather, [188, 192, 141, 255], flat, featherSamples)
+  }
+  Object.assign(feather.nodes[0].matrix, { a: 1, d: 1 })
+  await check(feather, [255], false, [[120, 80]])
+  await browser.evaluate(`window.featherTexture=renderer.nodes.get('mask').__imageMask.texture;void 0`)
+  Object.assign(feather.nodes[0].matrix, { a: 1.6, d: .65 })
+  const scaledFeather = await browser.evaluate(`window.sample(${JSON.stringify({ format: 'tree-v1', reset: false, changed: [feather.nodes[0]] })},false,${JSON.stringify(featherSamples)})`)
+  scaledFeather.forEach((pixel, i) => assert.ok(Math.abs(pixel[3] - [188, 192, 141, 255][i]) <= 2, 'parent-only scale repaints descendant feather'))
+  assert.equal(await browser.evaluate(`renderer.nodes.get('mask').__imageMask.texture === featherTexture`), true, 'scale changes reuse the GPU texture')
   for (const [primitive, alpha] of Object.entries(contourAlphas)) for (const reverseMaskArea of [false, true]) {
     const scene = contourScene(primitive, { reverseMaskArea })
     const expected = alpha.map((a, i) => reverseMaskArea && i !== 0 ? 255 - a : a)
     await check(scene, expected, false, contourSamples)
     await check(scene, expected, true, contourSamples)
   }
+  // FEATHER-02: diagonals, concave corners and the ring's inner edge remain
+  // hard away from the rectangle fade. Rim samples are 5.5 units from a side.
+  for (const [primitive, samples, expected] of [
+    ['circle', [[156, 116], [170, 80], [70, 30]], [255, 96, 0]],
+    ['triangle', [[95, 80], [120, 130], [70, 30]], [255, 96, 0]],
+    ['fourstar', [[130, 90], [170, 80], [70, 30]], [255, 96, 0]],
+    ['fivestar', [[120, 52], [170, 64], [70, 30]], [255, 96, 0]],
+    ['ring', [[155, 115], [170, 80], [120, 80]], [255, 96, 0]],
+  ]) {
+    const scene = contourScene(primitive, { sourceWidth: 112, sourceHeight: 112,
+      enableSoftEdge: true, softEdgeWidthX: 16, softEdgeWidthY: 16 })
+    for (const flat of [false, true]) await check(scene, expected, flat, samples)
+  }
   await check(contourScene('ring', { reverseMaskArea: true, sourceWidth: 0 }), contourSamples.map(() => 0), false, contourSamples)
   const inverseSoft = contourScene('rect', { reverseMaskArea: true, enableSoftEdge: true, softEdgeWidthX: 20 })
-  for (const flat of [false, true]) await check(inverseSoft, [0, 121, 0, 0, 6], flat)
+  for (const flat of [false, true]) await check(inverseSoft, [0, 78, 0, 0, 0], flat)
   for (const angle of [0, 45, 90]) {
     const disjoint = disjointReverseMaskScene(angle)
     for (const flat of [false, true]) await check(disjoint, [0, 0], flat, [[164, 80], [76, 80]])
@@ -93,7 +126,7 @@ renderer.ready.then(() => window.ready = true);
   rotated.nodes[2].sourceHeight = 140
   // (80,50) is inside the screen bounds but outside the rotated rectangle;
   // (148,51) is 9.7 units inside the right feather in mask-local coordinates.
-  for (const flat of [false, true]) await check(rotated, [0, 131, 0], flat, [[80, 50], [148, 51], [120, 80]])
+  for (const flat of [false, true]) await check(rotated, [0, 96, 0], flat, [[80, 50], [148, 51], [120, 80]])
   const percentage = contourScene('rect', { enableSoftEdge: true, softEdgeMode: 'Percentage', horizontalSoftRange: 100, verticalSoftRange: 100 })
   // The two edge samples are 10.5 units into the mask; range 60 gives a 20-unit feather on a 100-unit side.
   const percentageSamples = [[60, 80], [80, 80], [120, 40], [120, 80]]
@@ -116,13 +149,22 @@ renderer.ready.then(() => window.ready = true);
   const artwork = radial.nodes.at(-1)
   Object.assign(artwork, { sourceWidth: 100, sourceHeight: 60, fillType: 'Radial360', fillRadialType: 'Top', fillAmount: .75 })
   const fillSamples = [[90, 65], [150, 65], [90, 95], [150, 95], [128, 94], [75, 95], [164, 95]]
-  await check(radial, [0, 134, 121, 134, 0, 0, 0], false, fillSamples)
+  await check(radial, [0, 100, 78, 100, 0, 0, 0], false, fillSamples)
   const turned = { format: 'tree-v1', reset: false, changed: [{ ...artwork, fillRadialType: 'Right' }] }
   const filled = await browser.evaluate(`window.sample(${JSON.stringify(turned)},false,${JSON.stringify(fillSamples)})`)
-  for (const [i, alpha] of [121, 0, 121, 134, 0, 0, 0].entries()) {
+  for (const [i, alpha] of [78, 0, 78, 100, 0, 0, 0].entries()) {
     assert.ok(Math.abs(filled[i][3] - alpha) <= 2, `changing only the origin updates the GPU clip at ${fillSamples[i]}`)
   }
-  await check(radial, [0, 134, 121, 134, 0, 0, 0], true, fillSamples)
+  await check(radial, [0, 100, 78, 100, 0, 0, 0], true, fillSamples)
+  // Device comparison: the point 45% from left / 50% from top stays inside
+  // the Radial90 half cut when a triangle is widened. Check actual GPU pixels.
+  const radial90 = { ...radial, nodes: [radial.nodes[0], { ...artwork, parent: 'root', primitive: 'triangle',
+    imageId: 100003, sourceHeight: 140, fillType: 'Radial90', fillRadial90Type: 'BottomLeft', fillAmount: .5 }] }
+  for (const width of [140, 200]) {
+    radial90.nodes[1].sourceWidth = width
+    const samples = [[120 - width * .05, 80], [120 + width * .05, 80]]
+    for (const flat of [false, true]) await check(radial90, [255, 0], flat, samples)
+  }
   const contour = contourScene('circle')
   await check(contour, contourAlphas.circle, false, contourSamples)
   const baseMask = contour.nodes.find(n => n.id === 'mask')
@@ -138,7 +180,7 @@ renderer.ready.then(() => window.ready = true);
   await check(grid, maskAlphas.grid)
   const item = grid.nodes.find(n => n.id === 'mask')
   for (const [extra, alpha] of [
-    [{ softEdgeWidthX: 40 }, [0, 0, 194, 255, 0]],
+    [{ softEdgeWidthX: 40 }, [0, 0, 250, 255, 0]],
     [{ sourceWidth: 0 }, [0, 0, 0, 0, 0]],
     [{}, maskAlphas.grid],
     [{ enableMask: false }, maskAlphas.grid],
@@ -174,7 +216,7 @@ renderer.ready.then(() => window.ready = true);
   }
 
   // Separate projected planes: viewport x=110..130, image mask x=85..125
-  // with an 8-unit on-screen feather. The face behind them remains face-on.
+  // with a 20-unit on-screen Pixel feather. The face behind them remains face-on.
   const projected = maskScenes().grid
   const [, viewport, mask, face] = projected.nodes
   mask.group = true
@@ -183,7 +225,7 @@ renderer.ready.then(() => window.ready = true);
   mask.projectedMatrix = plane(.4, -15)
   face.projectedMatrix = plane(1)
   const projectedSamples = [[89, 80], [112, 80], [121, 80], [128, 80], [135, 80]]
-  for (const flat of [true, false]) await check(projected, [0, 255, 112, 0, 0], flat, projectedSamples)
+  for (const flat of [true, false]) await check(projected, [0, 216, 29, 0, 0], flat, projectedSamples)
   await browser.evaluate(`window.tiltMaskTexture = renderer.nodes.get('mask').__imageMask.texture;void 0`)
   const deltaAlphas = async changed => {
     const delta = { format: 'tree-v1', reset: false, changed }
@@ -193,7 +235,7 @@ renderer.ready.then(() => window.ready = true);
   // Projection-only movement must not rebuild the soft edge raster.
   mask.projectedMatrix = plane(.4, -7)
   const movedAlphas = await deltaAlphas([mask])
-  for (const [i, alpha] of [0, 255, 255, 143, 0].entries()) {
+  for (const [i, alpha] of [0, 255, 198, 46, 0].entries()) {
     assert.ok(Math.abs(movedAlphas[i] - alpha) <= 2, `moved mask alpha at ${projectedSamples[i]}`)
   }
   assert.equal(await browser.evaluate(`renderer.nodes.get('mask').__imageMask.texture === tiltMaskTexture`), true)
@@ -246,8 +288,19 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), 'qxqy-editor-mask-'))
   const project = editorMaskProject({ nested: true })
-  const inner = project.root.children[0].children.find(n => n.id === 'mask').children[0]
+  const outer = project.root.children[0].children.find(n => n.id === 'mask')
+  Object.assign(outer, { horizontalSoftRange: 60, verticalSoftRange: 100 })
+  const inner = outer.children[0]
   for (const image of [inner, ...inner.children]) for (const transform of Object.values(image.transformByPlatform)) transform.size.y = 100
+  // Separate artwork exercises the editor path, not only the runtime renderer.
+  for (const [id, x, imageId, fillType, origin] of [
+    ['fill-triangle', -260, 100003, 'Radial90', 'BottomLeft'],
+    ['fill-sprite', 260, 101001, 'Radial360', 'Top'],
+  ]) project.root.children[0].children.unshift(createNode('image', {
+    id, name: id, imageId, imageType: 'Basic', imageColor: 0xffffffff,
+    enableFill: true, fillType, fillRadial90Type: 'BottomLeft', fillRadialType: origin === 'Top' ? 'Top' : 'Bottom', fillAmount: .5,
+    transformByPlatform: Object.fromEntries(PLATFORMS.map(p => [p, createRectTransform({ size: [200, 100], offset: [x, 200] })])),
+  }))
   const studio = createStudio(project)
   const assetImage = createCanvas(10, 10), assetContext = assetImage.getContext('2d')
   assetContext.fillStyle = '#fff'; assetContext.fillRect(0, 0, 10, 10); assetContext.clearRect(2, 2, 6, 6)
@@ -279,11 +332,31 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
   assert.equal(await evaluate(`document.querySelectorAll('[data-mask-id="mask"] [data-control-id]').length`), 4)
   let pixel = await sample()
   assert.deepEqual(pixel(740, 450), [0, 0, 0, 255])
-  assert.ok(Math.abs(pixel(760, 450)[0] - 70) <= 3, 'nested groups multiply; overlapping children share each feather')
+  assert.ok(Math.abs(pixel(760, 450)[0] - 123) <= 3, 'nested groups multiply; overlapping children share each feather')
   assert.deepEqual(pixel(800, 450), [255, 0, 0, 255])
   assert.deepEqual(pixel(910, 450), [0, 0, 255, 255])
+  assert.deepEqual(pixel(530, 250), [255, 255, 255, 255], 'wide triangle retains the left side of a normalized radial cut')
+  assert.deepEqual(pixel(550, 250), [0, 0, 0, 255], 'triangle progress clips its artwork')
+  await wait(`!!document.querySelector('[data-control-id="fill-sprite"] canvas')`)
+  const spritePixel = () => evaluate(`(()=>{const c=document.querySelector('[data-control-id="fill-sprite"] canvas');return [c.getContext('2d').getImageData(1,1,1,1).data[3],c.getContext('2d').getImageData(8,1,1,1).data[3]]})()`)
+  await wait(`document.querySelector('[data-control-id="fill-sprite"] canvas').width === 10`)
+  assert.deepEqual(await spritePixel(), [0, 255], 'sprite applies the Top radial sector')
+  await evaluate(`Array.from(document.querySelectorAll('.qxsim-row')).find(row=>row.querySelector('.qxsim-row-label')?.textContent==='fill-sprite').click()`)
+  await wait(`Boolean(document.querySelector('[data-selection-id="fill-sprite"]'))`)
+  await evaluate(`(()=>{const field=Array.from(document.querySelectorAll('.qxsim-field')).find(row=>row.querySelector('.qxsim-field-label')?.textContent==='起点');const select=field.querySelector('select');select.value='Bottom';select.dispatchEvent(new Event('change',{bubbles:true}));})()`)
+  await wait(`(()=>{const c=document.querySelector('[data-control-id="fill-sprite"] canvas');return c.getContext('2d').getImageData(1,1,1,1).data[3]===255})()`)
+  assert.deepEqual(await spritePixel(), [255, 0], 'origin-only edits redraw the sprite clip')
   await evaluate(`Array.from(document.querySelectorAll('.qxsim-row')).find(row=>row.querySelector('.qxsim-row-label')?.textContent==='mask').click()`)
   await wait(`Boolean(document.querySelector('[data-selection-id="mask"]'))`)
+  // Both modes resolve to widths 20/0; only the interpolation changes.
+  const chooseMode = value => evaluate(`(()=>{const select=Array.from(document.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value==='Pixel'));select.value=${JSON.stringify(value)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`)
+  const pixelMask = await evaluate(`document.querySelector('[data-mask-id="mask"]').style.maskImage`)
+  await chooseMode('Percentage')
+  await wait(`document.querySelector('[data-mask-id="mask"]').style.maskImage !== ${JSON.stringify(pixelMask)}`)
+  pixel = await sample()
+  assert.ok(Math.abs(pixel(760, 450)[0] - 93) <= 3, 'mode-only edit repaints equal-width gradients')
+  await chooseMode('Pixel')
+  await wait(`document.querySelector('[data-mask-id="mask"]').style.maskImage === ${JSON.stringify(pixelMask)}`)
   const previousMask = await evaluate(`document.querySelector('[data-mask-id="mask"]').style.maskImage`)
   await evaluate(`(() => {
     const row=Array.from(document.querySelectorAll('.qxsim-pair')).find(row=>row.querySelector('.qxsim-pair-name')?.textContent==='羽化宽度');
@@ -294,7 +367,7 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
   await evaluate(`document.activeElement.blur()`)
   await wait(`document.querySelector('[data-mask-id="mask"]').style.maskImage !== ${JSON.stringify(previousMask)}`)
   pixel = await sample()
-  assert.ok(Math.abs(pixel(760, 450)[0] - 35) <= 3, 'inspector commit updates feathering without a page refresh')
+  assert.ok(Math.abs(pixel(760, 450)[0] - 42) <= 3, 'inspector commit updates feathering without a page refresh')
   await evaluate(`Array.from(document.querySelectorAll('.qxsim-row')).find(row=>row.querySelector('.qxsim-row-label')?.textContent==='red').click()`)
   await wait(`Boolean(document.querySelector('[data-selection-id="red"]'))`)
   assert.equal(await evaluate(`document.querySelector('[data-selection-id="red"]').closest('.qxsim-mask-group') === null`), true)
@@ -326,6 +399,13 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
   pixel = await sample()
   assert.deepEqual(pixel(800, 450), [255, 0, 0, 255])
   assert.deepEqual(pixel(760, 410), [0, 0, 0, 255], 'circle clips the rectangle corner in DOM')
+  await toggle('边缘羽化')
+  await wait(`Array.from(document.querySelectorAll('.qxsim-switch-row')).find(row=>row.textContent==='边缘羽化').querySelector('input').checked`)
+  pixel = await sample()
+  assert.deepEqual(pixel(768, 418), [255, 0, 0, 255], 'Pixel fade does not erode the circle diagonal in DOM')
+  assert.ok(Math.abs(pixel(754, 450)[0] - 46) <= 3, 'the same circle still fades near the rectangle side')
+  await toggle('边缘羽化')
+  await wait(`!Array.from(document.querySelectorAll('.qxsim-switch-row')).find(row=>row.textContent==='边缘羽化').querySelector('input').checked`)
   await toggle('遮罩区域反转')
   await wait(`Array.from(document.querySelectorAll('.qxsim-switch-row')).find(row=>row.textContent==='遮罩区域反转').querySelector('input').checked`)
   pixel = await sample()
@@ -354,10 +434,21 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
   await wait(`document.querySelector('[data-control-id="inner"] canvas').dataset.imageType === 'Basic'`)
   pixel = await sample()
   assert.deepEqual(pixel(762, 450), [255, 0, 0, 255], 'Basic alpha border expands with the image')
-  const oldMask = await evaluate(`document.querySelector('[data-mask-id="inner"]').style.maskImage`)
+  assert.deepEqual(pixel(800, 450), [0, 0, 0, 255], 'the old image still has a hole')
   assetContext.fillStyle = '#fff'; assetContext.fillRect(0, 0, 10, 10)
   await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='↻ 重新下载此素材').click()`)
-  await wait(`document.querySelector('[data-mask-id="inner"]').style.maskImage !== ${JSON.stringify(oldMask)}`)
+  // The refresh first paints an empty mask while the replacement image loads.
+  await wait(`(async () => {
+    const maskImage = document.querySelector('[data-mask-id="inner"]').style.maskImage
+    const image = new Image()
+    image.src = maskImage.slice(5, -2)
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext('2d')
+    context.drawImage(image, -800, -450)
+    return context.getImageData(0, 0, 1, 1).data[3] === 255
+  })()`)
   pixel = await sample()
   assert.deepEqual(pixel(800, 450), [255, 0, 0, 255], 'refresh changes coverage without reload')
 })

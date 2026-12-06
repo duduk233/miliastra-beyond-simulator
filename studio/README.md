@@ -87,9 +87,13 @@ Runtime 保留 Lua `EnumItem` 身份，`play/session.js` 在 scene/paint 边界�
 
 Lua 调用图片的 `SetFillHorizontal`、`SetFillVertical`、`SetFillRadial90`、`SetFillRadial180`、`SetFillRadial360` 后，试玩画面和试玩 PNG 截图会显示对应填充。不需要在检视器打开开关。直接修改 `fillType`、方向/起点字段也会更新画面，`fillAmount` 可以用 Tween 变化。`0` 不画图片，`1` 显示整图；`SetFillUnused()` 取消进度裁切。
 
-径向效果按 [Miliastra-image-editor-webui `2b8ced9` 的 `maskPreview.ts`](https://github.com/1475505/Miliastra-image-editor-webui/blob/2b8ced9595773ebbfc2dbc1d2f723ee5379abce8/frontend/src/maskPreview.ts#L78-L117) 对齐：90° 从所选角、180° 从所选边的中点、360° 从图片中心朝所选边开始，均顺时针。`play/image-fill.js` 在图片局部坐标求裁切区域，试玩 Pixi 和 PNG 共用。填充随图片变换，只裁图片本身，不改变子控件、点击范围或遮罩轮廓。编辑画布不执行 Lua，检视器、存档和 GIA 编解码规则不变。
+径向效果与 [Miliastra-image-editor-webui 的 `maskPreview.ts`](https://github.com/1475505/Miliastra-image-editor-webui/blob/main/frontend/src/maskPreview.ts) 对齐：90° 从所选角、180° 从所选边的中点、360° 从图片中心朝所选边开始，均顺时针。`play/image-fill.js` 先在归一化图片坐标求裁切区域，再按宽高拉伸；编辑画布、编辑器 PNG、试玩 Pixi 与试玩 PNG 共用。2026-12-05 对齐了用户 Radial90 左下起点 50% 真机对照支持的尺寸行为：拉宽图片时分界随对角线变化。旧版直接用像素角度，非正方形图片会偏离此规则。填充随图片变换，只裁图片本身，不改变子控件、点击范围或遮罩轮廓。编辑画布不执行 Lua，按 Authoring 的 `enableFill` 与参数显示。
 
-回归：`test/image-fill.test.mjs` 在 Lua VM 中调用填充、变更起点、驱动 Tween，检查增量与 PNG 像素；`web/test/image-mask-browser.test.mjs` 在 Edge 验证 WebGL 裁切、拉伸素材和反向遮罩组合。结果为 `observed / simulator`，对应真机径向像素效果仍待验证（`device_status=pending`）。
+GIA 按填充类型分别读写水平、垂直、90°、180°/360° 的方向槽（503/504/506/507），避免导入 Top 起点后回退成 Bottom。已知方向支持 JSON 重载及修改后导出；未知原始方向值保留，明确修改方向才替换。完整导入回归同时修复了编辑画布和编辑器 PNG 的径向裁切遗漏。
+
+TORDER-01 同日六行原生端回传补充了 Radial180 Top 25%、Radial360 Top 13% 的非等比分界测量，并观察到 106030 在 190×70、Radial90 左下 37% 下的 Basic/Stretch 差异与整控件填充边界。原图和数据在完整知识工作区 `probes/transform-order-20261205/`；客户端版本与设备未另行注明。其它进度/起点及切片边界沿用同一预览策略，不由这些样本穷尽证明。
+
+回归：`test/image-fill.test.mjs` 在 Lua VM 中调用填充、变更起点、驱动 Tween，检查增量、非等比尺寸与编辑/试玩 PNG、Pixi；`test/gia-observed-fields.test.mjs` 使用独立字节覆盖方向导入、重载、原始值保留和编辑后导出；`web/test/image-mask-browser.test.mjs` 在 Edge 验证 DOM 图元/素材裁切、只改起点、WebGL 裁切、拉伸素材和反向遮罩组合。结果为 `observed / simulator`，真机范围以上述样本为准。父子变换、嵌套蒙版与 Pixel 羽化的同次回传见[控件支持说明](docs/control-support.md#图片遮罩与羽化)。
 
 ## 浏览器图形缓存
 

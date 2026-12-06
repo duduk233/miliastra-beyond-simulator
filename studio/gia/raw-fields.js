@@ -1,3 +1,10 @@
+export const IMAGE_FILL_ORIGINS = Object.freeze([
+  { key: 'fillHorizontalType', raw: 'imageField503', wire: 'field503', types: ['Horizontal'], names: ['Left', 'Right'] },
+  { key: 'fillVerticalType', raw: 'imageField504', wire: 'field504', types: ['Vertical'], names: ['Bottom', 'Top'] },
+  { key: 'fillRadial90Type', raw: 'imageField506', wire: 'field506', types: ['Radial90'], names: ['BottomLeft', 'TopLeft', 'TopRight', 'BottomRight'] },
+  { key: 'fillRadialType', raw: 'imageField507', wire: 'field507', types: ['Radial180', 'Radial360'], names: ['Bottom', 'Left', 'Top', 'Right'] },
+])
+
 const COMMON_FIELDS = Object.freeze([
   {
     key: 'genericField501',
@@ -65,9 +72,11 @@ const KIND_FIELDS = Object.freeze({
   image: [
     { key: 'imageSlotType', label: '图片类型原始值', type: 'number', defaultValue: 0, wire: 'ImageSlotConfig.imageType' },
     { key: 'imageField502', label: '图片标记 field502', type: 'number', defaultValue: 1, wire: 'ImageConfig.field502' },
-    { key: 'imageField504', label: '图片标记 field504', type: 'number', defaultValue: 1, wire: 'ImageConfig.field504' },
+    { key: 'imageField503', label: '水平填充方向', type: 'number', defaultValue: 0, wire: 'ImageConfig.field503' },
+    { key: 'imageField504', label: '垂直填充方向', type: 'number', defaultValue: 1, wire: 'ImageConfig.field504' },
     { key: 'imageField505', label: '图片标记 field505', type: 'number', defaultValue: 1, wire: 'ImageConfig.field505' },
-    { key: 'imageField507', label: '图片标记 field507', type: 'number', defaultValue: 2, wire: 'ImageConfig.field507' },
+    { key: 'imageField506', label: '90 度填充起点', type: 'number', defaultValue: 0, wire: 'ImageConfig.field506' },
+    { key: 'imageField507', label: '180/360 度填充起点', type: 'number', defaultValue: 2, wire: 'ImageConfig.field507' },
     {
       key: 'imageFillType',
       label: '填充形状枚举原始值',

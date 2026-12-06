@@ -2,6 +2,7 @@ import { createScriptSyncPanel } from './script-sync.js'
 import { createControlGuidSyncPanel } from './control-guid-sync.js'
 import { createPlayLauncher } from './play-launcher.js'
 import { createImagePreview, createImageTypeField } from './image-preview.js'
+import { imageFillClip } from '../studio/play/image-fill.js'
 import { createUIVfxComponents } from './ui-vfx-preview.js'
 import { createColorField } from './color-field.js'
 import { controlTransformStyle } from './control-transform.js'
@@ -580,7 +581,17 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
         style: { ...style, border: '1px solid #61b9ff', background: 'transparent', zIndex: 2 } },
         kind !== 'container' ? ['tl', 'tr', 'bl', 'br'].map(pos => e('i', { key: pos, className: `qxsim-handle ${pos}` })) : null)
       if (textKind && fontFamily) style.fontFamily = fontFamily
-      if (kind === 'image') Object.assign(style, shape(item.primitive, argb(item.imageColor, 0xffffffff)))
+      const filledPrimitive = kind === 'image' && item.primitive !== 'sprite' && item.enableFill
+      if (kind === 'image' && !filledPrimitive) Object.assign(style, shape(item.primitive, argb(item.imageColor, 0xffffffff)))
+      else if (filledPrimitive) {
+        // Keep shape clipping on the artwork and progress clipping on its
+        // wrapper, so a radial cut also works on triangles, stars and rings.
+        style.background = 'transparent'
+        const clip = imageFillClip(item, 1, 1)
+        if (clip?.kind === 'empty') style.clipPath = 'inset(50%)'
+        else if (clip?.kind === 'rect') style.clipPath = `inset(${(clip.y + .5) * 100}% ${(0.5 - clip.x - clip.width) * 100}% ${(0.5 - clip.y - clip.height) * 100}% ${(clip.x + .5) * 100}%)`
+        else if (clip?.kind === 'polygon') style.clipPath = `polygon(${Array.from({ length: clip.points.length / 2 }, (_, i) => `${(clip.points[i * 2] + .5) * 100}% ${(clip.points[i * 2 + 1] + .5) * 100}%`).join(',')})`
+      }
       else if (textKind) {
         const anchor = textAnchor(item)
         style.background = argb(item.bgColor, 0x00ffffff)
@@ -591,7 +602,8 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       else if (kind === 'container') style.background = 'transparent'
       else if (kind === 'keyhint') { style.background = 'transparent'; style.border = 'none' }
       const content = kind === 'keyhint' ? e(KeyHintPreview, { item, zoom }) : kind === 'image' && item.primitive === 'sprite' ? e(ImagePreview, { key: imageAssetKey(item.imageId, item.imageSource), item }) : textKind ? e(TextPreview, { item, zoom, fontFamily }) : kind === 'image' && item.primitive === 'missing' ? e('span', { className: 'qxsim-box-label' }, t`缺少图片 ${item.imageId || ''}`) : kind !== 'container' && kind !== 'image' ? e('span', { className: 'qxsim-box-label' }, item.name || t(KIND_META[kind]?.[1]) || kind) : null
-      return e('div', { key: item.id, 'data-control-id': item.id, className: `qxsim-box ${kind}${item.instantiated ? ' dynamic' : ''}${item.pressed ? ' pressed' : ''}`, style }, content)
+      return e('div', { key: item.id, 'data-control-id': item.id, className: `qxsim-box ${kind}${item.instantiated ? ' dynamic' : ''}${item.pressed ? ' pressed' : ''}`, style }, filledPrimitive
+        ? e('div', { style: { position: 'absolute', inset: 0, ...shape(item.primitive, argb(item.imageColor, 0xffffffff)) } }, content) : content)
     }
 
     function ExportPreview({ snapshot, fontFamily }) {

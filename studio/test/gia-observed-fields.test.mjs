@@ -13,6 +13,7 @@ const msg = (n, b) => cat(vi(n * 8 + 2), vi(b.length), b)
 const num = (n, v) => cat(vi(n * 8), vi(v))
 const str = (n, v) => msg(n, Buffer.from(v))
 const hex = s => Buffer.from(s, 'hex')
+const float = (n, v) => { const b = Buffer.alloc(4); b.writeFloatLE(v); return cat(vi(n * 8 + 5), b) }
 function envelope(payload) {
   const head = Buffer.alloc(20), tail = Buffer.alloc(4)
   ;[payload.length + 20, 1, 0x326, 3, payload.length].forEach((v, i) => head.writeUInt32BE(v, i * 4))
@@ -36,12 +37,101 @@ const all = (b, n) => fields(b).filter(([k]) => k === n).map(([, v]) => v)
 const first = (b, n) => all(b, n)[0] ?? Buffer.alloc(0)
 const details = u => all(first(first(u, 19), 1), 505).map(d => first(d, 503))
 const slot = (n, value) => msg(505, msg(503, msg(n, value)))
-function clientSlotFixture(field, bytes) {
+function clientSlotFixture(field, bytes, extraSlots = []) {
   const platforms = PLATFORMS.map((_, i) => msg(501, cat(num(501, i), msg(502, Buffer.alloc(0)))))
-  const content = cat(num(501, 1073744900), slot(13, msg(12, cat(...platforms))), slot(field, bytes))
+  const content = cat(num(501, 1073744900), slot(13, msg(12, cat(...platforms))), slot(field, bytes), ...extraSlots)
   return envelope(msg(1, cat(msg(1, num(4, 1073744900)), str(3, 'hint'), num(5, 70), msg(19, msg(1, content)))))
 }
 const keyHintFixture = wire => clientSlotFixture(83, hex(wire))
+
+test('zero and single-axis feather widths survive native GIA import, JSON reload and export', () => {
+  // Proto3 may omit zero components even when the vector message is present.
+  // Only a missing vector uses the editor's fallback; an empty vector is (0, 0).
+  for (const [border, expected] of [
+    [null, [8, 8]],
+    [Buffer.alloc(0), [0, 0]],
+    [cat(float(501, 0), float(502, 0)), [0, 0]],
+    [float(501, 16), [16, 0]],
+    [float(502, 32), [0, 32]],
+    [cat(float(501, 0), float(502, 4)), [0, 4]],
+  ]) {
+    const config = cat(num(501, 1), num(509, 1), num(510, 1), ...(border === null ? [] : [msg(511, border)]))
+    const { project } = importGia(clientSlotFixture(85, config, [slot(84, cat(num(502, 0x00ffffff), num(503, 100001)))]))
+    const check = n => {
+      assert.equal(n.enableMask, true)
+      assert.equal(n.enableSoftEdge, true)
+      assert.equal(n.softEdgeMode, 'Pixel')
+      assert.deepEqual([n.softEdgeWidthX, n.softEdgeWidthY], expected)
+    }
+    check(project.root.children[0])
+    const restored = createStudio(createStudio(project).archiveData()).archiveData().assets.client
+    check(restored.root.children[0])
+    const output = exportGia(restored).buffer
+    const image = all(output.subarray(20, -4), 1).flatMap(details).flatMap(d => all(d, 85))[0]
+    const vector = first(image, 511)
+    assert.deepEqual([501, 502].map(key => all(vector, key)[0]?.readFloatLE() ?? 0), expected)
+    check(importGia(output).project.root.children[0])
+  }
+})
+
+test('transparent black remains transparent when the image color scalar is zero or omitted', () => {
+  for (const [encodedColor, expected] of [
+    [null, 0], [0, 0], [0x00ffffff, 0x00ffffff], [0x80000000, 0x80000000], [0xffffffff, 0xffffffff],
+  ]) {
+    const slotBytes = cat(num(503, 100001), ...(encodedColor === null ? [] : [num(502, encodedColor)]))
+    const { project } = importGia(clientSlotFixture(84, slotBytes, [slot(85, Buffer.alloc(0))]))
+    assert.equal(project.root.children[0].imageColor >>> 0, expected)
+    const restored = createStudio(createStudio(project).archiveData()).archiveData().assets.client
+    assert.equal(restored.root.children[0].imageColor >>> 0, expected)
+    const output = exportGia(restored).buffer
+    const imageSlot = all(output.subarray(20, -4), 1).flatMap(details).flatMap(d => all(d, 84))[0]
+    assert.equal(all(imageSlot, 502)[0] ?? 0, expected)
+    assert.equal(importGia(output).project.root.children[0].imageColor >>> 0, expected)
+  }
+  const absentSlot = importGia(clientSlotFixture(85, num(501, 1))).project.root.children[0]
+  assert.equal(absentSlot.imageColor >>> 0, 0xffffffff, 'a missing color slot retains the editor fallback')
+})
+
+test('native progress origins survive import, JSON reload and edited GIA export', () => {
+  // Slot 85: the TORDER-01 Top-origin 180/360 samples use field507=2.
+  // Other direction slots use the editor mapping; this is a codec regression,
+  // not additional device coverage for every origin.
+  for (const [type, field, key, names] of [
+    [1, 503, 'fillHorizontalType', ['Left', 'Right']],
+    [2, 504, 'fillVerticalType', ['Bottom', 'Top']],
+    [3, 506, 'fillRadial90Type', ['BottomLeft', 'TopLeft', 'TopRight', 'BottomRight']],
+    [4, 507, 'fillRadialType', ['Bottom', 'Left', 'Top', 'Right']],
+    [5, 507, 'fillRadialType', ['Bottom', 'Left', 'Top', 'Right']],
+  ]) for (const [value, name] of names.entries()) {
+    const config = cat(num(514, 1), num(515, type), num(508, 25), ...(value ? [num(field, value)] : []))
+    const imported = importGia(clientSlotFixture(85, config, [slot(84, num(503, 100001))])).project
+    const node = imported.root.children[0]
+    assert.equal(node[key], name, `wire ${field}=${value}`)
+    assert.equal(node.fillAmount, .25)
+    const studio = createStudio(createStudio(imported).archiveData())
+    const exportedOrigin = () => {
+      const bytes = exportGia(studio.archiveData().assets.client).buffer
+      const wire = all(bytes.subarray(20, -4), 1).flatMap(details).flatMap(d => all(d, 85))[0]
+      return all(wire, field)[0] ?? 0
+    }
+    assert.equal(exportedOrigin(), value, 'unchanged JSON reload retains the origin')
+    const next = (value + 1) % names.length
+    studio.patch({ op: 'set', id: node.id, key, value: names[next] })
+    const exported = exportGia(studio.archiveData().assets.client)
+    const wire = all(exported.buffer.subarray(20, -4), 1).flatMap(details).flatMap(d => all(d, 85))[0]
+    assert.equal(all(wire, field)[0] ?? 0, next)
+    assert.equal(importGia(exported.buffer).project.root.children[0][key], names[next])
+    studio.patch({ op: 'set', id: node.id, key: `giaRaw.imageField${field}`, value })
+    assert.equal(studio.archiveData().assets.client.root.children[0][key], name, 'known raw edits update the semantic origin')
+    assert.equal(exportedOrigin(), value)
+    studio.patch({ op: 'set', id: node.id, key: `giaRaw.imageField${field}`, value: 31 })
+    assert.equal(exportedOrigin(), 31, 'unknown direction survives export')
+    const unknown = createStudio(studio.archiveData())
+    assert.equal(importGia(exportGia(unknown.archiveData().assets.client).buffer).project.root.children[0].giaRaw[`imageField${field}`], 31)
+    studio.patch({ op: 'set', id: node.id, key, value: name })
+    assert.equal(exportedOrigin(), value, 'explicit origin edit replaces the unknown raw enum')
+  }
+})
 
 test('#31 migrates legacy decimal effect IDs to a nested integer and rejects invalid text', () => {
   const { project } = importGia(clientSlotFixture(86, Buffer.from('10001017')))

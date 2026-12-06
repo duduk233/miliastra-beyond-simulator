@@ -27,7 +27,9 @@ function fillProgress(item) {
 }
 
 // Origins are relative to half extents; angles start at up and turn clockwise.
-// These are the image editor's preview rules (2b8ced9), not native raster math.
+// Cut in normalized coordinates, then stretch with the image. The supplied
+// Radial90 50% comparison and TORDER-01 Top-origin Radial180 25% / Radial360 13%
+// samples confirm this size behavior. Other amounts/origins use the same policy.
 const CORNERS = {
   BottomLeft: [-1, 1, 0], TopLeft: [-1, -1, 90],
   TopRight: [1, -1, 180], BottomRight: [1, 1, 270],
@@ -79,16 +81,17 @@ export function imageFillClip(item, width, height) {
   const amount = fillProgress(item)
   if (amount === 0) return EMPTY
   if (amount === 1) return null
-  const halfW = width / 2, halfH = height / 2
+  const scaledPoints = (x, y, start, sweep) => radialPoints(x, y, start, sweep, .5, .5)
+    .map((value, index) => value * (index % 2 ? height : width))
 
   const edge = Object.hasOwn(EDGES, item.fillRadialType) ? item.fillRadialType : 'Bottom'
   if (fillType === 'Radial360') {
-    return { kind: 'polygon', points: radialPoints(0, 0, CENTER_ANGLES[edge], 360 * amount, halfW, halfH) }
+    return { kind: 'polygon', points: scaledPoints(0, 0, CENTER_ANGLES[edge], 360 * amount) }
   }
   const quarter = fillType === 'Radial90'
   const corner = Object.hasOwn(CORNERS, item.fillRadial90Type) ? item.fillRadial90Type : 'BottomLeft'
   const [ox, oy, start] = quarter ? CORNERS[corner] : EDGES[edge]
-  return { kind: 'polygon', points: radialPoints(ox * halfW, oy * halfH, start, (quarter ? 90 : 180) * amount, halfW, halfH) }
+  return { kind: 'polygon', points: scaledPoints(ox / 2, oy / 2, start, (quarter ? 90 : 180) * amount) }
 }
 
 export function clipImageFill(ctx, clip) {
