@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { SimulatorController, apply, headerWorkspace, jsonParam, lookupSessionWorkspace, sessionWorkspace } from '../lib/index.js'
+import * as skillPlugin from '../lib/skill.js'
 
 const testWorkspace = fileURLToPath(new URL('../', import.meta.url)).replace(/[/\\]+$/, '')
 
@@ -218,4 +219,16 @@ test('play device action rebuilds the runtime without changing the editor canvas
   assert.equal(controller.get().canvasId, 'pc-16-9')
   const restarted = await controller.play('start', { canvasId: 'mobile-19.5-9' })
   assert.equal(restarted.canvasId, 'mobile-19.5-9')
+})
+
+test('skill plugin registers the simulator usage skill from the bundled body', () => {
+  assert.equal(skillPlugin.name, 'qxqy-simulator-skill')
+  assert.deepEqual(skillPlugin.inject, ['skills'])
+  const registered = []
+  skillPlugin.apply({ skills: { register(skill) { registered.push(skill) } } })
+  assert.equal(registered.length, 1)
+  assert.equal(registered[0].name, skillPlugin.SKILL_NAME)
+  assert.equal(registered[0].source, 'runtime')
+  assert.equal(registered[0].description, skillPlugin.SKILL_DESCRIPTION)
+  assert.equal(registered[0].content, readFileSync(new URL('../../skill/SKILL.md', import.meta.url), 'utf8'))
 })

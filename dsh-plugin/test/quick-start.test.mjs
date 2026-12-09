@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,7 +11,7 @@ import { createStudio } from '../../studio/index.js'
 import { startTestBrowser } from '../../web/test/browser-helper.mjs'
 
 async function fixture(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'qxqy-dsh-lesson-'))
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'qxqy-dsh-lesson-')))
   const routes = [], tools = [], effects = []
   const studio = createStudio()
   studio.patch({ op: 'renameSave', name: 'Downloaded DSH example' })

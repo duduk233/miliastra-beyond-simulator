@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createWebServer } from '../server.js'
@@ -56,8 +56,8 @@ test('editor isolates tabs, preserves sessions on reload, and protects disk save
 })
 
 test('editor parks idle projects beyond the warm budget without losing revisions or live workers', async t => {
-  const workspace = mkdtempSync(join(tmpdir(), 'qxqy-editor-budget-'))
-  const game = mkdtempSync(join(tmpdir(), 'qxqy-editor-game-'))
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'qxqy-editor-budget-')))
+  const game = realpathSync(mkdtempSync(join(tmpdir(), 'qxqy-editor-game-')))
   let now = 0
   const sessions = new EditorSessions(workspace, { maxSessions: 2, now: () => now, sessionIdleMs: 1000 })
   t.after(async () => { await sessions.dispose(); rmSync(workspace, { recursive: true, force: true }); rmSync(game, { recursive: true, force: true }) })

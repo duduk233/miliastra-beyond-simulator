@@ -1154,3 +1154,47 @@ test('imported save archives keep their explicit name over workspace auto naming
   const payload = JSON.parse(Buffer.from(exported.data, 'base64').toString('utf8'))
   assert.equal(imported.snapshot.save.name, payload.meta.name)
 })
+
+test('new containers enable showCursor and dispatch button clicks by default', () => {
+  const findByName = (root, name) => {
+    if (root.name === name) return root
+    for (const child of root.children || []) {
+      const hit = findByName(child, name)
+      if (hit) return hit
+    }
+    return null
+  }
+  const studio = createStudio()
+  const serverRoot = findByName(studio.get().root, '容器节点')
+  assert.equal(serverRoot.showCursor, true)
+  const added = studio.patch({ op: 'add', kind: 'container', parentId: serverRoot.id, name: 'Nested', expectedRevision: studio.get().version })
+  assert.equal(findByName(added.root, 'Nested').showCursor, true)
+  studio.patch({ op: 'selectAsset', assetType: 'client-control-template', expectedRevision: studio.get().version })
+  assert.equal(findByName(studio.get().root, 'Lua实例化面板').showCursor, true)
+  const template = studio.patch({ op: 'addTemplate', kind: 'container', name: 'NewTemplate', expectedRevision: studio.get().version })
+  assert.equal(findByName(template.root, 'NewTemplate').showCursor, true)
+  assert.equal(createNode('container', { showCursor: false }).showCursor, false)
+  assert.equal(createNode('container').showCursor, true)
+
+  const playStudio = createStudio()
+  const root = findByName(playStudio.get().root, '容器节点')
+  playStudio.patch({
+    op: 'addScript',
+    path: 'cursor-default.lua',
+    source: `function OnStart()
+  script.object:GetChild("预设按钮"):AddCursorEventListener(Enum.CursorEventType.CursorClick, function()
+    print("clicked")
+  end)
+end`,
+    controlId: root.id,
+    controlAsset: 'server-control-template',
+    expectedRevision: playStudio.get().version,
+  })
+  playStudio.playStart({ canvasId: 'pc-16-9' })
+  try {
+    playStudio.playClick('预设按钮')
+    assert.match(playStudio.playGet().logs.map((entry) => entry.text).join('\n'), /clicked/)
+  } finally {
+    playStudio.playStop()
+  }
+})
