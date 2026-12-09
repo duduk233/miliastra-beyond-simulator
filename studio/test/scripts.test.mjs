@@ -342,7 +342,7 @@ test('combined GIA keeps client templates as UIControlTemplate graphs', () => {
   assert.equal(names.includes('Lua实例化面板'), false)
   const info = inspectGia(bytes)
   assert.equal(info.assetType, 'server-control-template')
-  assert.equal(info.templateCount, 1)
+  assert.equal(info.templateCount, 3)
   assert.ok(info.accessories > 11)
 
   const target = createStudio()
@@ -354,6 +354,8 @@ test('combined GIA keeps client templates as UIControlTemplate graphs', () => {
   const client = target.patch({ op: 'selectAsset', assetType: 'client-control-template' })
   const clientNames = client.tree.map((row) => row.name)
   assert.ok(clientNames.includes('Lua实例化面板'))
+  assert.ok(clientNames.includes('imageWithFill'))
+  assert.ok(clientNames.includes('imageWithoutFill'))
   assert.ok(clientNames.includes('模板标题'))
   const title = client.tree.find((row) => row.name === '模板标题')
   assert.ok(title)

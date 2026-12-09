@@ -287,14 +287,40 @@ export function createDefaultClientTemplateProject() {
   const resize = (node, x, y) => {
     for (const rt of Object.values(node.transformByPlatform)) rt.size = { x, y }
   }
+  const imageWithFill = createNode('image', {
+    id: 'n6',
+    guid: 1073742105,
+    name: 'imageWithFill',
+    imageId: 100006,
+    imageType: 'Basic',
+    enableFill: true,
+    fillType: 'Radial360',
+    fillRadialType: 'Top',
+    fillAmount: 1,
+  })
+  const imageWithoutFill = createNode('image', {
+    id: 'n7',
+    guid: 1073742106,
+    name: 'imageWithoutFill',
+    imageId: 100006,
+    imageType: 'Basic',
+    enableFill: false,
+    fillType: 'Radial360',
+    fillRadialType: 'Top',
+    fillAmount: 1,
+  })
   resize(root, 520, 320)
   place(title, 0, 110)
   place(icon, 0, 0)
   place(button, 0, -110)
   button.children.push(buttonText)
   root.children.push(title, icon, button)
-  server.children.push(root)
-  resetIdSeq(6)
+  resize(imageWithFill, 162, 162)
+  resize(imageWithoutFill, 162, 162)
+  place(imageWithFill, -350, 0)
+  place(imageWithoutFill, 350, 0)
+  server.children.push(root, imageWithFill, imageWithoutFill)
+  resetIdSeq(8)
   const project = {
     version: 1,
     layoutSchemaVersion: LAYOUT_SCHEMA_VERSION,

@@ -946,38 +946,57 @@ test('new asset exports all eleven client controls as independently validated te
   assert.deepEqual(imported.snapshot.tree.map((row) => row.kind), kinds)
 })
 
-test('new client template project exports one instantiable template with child controls', () => {
+test('new client template project exports default fill templates and child controls', () => {
   const studio = createStudio()
   const snap = studio.patch({ op: 'newAsset', assetType: 'client-control-template' })
   assert.equal(snap.asset.type, 'client-control-template')
-  assert.equal(snap.asset.templateCount, 1)
+  assert.equal(snap.asset.templateCount, 3)
   assert.equal(snap.tree[0].name, 'Lua实例化面板')
   assert.equal(snap.tree[0].depth, 0)
   assert.equal(snap.boxes.some((box) => box.name === '确认按钮'), true)
+  const fillOn = snap.root.children.find((node) => node.name === 'imageWithFill')
+  const fillOff = snap.root.children.find((node) => node.name === 'imageWithoutFill')
+  assert.deepEqual(
+    [fillOn.guid, fillOn.enableFill, fillOn.fillType, fillOn.fillRadialType, fillOn.fillAmount],
+    [1073742105, true, 'Radial360', 'Top', 1],
+  )
+  assert.deepEqual(
+    [fillOff.guid, fillOff.enableFill, fillOff.fillType, fillOff.fillRadialType, fillOff.fillAmount],
+    [1073742106, false, 'Radial360', 'Top', 1],
+  )
+  const compiled = compileProject(studio._project)
+  const compiledOn = compiled.templates.find((template) => template.name === 'imageWithFill')
+  const compiledOff = compiled.templates.find((template) => template.name === 'imageWithoutFill')
+  assert.deepEqual([compiledOn.enableFill, compiledOn.fillType, compiledOn.fillAmount], [true, 'Radial360', 1])
+  assert.deepEqual([compiledOff.enableFill, compiledOff.fillType, compiledOff.fillAmount], [false, 'Unused', 1])
   const added = studio.patch({ op: 'addTemplate', kind: 'image', name: '图标模板' })
-  assert.equal(added.asset.templateCount, 2)
+  assert.equal(added.asset.templateCount, 4)
   assert.equal(added.tree.find((row) => row.name === '图标模板').depth, 0)
   assert.equal(added.boxes.length, 1)
-  assert.equal(added.inspector.guid, 1073742105)
+  assert.equal(added.inspector.guid, 1073742107)
   const exported = studio.exportData('gia')
   const compatibility = validateGiaCompatibility(Buffer.from(exported.data, 'base64'))
   assert.equal(compatibility.valid, true, compatibility.errors.join('\n'))
   assert.match(compatibility.filePath, /^114514-\d+-1073741829-\\客户端控件模板列表\.gia$/u)
   assert.deepEqual(compatibility.templates.map((item) => [item.kind, item.actualIndex]), [
-    ['container', 2], ['image', 7],
+    ['container', 2], ['image', 7], ['image', 8], ['image', 9],
   ])
-  assert.deepEqual(compatibility.templates.map((item) => item.relatedPresent), [true, true])
-  assert.deepEqual(compatibility.templates.map((item) => item.relatedGuids), [[], []])
-  assert.deepEqual(compatibility.explicitEmpty, { field17: 12, rectField508: 24 })
+  assert.deepEqual(compatibility.templates.map((item) => item.relatedPresent), [true, true, true, true])
+  assert.deepEqual(compatibility.templates.map((item) => item.relatedGuids), [[], [], [], []])
+  assert.deepEqual(compatibility.explicitEmpty, { field17: 16, rectField508: 32 })
   assert.deepEqual(inspectGia(Buffer.from(exported.data, 'base64')), {
     gameVersion: '7.1.0', graphName: 'Lua实例化面板', accessories: 4,
-    assetType: 'client-control-template', templateCount: 2,
+    assetType: 'client-control-template', templateCount: 4,
   })
   const target = createStudio()
   const imported = target.importData('gia', exported.data, exported.filename)
   assert.equal(imported.snapshot.asset.type, 'client-control-template')
-  assert.equal(imported.snapshot.root.children.length, 2)
+  assert.equal(imported.snapshot.root.children.length, 4)
   assert.equal(imported.snapshot.tree.some((row) => row.name === '模板标题'), true)
+  const restoredOn = target._project.root.children.find((node) => node.name === 'imageWithFill')
+  const restoredOff = target._project.root.children.find((node) => node.name === 'imageWithoutFill')
+  assert.equal(restoredOn.enableFill, true)
+  assert.equal(restoredOff.enableFill, false)
   assert.equal(compileProject(target._project).root.name, 'Lua实例化面板')
 })
 
@@ -987,7 +1006,7 @@ test('client template hierarchy can reparent controls, preserve nesting, and exp
   studio.patch({ op: 'reparent', id: 'n2', parentId: 'n4' })
   studio.patch({ op: 'reparent', id: 'n3', parentId: 'sc1' })
   const moved = studio.patch({ op: 'moveSibling', id: 'n2', direction: 'up' })
-  assert.equal(moved.asset.templateCount, 2)
+  assert.equal(moved.asset.templateCount, 4)
   assert.equal(moved.tree.find((row) => row.id === 'n3').depth, 0)
   assert.equal(moved.tree.find((row) => row.id === 'n2').parentId, 'n4')
   assert.equal(moved.tree.find((row) => row.id === 'n2').depth, 2)
@@ -997,16 +1016,18 @@ test('client template hierarchy can reparent controls, preserve nesting, and exp
   const bytes = Buffer.from(exported.data, 'base64')
   const compatibility = validateGiaCompatibility(bytes)
   assert.equal(compatibility.valid, true, compatibility.errors.join('\n'))
-  assert.equal(compatibility.templateCount, 2)
+  assert.equal(compatibility.templateCount, 4)
   assert.deepEqual(compatibility.templates.map((item) => [item.kind, item.actualIndex, item.relatedPresent, item.relatedGuids]), [
     ['container', 2, true, []],
+    ['image', 7, true, []],
+    ['image', 8, true, []],
     ['image', 4, true, []],
   ])
   assert.equal(compatibility.accessoryCount, 3)
 
   const target = createStudio()
   const imported = target.importData('gia', exported.data, exported.filename)
-  assert.equal(imported.snapshot.asset.templateCount, 2)
+  assert.equal(imported.snapshot.asset.templateCount, 4)
   assert.equal(imported.snapshot.tree.find((row) => row.name === '模板标题').depth, 2)
   assert.equal(imported.snapshot.tree.find((row) => row.name === '模板图标').depth, 0)
 })
