@@ -160,8 +160,8 @@ test('browser plays packed effects, preserves manual frames and composition, and
   assert.ok(next[0] > first[0] + 15 && next[2] < first[2] - 20, `${first} -> ${next}`)
   await browser.evaluate(`vfxRenderer.syncEffects(frame(10.2))`)
   await browser.wait(`Math.abs(vfxRenderer.effects.entries.get('1').video.currentTime-5.2)<0.01`)
-  // Alpha-0.5 at the center of a feathered ancestor: C'=m*C, T'=1-m+m*T.
-  await browser.evaluate(`vfxRenderer.syncEffects(frame(0.1,{masks:[{id:9,matrix:{a:1,b:0,c:0,d:1,tx:160,ty:120},width:182,height:182,featherX:182,featherY:0}]}))`)
+  // A 100% ramp covers half at the center: C'=m*C, T'=1-m+m*T.
+  await browser.evaluate(`vfxRenderer.syncEffects(frame(0.1,{masks:[{id:9,matrix:{a:1,b:0,c:0,d:1,tx:160,ty:120},width:182,height:182,softEdgeMode:'Percentage',featherX:182,featherY:0}]}))`)
   await browser.wait(`!vfxRenderer.effects.entries.get('1').video.seeking`)
   const masked = await pixel()
   for (const [i, expected] of [61, 81.5, 133.5].entries()) assert.ok(Math.abs(masked[i] - expected) <= 6, `mask channel ${i}: ${masked}`)
@@ -176,8 +176,8 @@ test('browser plays packed effects, preserves manual frames and composition, and
     assert.deepEqual(await pixel(), [80, 100, 120, 255], 'disjoint and edge-on reversed masks do not reveal the effect')
   }
   await browser.evaluate(`vfxRenderer.syncEffects(frame(0.1,{matrix:{a:0,b:0.5,c:-1,d:0,tx:160,ty:120},masks:[
-    {id:9,matrix:{a:1,b:0,c:0,d:1,tx:160,ty:120},width:182,height:182,featherX:182,featherY:0},
-    {id:10,matrix:{a:1,b:0,c:0,d:1,tx:160,ty:120},width:182,height:182,featherX:0,featherY:182}]}))`)
+    {id:9,matrix:{a:1,b:0,c:0,d:1,tx:160,ty:120},width:182,height:182,softEdgeMode:'Percentage',featherX:182,featherY:0},
+    {id:10,matrix:{a:1,b:0,c:0,d:1,tx:160,ty:120},width:182,height:182,softEdgeMode:'Percentage',featherX:0,featherY:182}]}))`)
   const nested = await pixel()
   for (const [i, expected] of [70.5, 90.75, 126.75].entries()) assert.ok(Math.abs(nested[i] - expected) <= 6, `nested mask channel ${i}: ${nested}`)
   const rotatedRect = await browser.evaluate(`(()=>{const r=document.querySelector('#test-stage [data-ui-vfx]').getBoundingClientRect();return {width:r.width,height:r.height}})()`)

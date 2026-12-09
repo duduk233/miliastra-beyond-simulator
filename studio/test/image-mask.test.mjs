@@ -154,7 +154,7 @@ test('FEATHER-02 nonrectangular Pixel masks match original PNG observations', ()
   assert.ok(Math.sqrt(squared / count) < .015)
 })
 
-test('Pixel texture alpha multiplies the rectangle fade without feathering holes', () => {
+test('texture alpha multiplies the rectangle fade without feathering holes', () => {
   const alpha = new Uint8ClampedArray(20 * 20).fill(255)
   for (let y = 7; y < 13; y++) alpha.fill(0, y * 20 + 7, y * 20 + 13)
   alpha[10 * 20 + 1] = 128
@@ -163,7 +163,7 @@ test('Pixel texture alpha multiplies the rectangle fade without feathering holes
   assert.equal(pixel[10 * 20 + 6], 255)
   assert.equal(pixel[6 * 20 + 10], 255)
   assert.equal(pixel[10 * 20 + 1], 55)
-  assert.equal(featherMaskAlpha(alpha, 20, 20, 4, 4, 'Percentage')[10 * 20 + 6], 32)
+  assert.equal(featherMaskAlpha(alpha, 20, 20, 4, 4, 'Percentage')[10 * 20 + 6], 255)
   assert.equal(alpha[10 * 20 + 6], 255)
 
   const item = { kind: 'image', imageId: 100002, width: 112, height: 112,
@@ -344,23 +344,25 @@ test('percentage ranges, contour feather and inversion follow independently calc
   const alpha = new Uint8ClampedArray([0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 255, 0, 255, 0, 0, 255, 128, 255, 0, 0, 0, 0, 0, 0])
   assert.deepEqual(featherMaskAlpha(alpha, 5, 5, 0, 0), alpha)
   const x = featherMaskAlpha(alpha, 5, 5, 2, 0, 'Percentage'), y = featherMaskAlpha(alpha, 5, 5, 0, 2, 'Percentage')
-  assert.equal(x[11], 64); assert.equal(x[7], 191); assert.equal(x[17], 128)
-  assert.equal(y[11], 191); assert.equal(y[7], 64); assert.equal(y[12], 0)
+  assert.equal(x[11], 215); assert.equal(x[7], 255); assert.equal(x[17], 128)
+  assert.equal(y[11], 255); assert.equal(y[7], 215); assert.equal(y[12], 0)
   const matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
   const item = { kind: 'image', imageId: 100001, enableMask: true, width: 200, height: 100,
-    enableSoftEdge: true, softEdgeMode: 'Percentage', horizontalSoftRange: 80, verticalSoftRange: 60,
+     enableSoftEdge: true, softEdgeMode: 'Percentage', horizontalSoftRange: 50, verticalSoftRange: 25,
     softEdgeWidthX: 999, softEdgeWidthY: 888 }
   const mask = imageMaskSpec(item, matrix), sample = createMaskSampler(mask, createCanvas)
-  assert.ok(Math.abs(mask.featherX - 20) < 1e-10); assert.equal(mask.featherY, 20)
-  assert.ok(Math.abs(sample(90, 0) - .5) < 1e-10)
-  assert.equal(sample(0, 40), .5)
+  assert.equal(mask.featherX, 100); assert.equal(mask.featherY, 25)
+  assert.equal(sample(50, 0), .5)
+  assert.equal(sample(0, 37.5), .5)
+  const fullWidth = imageMaskSpec({ ...item, horizontalSoftRange: 100, verticalSoftRange: 0 }, matrix)
+  assert.equal(createMaskSampler(fullWidth, createCanvas)(0, 0), .5, '100% only reaches half coverage at the center')
   const inverted = createMaskSampler({ ...mask, reverseMaskArea: true }, createCanvas)
   assert.equal(inverted(100, 0), 0, 'the boundary is not inverted')
   assert.equal(inverted(110, 0), 0)
-  assert.ok(Math.abs(inverted(95, 0) - .75) < 1e-10)
+  assert.equal(inverted(75, 0), .84375)
   const ring = createMaskSampler({ ...mask, primitive: 'ring', width: 100, height: 100, featherX: 10, featherY: 0 }, createCanvas)
   assert.equal(ring(0, 0), 0)
-  assert.ok(ring(45, 0) > .4 && ring(45, 0) < .6, 'both outer edge and hole feather inward')
+  assert.ok(ring(45, 0) > .4 && ring(45, 0) < .6, 'only the rectangle edge feathers inward')
   assert.equal(item.softEdgeWidthX, 999)
 })
 
@@ -412,8 +414,8 @@ test('isolated Lua mask assignments and percentage Tweens update scene deltas an
 local mask = script.object:GetChild('Mask')
 mask.enableSoftEdge = true
 mask.softEdgeMode = Enum.ImageMaskSoftEdgeMode.Percentage
-mask.horizontalSoftRange = 100
-mask.verticalSoftRange = 100
+mask.horizontalSoftRange = 0
+mask.verticalSoftRange = 0
 function Horizontal(range) mask.horizontalSoftRange = range end
 function Vertical(range) mask.verticalSoftRange = range end
 function Invert(reverse) mask.reverseMaskArea = reverse end
@@ -442,10 +444,10 @@ function UseCircle() mask:SetImage(Enum.ImageSource.StaticReference, 100002) end
     scene = f.scene()
   }
   for (const [action, argument, field, value, alphas] of [
-    ['Horizontal', 60, 'horizontalSoftRange', 60, [121, 255, 0, 255, 255]],
-    ['Vertical', 40, 'verticalSoftRange', 40, [121, 120, 0, 255, 255]],
-    ['Invert', true, 'reverseMaskArea', true, [134, 135, 0, 0, 255]],
-    ['Invert', false, 'reverseMaskArea', false, [121, 120, 0, 255, 255]],
+    ['Horizontal', 60, 'horizontalSoftRange', 60, [17, 234, 0, 234, 255]],
+    ['Vertical', 40, 'verticalSoftRange', 40, [15, 67, 0, 203, 255]],
+    ['Invert', true, 'reverseMaskArea', true, [240, 188, 0, 52, 255]],
+    ['Invert', false, 'reverseMaskArea', false, [15, 67, 0, 203, 255]],
   ]) {
     invoke(action, argument)
     checkDelta(field, value)
@@ -458,18 +460,18 @@ function UseCircle() mask:SetImage(Enum.ImageSource.StaticReference, 100002) end
   invoke('TweenRange', 'horizontalSoftRange')
   f.runtime.step(0.5)
   checkDelta('horizontalSoftRange', 60)
-  await checkPixels(scene, [121, 255, 0, 255, 255])
+  await checkPixels(scene, [4, 13, 0, 53, 255])
   f.runtime.step(0.5)
   checkDelta('horizontalSoftRange', 20)
-  await checkPixels(scene, [61, 255, 0, 255, 255])
+  await checkPixels(scene, [27, 14, 0, 58, 255])
   invoke('TweenRange', 'verticalSoftRange')
   f.runtime.step(0.5)
   checkDelta('verticalSoftRange', 60)
-  await checkPixels(scene, [61, 181, 0, 255, 255])
+  await checkPixels(scene, [61, 36, 0, 133, 255])
   f.runtime.step(0.5)
   checkDelta('verticalSoftRange', 20)
-  // Both fades now reach the first sample: (9.5/40) * (18.5/24) * 255.
-  await checkPixels(scene, [47, 90, 0, 197, 255])
+  // At 20%, each axis reaches full coverage 20 or 12 units inside.
+  await checkPixels(scene, [118, 203, 0, 255, 255])
 
   invoke('UseCircle')
   checkDelta('primitive', 'circle')

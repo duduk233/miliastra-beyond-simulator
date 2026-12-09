@@ -1,54 +1,31 @@
 import { rasterizeSlices, resolveImageType } from '../assets/image-stretch.js'
 import { drawPrimitiveShape } from '../assets/primitives.js'
 
-// Preview geometry and feathering aligned with the image editor's maskPreview.ts.
-// FEATHER-02: Pixel fades act on the control rectangle and multiply texture alpha;
-// sloped contours and holes do not start another ramp. Percentage is uncalibrated.
+// Fades act on the control rectangle and multiply texture alpha. Sloped
+// contours and holes do not start another ramp.
 
 export function featherAxisCoverage(distance, span, mode = 'Pixel') {
   if (distance <= 0) return 0
   if (!(span > 0)) return 1
-  if (mode === 'Percentage') return Math.min(1, distance / span)
-  // FEATHER-01 display calibration; never convert saved or exported parameters.
-  const t = Math.min(1, distance / (span * .83))
+  // FEATHER-01 display calibration applies to Pixel only.
+  const width = mode === 'Percentage' ? span : span * .83
+  const t = Math.min(1, distance / width)
   return t * t * (3 - 2 * t)
 }
 
 export function featherMaskAlpha(alpha, width, height, featherX, featherY, mode = 'Pixel', padding = 0) {
   if (!(featherX > 0 || featherY > 0)) return alpha.slice()
-  if (mode !== 'Percentage') {
-    const result = new Uint8ClampedArray(alpha.length)
-    const horizontal = Float64Array.from({ length: width }, (_, x) =>
-      featherAxisCoverage(Math.min(x + .5 - padding, width - padding - x - .5), featherX, mode))
-    for (let y = 0; y < height; y++) {
-      const vertical = featherAxisCoverage(Math.min(y + .5 - padding, height - padding - y - .5), featherY, mode)
-      for (let x = 0; x < width; x++) {
-        const i = y * width + x
-        result[i] = Math.round(alpha[i] * horizontal[x] * vertical)
-      }
-    }
-    return result
-  }
-  // Legacy Percentage approximation: scan inward from transparent texels.
-  const result = new Float32Array(alpha.length)
-  for (let i = 0; i < alpha.length; i++) result[i] = alpha[i] / 255
-  const scan = (horizontal, feather) => {
-    if (!(feather > 0)) return
-    const length = horizontal ? width : height, lines = horizontal ? height : width
-    for (let line = 0; line < lines; line++) for (const direction of [1, -1]) {
-      let distance = 0
-      for (let pos = direction > 0 ? 0 : length - 1; pos >= 0 && pos < length; pos += direction) {
-        const i = horizontal ? line * width + pos : pos * width + line
-        distance = alpha[i] === 0 ? 0 : distance + 1
-        result[i] = Math.min(result[i], Math.max(0, distance - .5) / feather)
-      }
+  const result = new Uint8ClampedArray(alpha.length)
+  const horizontal = Float64Array.from({ length: width }, (_, x) =>
+    featherAxisCoverage(Math.min(x + .5 - padding, width - padding - x - .5), featherX, mode))
+  for (let y = 0; y < height; y++) {
+    const vertical = featherAxisCoverage(Math.min(y + .5 - padding, height - padding - y - .5), featherY, mode)
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x
+      result[i] = Math.round(alpha[i] * horizontal[x] * vertical)
     }
   }
-  scan(true, featherX)
-  scan(false, featherY)
-  const output = new Uint8ClampedArray(alpha.length)
-  for (let i = 0; i < output.length; i++) output[i] = Math.round(result[i] * 255)
-  return output
+  return result
 }
 
 export function maskRasterSize(mask) {

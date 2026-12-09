@@ -127,16 +127,16 @@ renderer.ready.then(() => window.ready = true);
   // (80,50) is inside the screen bounds but outside the rotated rectangle;
   // (148,51) is 9.7 units inside the right feather in mask-local coordinates.
   for (const flat of [false, true]) await check(rotated, [0, 96, 0], flat, [[80, 50], [148, 51], [120, 80]])
-  const percentage = contourScene('rect', { enableSoftEdge: true, softEdgeMode: 'Percentage', horizontalSoftRange: 100, verticalSoftRange: 100 })
-  // The two edge samples are 10.5 units into the mask; range 60 gives a 20-unit feather on a 100-unit side.
+  const percentage = contourScene('rect', { enableSoftEdge: true, softEdgeMode: 'Percentage', horizontalSoftRange: 0, verticalSoftRange: 0 })
+  // The edge samples are 10.5 units into the 60-unit fade at 60%.
   const percentageSamples = [[60, 80], [80, 80], [120, 40], [120, 80]]
   await check(percentage, [0, 255, 255, 255], false, percentageSamples)
   const percentageMask = percentage.nodes.find(n => n.id === 'mask')
   for (const [extra, alpha] of [
-    [{ horizontalSoftRange: 60 }, [0, 134, 255, 255]],
-    [{ verticalSoftRange: 60 }, [0, 134, 134, 255]],
-    [{ reverseMaskArea: true }, [0, 121, 121, 0]],
-    [{ reverseMaskArea: false }, [0, 134, 134, 255]],
+    [{ horizontalSoftRange: 60 }, [0, 21, 234, 234]],
+    [{ verticalSoftRange: 60 }, [0, 19, 19, 215]],
+    [{ reverseMaskArea: true }, [0, 236, 236, 40]],
+    [{ reverseMaskArea: false }, [0, 19, 19, 215]],
   ]) {
     Object.assign(percentageMask, extra)
     const delta = { format: 'tree-v1', reset: false, changed: [percentageMask] }
@@ -289,7 +289,7 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
   const directory = mkdtempSync(join(tmpdir(), 'qxqy-editor-mask-'))
   const project = editorMaskProject({ nested: true })
   const outer = project.root.children[0].children.find(n => n.id === 'mask')
-  Object.assign(outer, { horizontalSoftRange: 60, verticalSoftRange: 100 })
+  Object.assign(outer, { horizontalSoftRange: 20, verticalSoftRange: 0 })
   const inner = outer.children[0]
   for (const image of [inner, ...inner.children]) for (const transform of Object.values(image.transformByPlatform)) transform.size.y = 100
   // Separate artwork exercises the editor path, not only the runtime renderer.
@@ -348,13 +348,13 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
   assert.deepEqual(await spritePixel(), [255, 0], 'origin-only edits redraw the sprite clip')
   await evaluate(`Array.from(document.querySelectorAll('.qxsim-row')).find(row=>row.querySelector('.qxsim-row-label')?.textContent==='mask').click()`)
   await wait(`Boolean(document.querySelector('[data-selection-id="mask"]'))`)
-  // Both modes resolve to widths 20/0; only the interpolation changes.
+  // The Pixel calibration shortens its ramp compared with 20% of a 100-unit width.
   const chooseMode = value => evaluate(`(()=>{const select=Array.from(document.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value==='Pixel'));select.value=${JSON.stringify(value)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`)
   const pixelMask = await evaluate(`document.querySelector('[data-mask-id="mask"]').style.maskImage`)
   await chooseMode('Percentage')
   await wait(`document.querySelector('[data-mask-id="mask"]').style.maskImage !== ${JSON.stringify(pixelMask)}`)
   pixel = await sample()
-  assert.ok(Math.abs(pixel(760, 450)[0] - 93) <= 3, 'mode-only edit repaints equal-width gradients')
+  assert.ok(Math.abs(pixel(760, 450)[0] - 95) <= 3, 'mode-only edit repaints the gradient')
   await chooseMode('Pixel')
   await wait(`document.querySelector('[data-mask-id="mask"]').style.maskImage === ${JSON.stringify(pixelMask)}`)
   const previousMask = await evaluate(`document.querySelector('[data-mask-id="mask"]').style.maskImage`)

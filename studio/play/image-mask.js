@@ -11,7 +11,8 @@
  * FEATHER-02 (2026-12-06): the five basic nonrectangular masks multiply their
  * original contour by the rectangle's Pixel fades, preserving sloped edges and
  * holes. The same preview policy is used for other textures (not measured).
- * Percentage retains the earlier scanline approximation and opaque spans.
+ * Percentage uses the measured rectangle-edge ramp over the full axis times
+ * the configured fraction.
  * Pixel fades use the FEATHER-01 PNG calibration (native editor,
  * 90% canvas zoom): smoothstep over 0.83 of the compensated width. This is a
  * display approximation; GIA/Lua parameters are not converted.
@@ -35,7 +36,7 @@ export function imageMaskSpec(item, matrix) {
   const percent = (item.softEdgeMode?.Name ?? item.softEdgeMode) !== 'Pixel'
   const rawX = soft ? nonnegative(item.softEdgeWidthX) : 0
   const rawY = soft ? nonnegative(item.softEdgeWidthY) : 0
-  const edge = (size, range) => size * (1 - Math.max(0, Math.min(100, Number(range ?? 85))) / 100) / 2
+  const edge = (size, range) => size * Math.min(100, nonnegative(range ?? 85)) / 100
   const scale = maskAxisScale(matrix)
   return {
     id: item.id,
@@ -118,8 +119,8 @@ export function maskedPaintScene(items) {
           imageId: mask.imageId, imageSource: mask.imageSource, imageType: mask.imageType, reverseMaskArea: mask.reverseMaskArea,
           sourceWidth: mask.width, sourceHeight: mask.height, projectedMatrix: mask.matrix,
           enableMask: true, enableSoftEdge: true, softEdgeMode: mask.softEdgeMode ?? 'Pixel',
-          horizontalSoftRange: mask.width > 0 ? 100 * (1 - 2 * mask.featherX / mask.width) : 100,
-          verticalSoftRange: mask.height > 0 ? 100 * (1 - 2 * mask.featherY / mask.height) : 100,
+          horizontalSoftRange: mask.width > 0 ? 100 * mask.featherX / mask.width : 0,
+          verticalSoftRange: mask.height > 0 ? 100 * mask.featherY / mask.height : 0,
           // Flattened masks already contain local widths. Restore Pixel units
           // before imageMaskSpec converts them, so scaling is applied once.
           softEdgeWidthX: mask.featherX * scale.x, softEdgeWidthY: mask.featherY * scale.y })
