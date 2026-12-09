@@ -22,7 +22,7 @@
 - 模拟器中，Lua 使用 `-9223372036854775808` 到 `9223372036854775807` 的有符号整数。溢出按 64 位回绕，位运算也按 64 位执行。要截取低 32 位，可以用 `& 0xFFFFFFFF`。
 - JavaScript 桥接用 `Number` 表示安全整数，超出安全范围的 Lua 整数使用 `BigInt`。跨脚本 `Invoke` 保留整数、浮点子类型和整数表键。信号和回放的 JSON 表示见[薄服务端](../../../server/README.md#lua-信号与-json-中的整数)。
 - 固定 `math.randomseed` 后，无参 `math.random` 和旧版支持的 32 位区间沿用 Fengari 0.1.5 的随机序列。更大的区间交给 64 位 VM。
-- `test/integer.test.mjs` 通过挂载脚本核对溢出、位运算、格式化、跨脚本传值及种子序列（`observed / simulator`）。2026-12-05 用户在会话中回传真机 Lua 整数位宽为 64 位（`provided_unverified / device`，原始日志待补，客户端版本和平台未知）。
+- `test/integer.test.mjs` 通过挂载脚本核对溢出、位运算、格式化、跨脚本传值及种子序列（`observed / simulator`）。2026-12-05 的 TYPES v2 真机回传确认有符号 64 位整数和双精度浮点（`observed / device`）。真机 `2.0 ^ -1075` 在受测表达式返回最小非零双精度值，模拟器对应结果为 `0`。证据见完整工作区 `knowledge/fact.md` 的「Lua 数值位宽与 UI 写入精度」。
 
 ## 控件字段与调用校验
 
@@ -31,6 +31,7 @@
 - `FindChild` 支持 `A/B`，`GetChild` 仅直接子节点。`GetChildren` 返回可操作的 Control 引用；历史本地 API rev223 未约定数组顺序，模拟器采用最上层在前。`test/children-reference.test.mjs` 验证引用和排序，不以此证明真机数组顺序。
 - `imageType` 的访问、读回与切片是独立判定。独立 Runtime 默认拒绝，Studio 注入白名单策略；具体接受范围和与真机的已知差异见[图片类型](../../../studio/docs/image-assets.md#图片类型基础拉伸)。
 - `game` 全局函数用点号，桥接逐项核对 API 参数个数。2026-09-25 日记回传 `game:GetClientUIRoots()` 报 `(0 expected, got 1)`；对其他函数的统一检查是模拟器防错策略。日记初始化未解决范围见[Studio](../../../studio/README.md#gia-图元与初始状态)。
+- TYPES v2 的真机文本框直写 `anchoredPositionX = 16777217.0` 后，字段与 `GetAnchoredPosition()` 的 X 分量都读到 `16777216.0`。另外两组小数也与单精度舍入一致。当前模拟器字段写入保存 JS 双精度值，两个读回入口都得到原精度。证据见完整工作区 `probes/data-types-20261205/device-20261205.log` 和 `simulator-baseline.log`。
 
 ## 输入与显示层序
 
@@ -100,5 +101,5 @@
 - 来源：七圣真机聊天日志中，小数字号 `23.56` 报 `fontSize (integer expected, got number)`；原始文件与客户端版本缺失，`observed / device / failed` 仅证明拒绝该输入，不代表完整游戏已通过。
 - 文档依据：本地官方API对文本框与文本视窗的 `fontSize`、`minimumFontSize` 均声明为 `integer`（`documented / official_document`，未在线重采）。
 - 模拟器在 Lua 控件可写字段赋值处校验这两个字段，仅接受整数数值，拒绝小数、非有限值和非数字，拒绝后不改变旧值。原字段访问权限错误保留。此修复覆盖直接赋值；不外推为 Tween 内部插值、所有控件字段或字号范围已对齐。
-- `20.0` 等整数数值浮点输入仍允许，是模拟器策略；真机是否按 Lua 数字子类型区分这类输入未知。没有额外字号上下限，也不自动四舍五入脚本传入值。
+- 2026-12-05 TYPES v2 真机文本框直写 `fontSize = 20.0` 与 `20.5` 均报 `integer expected, got number`。当前模拟器经 JS 数值校验，`20.0` 通过校验。真机证据限于文本框 `fontSize` 直写。运行端记录见完整工作区 `probes/data-types-20261205/device-20261205.log`。
 - 自包含回归：`test/font-size.test.mjs`，涵盖两种文本控件、两个字号字段、原始小数输入、无效类型、拒绝后值不变，以及布局尺寸仍可为小数。模拟器测试不等同于游戏的真机修复验收。
