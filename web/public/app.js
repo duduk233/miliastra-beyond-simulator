@@ -136,6 +136,30 @@ function renderArchives() {
   elements.archive.value = model.activePath || previous || archives[0].path
 }
 
+function activeCanvas() {
+  if (mode === 'play' && model?.play?.running && model.play.width && model.play.height) {
+    const preset = (model?.snapshot?.canvas?.presets || []).find((item) => item.id === model.play.canvasId)
+    return {
+      id: model.play.canvasId || '',
+      label: preset ? t(preset.label) : (model.play.canvasId || `${model.play.width}×${model.play.height}`),
+      width: model.play.width,
+      height: model.play.height,
+    }
+  }
+  const canvas = model?.snapshot?.canvas
+  return canvas ? { id: canvas.id, label: t(canvas.label), width: canvas.width, height: canvas.height } : null
+}
+
+function syncCanvasReadout() {
+  const hasArchive = Boolean(model?.activePath)
+  const canvas = hasArchive ? activeCanvas() : null
+  elements.canvasLabel.textContent = canvas ? `${canvas.label} · ${canvas.width}×${canvas.height}` : '—'
+  elements.metricCanvas.textContent = canvas ? `${canvas.width}×${canvas.height}` : '—'
+  if (mode === 'play' && model?.play?.canvasId && elements.device.value !== model.play.canvasId) {
+    elements.device.value = model.play.canvasId
+  }
+}
+
 function renderDevices() {
   const presets = model?.snapshot?.canvas?.presets || []
   const previous = elements.device.value
@@ -237,7 +261,7 @@ function renderStage() {
   if (showEditor) refreshEditorImage()
   elements.assetLabel.textContent = hasArchive ? (snapshot?.asset?.label || t('等待存档')) : t('等待存档')
   elements.saveName.textContent = hasArchive ? (snapshot?.save?.name || t('未命名存档')) : t('未命名存档')
-  elements.canvasLabel.textContent = hasArchive && snapshot?.canvas ? `${snapshot.canvas.label} · ${snapshot.canvas.width}×${snapshot.canvas.height}` : '—'
+  syncCanvasReadout()
   elements.revisionLabel.textContent = hasArchive ? `Revision ${snapshot?.version ?? '—'}` : 'Revision —'
   elements.activePath.textContent = model?.activePath || t('尚未打开存档')
   elements.playReadout.textContent = mode === 'play'
@@ -314,6 +338,7 @@ function updatePlayChrome() {
       : t('等待启动 Runtime')
     : t('编辑器静态预览 · 磁盘自动刷新')
   if (mode === 'play') elements.runtimeLogs.textContent = formatLogs(playState?.logs)
+  syncCanvasReadout()
   renderControls()
 }
 
@@ -360,7 +385,7 @@ function render() {
   elements.asset.value = snapshot?.asset?.type || 'server-control-template'
   elements.metricControls.textContent = hasArchive ? String(snapshot?.tree?.length || 0) : '0'
   elements.metricScripts.textContent = hasArchive ? String(snapshot?.scriptCount || 0) : '0'
-  elements.metricCanvas.textContent = hasArchive && snapshot?.canvas ? `${snapshot.canvas.width}×${snapshot.canvas.height}` : '—'
+  syncCanvasReadout()
   elements.runtimeLogs.textContent = formatLogs(model?.play?.logs)
   elements.serverVersion.textContent = model?.version ? `Web ${model.version}` : t('服务版本未知，请更新 Web')
   elements.workspacePath.textContent = model?.workspace ? t`工作区：${model.workspace}` : ''
