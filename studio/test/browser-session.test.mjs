@@ -694,3 +694,122 @@ test('wheel pixels/lines/pages scale into canvas units and cancellation ignores 
   dispose()
   assert.equal(Object.keys(handlers).length, 0)
 })
+
+test('switching player view while a frame is in flight resumes frame driving and ignores the stale frame', async t => {
+  const screen = display(60)
+  const gate = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
+  let pendingFrame = null
+  let currentPlayer = 1
+  let frameNo = 0
+  const renderedPlayers = []
+  const play = createPlaySession({
+    frameScheduler: screen.scheduler,
+    renderer: { async applyScene(scene) { renderedPlayers.push(scene.player) } },
+    async api(action, args = {}) {
+      if (action === 'start') {
+        return { running: true, paused: false, fps: 60, frame: 0, time: 0, viewPlayerIndex: 1,
+          scene: { format: 'tree-v1', reset: true, revision: 1, player: 1 } }
+      }
+      if (action === 'frame') {
+        const myGate = pendingFrame
+        pendingFrame = null
+        if (myGate) await myGate.promise
+        return { running: true, paused: false, fps: 60, frame: ++frameNo, time: frameNo / 60,
+          viewPlayerIndex: myGate ? 1 : currentPlayer,
+          scene: { format: 'tree-v1', revision: frameNo + 10, player: myGate ? 1 : currentPlayer } }
+      }
+      if (action === 'view') {
+        currentPlayer = args.playerIndex
+        return { running: true, paused: false, fps: 60, frame: frameNo, time: frameNo / 60,
+          viewPlayerIndex: currentPlayer,
+          scene: { format: 'tree-v1', reset: true, revision: 1, player: currentPlayer } }
+      }
+      return { running: action !== 'stop', fps: 60 }
+    },
+  })
+  t.after(() => play.destroy())
+  await play.start()
+
+  // Case 1: in-flight frame settles AFTER view() finishes (the exact #32 deadlock).
+  const stale1 = gate()
+  pendingFrame = stale1
+  await screen.run(20)
+  await play.view({ playerIndex: 2 })
+  assert.equal(play.snapshot.viewPlayerIndex, 2)
+  stale1.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(play.snapshot.viewPlayerIndex, 2, 'stale frame must not overwrite the new view')
+  const before = frameNo
+  await screen.run(100)
+  assert.ok(frameNo > before + 2, `frame driving must continue after view switch (${before} -> ${frameNo})`)
+  assert.equal(renderedPlayers.at(-1), 2)
+
+  // Case 2: in-flight frame settles AFTER the next generation's frame has already started.
+  const stale2 = gate()
+  pendingFrame = stale2
+  await screen.run(20)
+  await play.view({ playerIndex: 3 })
+  const afterView3 = frameNo
+  await screen.run(20) // sends a new gen frame for player 3
+  stale2.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  await screen.run(80)
+  assert.ok(frameNo > afterView3 + 2, 'stale frame settling late must not stall the new generation')
+  assert.equal(play.snapshot.viewPlayerIndex, 3)
+})
+
+test('rapid back-to-back player view switches while inputs are releasing keep the latest selection', async t => {
+  const gate = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
+  const keyGate = gate()
+  const views = []
+  const handlers = {}
+  const play = createPlaySession({
+    renderer: { async applyScene() {} },
+    async api(action, args = {}) {
+      if (action === 'key') {
+        await keyGate.promise
+        return { running: true, paused: false, frame: 1, time: 0 }
+      }
+      if (action === 'view') {
+        views.push(args.playerIndex)
+        return { running: true, paused: false, frame: 1, time: 0, viewPlayerIndex: args.playerIndex }
+      }
+      return { running: action !== 'stop', paused: false, frame: 1, time: 0, viewPlayerIndex: 1, canvasWidth: 1280, canvasHeight: 720 }
+    },
+  })
+  t.after(() => play.destroy())
+  await play.start()
+  play.stopPolling()
+  const surface = {
+    addEventListener(type, fn) { handlers[type] = fn }, removeEventListener(type) { delete handlers[type] },
+    getBoundingClientRect: () => ({ left: 0, bottom: 720, width: 1280, height: 720 }),
+  }
+  play.bindInput(surface)
+  handlers.keydown({ code: 'Space', key: ' ', preventDefault() {} })
+  const first = play.view({ playerIndex: 2 })
+  const second = play.view({ playerIndex: 3 })
+  keyGate.resolve()
+  await Promise.all([first, second])
+  assert.deepEqual(views, [3], 'superseded view switch during releaseInputs must not overwrite the latest choice')
+  assert.equal(play.snapshot.viewPlayerIndex, 3)
+})
+
+test('light pause/resume actions update snapshot.paused immediately before the next frame', async t => {
+  let paused = false
+  const play = createPlaySession({
+    renderer: { async applyScene() {} },
+    async api(action) {
+      if (action === 'pause') paused = true
+      if (action === 'resume') paused = false
+      return { running: action !== 'stop', paused, frame: 5, time: 0.2, fps: 30 }
+    },
+  })
+  t.after(() => play.destroy())
+  await play.start()
+  play.stopPolling()
+  assert.equal(play.snapshot.paused, false)
+  await play.act('pause')
+  assert.equal(play.snapshot.paused, true)
+  await play.act('resume')
+  assert.equal(play.snapshot.paused, false)
+})

@@ -169,6 +169,10 @@
         $('pause').textContent = next.paused ? t('▶ 继续运行') : t('Ⅱ 暂停运行')
         $('pause').disabled = false
         $('step').disabled = !next.paused
+        if (!play.snapshot?.mountError) {
+          $('state').textContent = next.paused ? t('Ⅱ 已暂停') : t('● 试玩运行中')
+          $('state').className = 'live'
+        }
       }
 
       function syncDeviceSelect(next) {
@@ -425,13 +429,19 @@
       }
       $('saveCase').addEventListener('click', async () => {
         try {
-          lastCase = await api('saveCase', { name: 'play-case', asserts: parseAsserts(), driverId: play.driverId })
+          const saved = await api('saveCase', { name: 'play-case', asserts: parseAsserts(), driverId: play.driverId })
+          if (saved?.preempted) return showPreempted()
+          lastCase = saved
           $('caseHint').textContent = t('已保存 ') + (lastCase.events || []).length + t(' 步 / ') + (lastCase.asserts || []).length + t(' 条断言')
         } catch (error) { showError(error) }
       })
       $('runCase').addEventListener('click', async () => {
         try {
-          if (!lastCase) lastCase = await api('saveCase', { name: 'play-case', asserts: parseAsserts(), driverId: play.driverId })
+          if (!lastCase) {
+            const saved = await api('saveCase', { name: 'play-case', asserts: parseAsserts(), driverId: play.driverId })
+            if (saved?.preempted) return showPreempted()
+            lastCase = saved
+          }
           const report = await api('runCase', { case: lastCase, driverId: play.driverId })
           if (report?.preempted) return showPreempted()
           $('caseHint').textContent = report.passed ? t('回放通过') : (t('回放失败 @') + (report.failedAt ?? '?') + 's')
@@ -452,7 +462,7 @@
         // This fallback is separate from normal modal close, which awaits stop.
         const parentPagehide = () => {
           quiesce()
-          fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, action: 'stop', args: {} }), keepalive: true }).catch(() => {})
+          fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, action: 'stop', args: { driverId: play.driverId } }), keepalive: true }).catch(() => {})
         }
         parent.addEventListener('pagehide', parentPagehide)
         addEventListener('pagehide', () => parent.removeEventListener('pagehide', parentPagehide))
