@@ -22,7 +22,7 @@ Web 预览、Web 编辑器试玩及 DSH 共用试玩页提供「键位响应：�
 
 来源：[官方客户端 API](https://kcnote9o8u33.feishu.cn/wiki/QF4qw7SEUig3q6kY0M3cUYYUnsh) 的 `KeyboardKeyCode` / `KeyEventType`，采用历史本地rev223表（加工稿Git blob `a60c6404d5cbf3b45a3b71f5e740c92c427fbd9e`），`documented / official_document`。完整工作区当前官方来源查 `knowledge/guide/official-sources.md`；这里的rev223不表示在线最新版本。
 
-与 [PR #12 的作者回传](https://github.com/1475505/miliastra-beyond-simulator/pull/12#issuecomment-6220495342) 存在已知差异：回传的奇匠33–35为右方括号、反斜杠、逗号，本地文档表为逗号、句点、斜杠。按用户要求采用文档表，不将第三方回传升级为独立真机验证。
+与 [PR #12 的作者回传](https://github.com/duduk233/miliastra-beyond-simulator/pull/12#issuecomment-6220495342) 存在已知差异：回传的奇匠33–35为右方括号、反斜杠、逗号，本地文档表为逗号、句点、斜杠。按用户要求采用文档表，不将第三方回传升级为独立真机验证。
 
 ## 浏览器策略
 

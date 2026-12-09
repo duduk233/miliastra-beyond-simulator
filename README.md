@@ -145,6 +145,11 @@ dsh web
 - **Lua 2D 音效**支持试玩播放，素材按需下载。详见 [音频说明](studio/docs/audio-assets.md)。
 - **GIA 支持已验证的内容子集**，请关注导出提示，保留原始文件和完整 JSON 存档。
 
+## 界面设置
+
+- **界面语言与更新**：顶部「字体设置」旁可切换语言；自动模式跟随系统语言，非中文环境默认英文。底栏提供「检查更新」和「联系作者」。详见 [界面说明](studio/docs/interface.md)。
+- **本地自定义字体**：在「字体设置」中选择本地 TTF/OTF 或系统字体，也可自动查找 Windows 原神安装目录。保存后重启宿主并刷新页面，设置仅保存在本机。详见 [字体说明](studio/docs/local-fonts.md)。
+
 ## 从源码构建
 
 需要 Node.js 22+、pnpm 10.15.0，在仓库根目录运行：
@@ -166,7 +171,7 @@ pnpm test
   - [Web](web/README.md)：编辑器、磁盘预览与部署。
   - [MCP](mcp/README.md)：工程句柄、工具协议与时钟。
   - [Harness 插件](dsh-plugin/README.md)：安装、宿主兼容与排障。
-    - [版本公告（GitHub Releases）](https://github.com/1475505/miliastra-beyond-simulator/releases)
+    - [版本公告（GitHub Releases）](https://github.com/duduk233/miliastra-beyond-simulator/releases)
     - [模拟器操作 Skill](skill/SKILL.md)
   - [游戏制作预设](agent/wonderland-lua-builder/README.md)：七步流程、参考资料与行为评估。
 - **实现与维护**
@@ -179,12 +184,4 @@ pnpm test
 
 ## 开源协议
 
-[GNU GPL v3.0（GPL-3.0-only）](LICENSE) · [源码仓库](https://github.com/1475505/miliastra-beyond-simulator)
-
-## 界面语言与更新
-
-顶部「字体设置」旁可切换语言；自动模式跟随系统语言，非中文环境默认英文。底栏提供「检查更新」和「联系作者」。详见 [界面说明](studio/docs/interface.md)。
-
-## 本地自定义字体
-
-在「字体设置」中选择本地 TTF/OTF 或系统字体，也可自动查找 Windows 原神安装目录。保存后重启宿主并刷新页面，设置仅保存在本机。详见 [字体说明](studio/docs/local-fonts.md)。
+[GNU GPL v3.0（GPL-3.0-only）](LICENSE) · [源码仓库](https://github.com/duduk233/miliastra-beyond-simulator)

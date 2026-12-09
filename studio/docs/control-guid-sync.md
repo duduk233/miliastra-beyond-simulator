@@ -32,7 +32,7 @@
 <a id="索引范围与旧数据232026-10-21"></a>
 ## 索引范围与旧数据
 
-新填写/分配及GIA导出采用 `1073741824–1077936127`（`0x40000000–0x403FFFFF`）。范围及类型位解释来自 [PR #23](https://github.com/1475505/miliastra-beyond-simulator/pull/23) 作者报告，`evidence_source=provided_unverified`、运行端 `device`、`device_status=pending`；原始真机文件、客户端版本和截图未随MR提供，不把位段解释升级为独立确认的官方契约。
+新填写/分配及GIA导出采用 `1073741824–1077936127`（`0x40000000–0x403FFFFF`）。范围及类型位解释来自 [PR #23](https://github.com/duduk233/miliastra-beyond-simulator/pull/23) 作者报告，`evidence_source=provided_unverified`、运行端 `device`、`device_status=pending`；原始真机文件、客户端版本和截图未随MR提供，不把位段解释升级为独立确认的官方契约。
 
 - `gia/guid.js` 集中定义新索引合法性与旧存储ID合法性。合法下界 `1073741824` 与自动分配起点不同：普通控件/脚本从 `1073741850` 起，按传入分配集合的当前最大合法编号加一，到上界明确失败，不从区间内部寻找空洞。新增控件按当前资产树收集占号；脚本按两棵资产树及已有脚本收集占号。
 - 新建或缺少编号的服务端「客户端控件容器」优先用 `1073741847`，若该号在分配集合中已占用，则回退到上述递增规则。它是模拟器默认值，不是合法下界或游戏专用保留号；已有服务端编号原样保留，需要时通过上方校准入口显式修改。客户端模板列表合成根不分配编号。实现为 `nextControlGuid`，新建和 GIA 补号共用；`layout.test.mjs` 覆盖默认值、占号回退与旧号保存重载（`evidence_source=observed`、运行端 `simulator`、`device_status=not_required`）。

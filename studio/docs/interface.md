@@ -6,7 +6,7 @@
 
 - QQ群号1007538100
 - 作者邮箱 725230880@qq.com
-- 开源仓库 https://github.com/1475505/miliastra-beyond-simulator
+- 开源仓库 https://github.com/duduk233/miliastra-beyond-simulator
 - 感谢@xiaomol444提供的图片、音效、界面动效素材
 
 ## 检查更新
@@ -56,9 +56,8 @@ Harness可选locale服务负责刷新`conversation.view`的缓存标签，插件
 
 ## 验证与边界
 
-- `studio/test/i18n.test.mjs`：语言选择、占位参数和用户内容保留。
-- `studio/test/translation-terms.test.mjs`：查询批处理、等值匹配与失败语义；不访问在线服务。
-- `studio/test/system-language.test.mjs`、`updates.test.mjs`：系统来源、回环范围、分产品版本匹配、缓存与重试。
+- `studio/test/i18n.test.mjs`：语言选择、占位参数、系统/客户端语言映射和用户内容保留。
+- `studio/test/updates.test.mjs`：分产品版本匹配、缓存与重试。
 - `web/test/i18n-footer-browser.test.mjs`、`system-language.test.mjs`：真实浏览器控件/枚举翻译、语言持久化、草稿/存档保留、联系弹窗与更新重试。字体配置用隔离夹具。
 - `scripts/smoke-harness-language.mjs`：真实Harness ModuleLoader、延迟语言响应、缓存标签和试玩页；通过配置`QXQY_BROWSER`的`test:harness`运行。
 

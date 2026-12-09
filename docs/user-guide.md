@@ -60,11 +60,11 @@ AI 会写代码，但制作千星游戏时，还需要查到客户端接口，�
 | 插件 | 在「添加插件」中输入 | 用来做什么 |
 |---|---|---|
 | 千星沙箱模拟器 | `dsh-plugin-beyond-simulator` | 编辑、试玩、测试和保存游戏，并提供七步制作预设。 |
-| 千星沙箱知识库 | `github:1475505/dsh-plugin-miliastra-toolbox` | 让 AI 查询千星沙箱文档与客户端 Lua 接口。 |
+| 千星沙箱知识库 | `github:duduk233/dsh-plugin-miliastra-toolbox` | 让 AI 查询千星沙箱文档与客户端 Lua 接口。 |
 
 桌面版使用自带运行环境，可直接从界面安装插件。GitHub 来源的安装需要 Git；如果电脑尚未安装，先从 [Git 官网](https://git-scm.com/downloads)安装，再完整退出并重新打开 Harness。
 
-在「插件」页确认两个插件都已启用，界面可参考[课件：安装 Harness 插件](https://ppt.070077.xyz/beyond-ai/index.html#harness)。报错时查看[模拟器插件说明](https://github.com/1475505/miliastra-beyond-simulator/blob/master/dsh-plugin/README.md)或[知识库插件说明](https://github.com/1475505/dsh-plugin-miliastra-toolbox)。
+在「插件」页确认两个插件都已启用，界面可参考[课件：安装 Harness 插件](https://ppt.070077.xyz/beyond-ai/index.html#harness)。报错时查看[模拟器插件说明](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/dsh-plugin/README.md)或[知识库插件说明](https://github.com/duduk233/dsh-plugin-miliastra-toolbox)。
 
 ### 2.4 选择游戏制作预设，确认接通
 
@@ -78,7 +78,7 @@ AI 会写代码，但制作千星游戏时，还需要查到客户端接口，�
 
 找不到预设时，先在 **「设置 → Agent 预设」** 核对插件是否已注册，再新建会话选择。完成后进入[第四章：快速入门示例](#quick-start)。
 
-使用命令行版 Harness 的用户，另见[插件命令安装说明](https://github.com/1475505/miliastra-beyond-simulator/blob/master/dsh-plugin/README.md#安装与更新)；桌面版命令操作见 [Desktop 指引](https://github.com/1475505/miliastra-beyond-simulator/blob/master/dsh-plugin/docs/session-recovery.md#用户恢复步骤)。
+使用命令行版 Harness 的用户，另见[插件命令安装说明](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/dsh-plugin/README.md#安装与更新)；桌面版命令操作见 [Desktop 指引](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/dsh-plugin/docs/session-recovery.md#用户恢复步骤)。
 
 <a id="connect-ai"></a>
 ## 三、安装到其他 AI 应用：全步骤
@@ -187,8 +187,8 @@ Skill 是供 AI 阅读的操作指南。把下面两个 Skill 文件夹放进工
 
 | 内容 | 获取位置 | 建议放置位置 |
 |---|---|---|
-| 七步游戏制作 Skill | [模拟器仓库](https://github.com/1475505/miliastra-beyond-simulator)中的 `agent/wonderland-lua-builder/skills/qxqy-game-studio/` | `C:/my-game/skills/qxqy-game-studio/` |
-| 客户端 Lua 知识 Skill | [知识库仓库](https://github.com/1475505/Miliastra-toolbox)中的 `skills/miliastra-knowledge-lua/` | `C:/my-game/skills/miliastra-knowledge-lua/` |
+| 七步游戏制作 Skill | [模拟器仓库](https://github.com/duduk233/miliastra-beyond-simulator)中的 `agent/wonderland-lua-builder/skills/qxqy-game-studio/` | `C:/my-game/skills/qxqy-game-studio/` |
+| 客户端 Lua 知识 Skill | [知识库仓库](https://github.com/duduk233/Miliastra-toolbox)中的 `skills/miliastra-knowledge-lua/` | `C:/my-game/skills/miliastra-knowledge-lua/` |
 
 打开对应仓库，点击 **「Code → Download ZIP」**。解压后，找到表中的文件夹，连同 `SKILL.md`、`references/` 等内容一起复制到建议位置。也可以按 AI 应用的 Skill 安装方式导入；知识工具另有 [SkillHub 入口](https://skillhub.cn/skills/user_3a6be892/miliastra-toolbox)。
 
@@ -313,7 +313,7 @@ Harness 使用「千星 2D+Lua 游戏制作」预设；其他应用让 AI 读取
 
 HTML 展示用于确认设计，之后再用千星控件和 Lua 实现。完成后，让 AI 保存完整存档、返回路径，从模拟器的「工作区存档」打开试玩。
 
-修改已有作品时，从相关步骤继续。详细流程见[七步制作说明](https://github.com/1475505/miliastra-beyond-simulator/blob/master/agent/wonderland-lua-builder/README.md)。
+修改已有作品时，从相关步骤继续。详细流程见[七步制作说明](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/agent/wonderland-lua-builder/README.md)。
 
 ### 5.3 用参考图和工具确定美术方向
 
@@ -355,7 +355,7 @@ HTML 展示用于确认设计，之后再用千星控件和 Lua 实现。完成�
 调整后先切到 **手机 16:9**，确认主要内容完整，再检查 PC 和其他比例。「同步信息至所有设备」用于把布局修改同步到其他平台；需要分别调整时可关闭。同一平台的不同屏幕比例共用布局参数，切换比例用来检查适配。
 
 <a id="settings"></a>
-顶部可切换语言，「字体设置」可选择本地字体。保存字体设置后重启模拟器、刷新页面；详见[字体说明](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/docs/local-fonts.md)。
+顶部可切换语言，「字体设置」可选择本地字体。保存字体设置后重启模拟器、刷新页面；详见[字体说明](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/local-fonts.md)。
 
 <a id="play"></a>
 ### 5.5 试玩和测试
@@ -392,7 +392,7 @@ HTML 展示用于确认设计，之后再用千星控件和 Lua 实现。完成�
 | 把 UI 和脚本一起导入千星沙箱 | **资产包 GIA 整合包（控件+脚本）**。 |
 | 只交付一部分内容 | 按需选择当前界面、部分组合或脚本导出。 |
 
-首次导入用整合包，它包含脚本映射和控件挂载关系。导出后查看 **「上次导出说明」**，确认文件包含哪些内容。单独导出脚本 GIA 时，还要配置挂载，详见 [GIA 导出说明](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/README.md#gia-导出与脚本挂载)。
+首次导入用整合包，它包含脚本映射和控件挂载关系。导出后查看 **「上次导出说明」**，确认文件包含哪些内容。单独导出脚本 GIA 时，还要配置挂载，详见 [GIA 导出说明](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/README.md#gia-导出与脚本挂载)。
 
 有 AI 协助时，让它列出导入时要核对的内容：
 
@@ -424,7 +424,7 @@ HTML 展示用于确认设计，之后再用千星控件和 Lua 实现。完成�
 
 重点核对 Lua 用到的对象，尤其是要创建的模板，索引要从模板本身复制。尚未配置 AI 的 Web 用户，先按[第二章](#harness)或[第三章](#connect-ai)接通，再发送任务。
 
-也可使用面板的「全量替换脚本索引」，但它会替换脚本中所有相同文本，包括同值的非索引数字，使用前后都要核对。批量校准和同步规则见[索引同步说明](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/docs/control-guid-sync.md)，画面位置见[课件：索引核对](https://ppt.070077.xyz/beyond-ai/index.html#gia-lua-sync)。
+也可使用面板的「全量替换脚本索引」，但它会替换脚本中所有相同文本，包括同值的非索引数字，使用前后都要核对。批量校准和同步规则见[索引同步说明](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/control-guid-sync.md)，画面位置见[课件：索引核对](https://ppt.070077.xyz/beyond-ai/index.html#gia-lua-sync)。
 
 <a id="script-sync"></a>
 ### 6.4 绑定游戏脚本目录，复制最新代码
@@ -446,7 +446,7 @@ HTML 展示用于确认设计，之后再用千星控件和 Lua 实现。完成�
 
 **「保存设置」→「保存存档并查看更新」→ 核对源文件和目标路径 → 勾选脚本 →「确认复制」。**
 
-点「保存设置」会记住目录，点「确认复制」才会更新文件。目录示例见[脚本同步指南](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/docs/script-sync.md#人工流程)，截图见[课件：路径绑定](https://ppt.070077.xyz/beyond-ai/index.html#gia-path-binding)。模拟器运行在另一台电脑上时，按游戏映射路径手动复制代码。
+点「保存设置」会记住目录，点「确认复制」才会更新文件。目录示例见[脚本同步指南](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/script-sync.md#人工流程)，截图见[课件：路径绑定](https://ppt.070077.xyz/beyond-ai/index.html#gia-path-binding)。模拟器运行在另一台电脑上时，按游戏映射路径手动复制代码。
 
 ### 6.5 保存关卡，实际试玩并反馈
 
@@ -492,7 +492,7 @@ AI 和你交替制作时继续使用[保存后重新打开的交接方法](#quic
 npm install -g beyond-simulator-web beyond-simulator-mcp
 ```
 
-安装完成后，重启 Web 和 AI 应用，刷新网页。更新内容见 [GitHub Releases](https://github.com/1475505/miliastra-beyond-simulator/releases)。
+安装完成后，重启 Web 和 AI 应用，刷新网页。更新内容见 [GitHub Releases](https://github.com/duduk233/miliastra-beyond-simulator/releases)。
 
 <a id="faq"></a>
 ## 八、常见问题
@@ -510,7 +510,7 @@ npm install -g beyond-simulator-web beyond-simulator-mcp
 2. 确认 npm 安装命令成功，工作区文件夹已经存在；找不到新装命令时，重新打开终端或 AI 应用。
 3. 确认 Web 启动窗口仍在运行，访问地址与其输出一致。只安装 MCP 时，继续完成[启动 Web](#web-start)。
 
-仍有报错时，把完整错误和所用命令交给 AI，或查阅 [Web 启动说明](https://github.com/1475505/miliastra-beyond-simulator/blob/master/web/README.md#安装与启动)。Harness 用户按[插件安装步骤](#harness)检查启用状态。
+仍有报错时，把完整错误和所用命令交给 AI，或查阅 [Web 启动说明](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/web/README.md#安装与启动)。Harness 用户按[插件安装步骤](#harness)检查启用状态。
 
 ### 关闭终端后网页打不开，下次还要重装吗？
 
@@ -594,7 +594,7 @@ AI 或外部编辑器可能只改了 `.lua` 文件，工程里还是旧代码；
 <a id="faq-report"></a>
 ### 还有问题，怎样求助？
 
-可以先问协助制作的 AI，或使用底栏「联系作者」及 [GitHub Issues](https://github.com/1475505/miliastra-beyond-simulator/issues)。说明使用入口、模拟器版本、操作步骤、预期与实际结果，并附相关存档、错误文本或截图。
+可以先问协助制作的 AI，或使用底栏「联系作者」及 [GitHub Issues](https://github.com/duduk233/miliastra-beyond-simulator/issues)。说明使用入口、模拟器版本、操作步骤、预期与实际结果，并附相关存档、错误文本或截图。
 
 问题只出现在千星沙箱时，再提供游戏版本、设备和客户端脚本日志，便于核对游戏内配置。
 
@@ -602,8 +602,8 @@ AI 或外部编辑器可能只改了 `.lua` 文件，工程里还是旧代码；
 ## 工具与参考入口
 
 - **跟着演示操作：**[在线课件](https://ppt.070077.xyz/beyond-ai/index.html) · [视频教程](https://www.bilibili.com/video/BV1goHj6REq4/)。
-- **安装和接入细节：**[Harness 插件](https://github.com/1475505/miliastra-beyond-simulator/blob/master/dsh-plugin/README.md) · [MCP](https://github.com/1475505/miliastra-beyond-simulator/blob/master/mcp/README.md) · [Web](https://github.com/1475505/miliastra-beyond-simulator/blob/master/web/README.md) · [七步制作工作流](https://github.com/1475505/miliastra-beyond-simulator/blob/master/agent/wonderland-lua-builder/README.md)。
-- **知识资料：**[客户端使用指南](https://act.mihoyo.com/ys/ugc/tutorial/detail/mhbgxf0nynww) · [客户端 API](https://act.mihoyo.com/ys/ugc/tutorial/detail/mhtakr07vej4) · [知识工具仓库](https://github.com/1475505/Miliastra-toolbox) · [通用知识问答](https://ugc.070077.xyz)。
+- **安装和接入细节：**[Harness 插件](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/dsh-plugin/README.md) · [MCP](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/mcp/README.md) · [Web](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/web/README.md) · [七步制作工作流](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/agent/wonderland-lua-builder/README.md)。
+- **知识资料：**[客户端使用指南](https://act.mihoyo.com/ys/ugc/tutorial/detail/mhbgxf0nynww) · [客户端 API](https://act.mihoyo.com/ys/ugc/tutorial/detail/mhtakr07vej4) · [知识工具仓库](https://github.com/duduk233/Miliastra-toolbox) · [通用知识问答](https://ugc.070077.xyz)。
 - **美术工具：**[拼图](https://qx.070077.xyz) · [图元拟合与 GIA 转换](https://qx-img.070077.xyz) · [美术构建 Skill](https://skillhub.cn/skills/user_3a6be892/miliastra-image-css-builder)。
-- **游戏交付细节：**[GIA 导出](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/README.md#gia-导出与脚本挂载) · [索引同步](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/docs/control-guid-sync.md) · [脚本同步](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/docs/script-sync.md)。
-- **确认支持范围：**[控件](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/docs/control-support.md) · [图片](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/docs/image-assets.md) · [音频](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/docs/audio-assets.md) · [动效](https://github.com/1475505/miliastra-beyond-simulator/blob/master/studio/docs/ui-vfx-playback.md)。
+- **游戏交付细节：**[GIA 导出](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/README.md#gia-导出与脚本挂载) · [索引同步](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/control-guid-sync.md) · [脚本同步](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/script-sync.md)。
+- **确认支持范围：**[控件](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/control-support.md) · [图片](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/image-assets.md) · [音频](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/audio-assets.md) · [动效](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/ui-vfx-playback.md)。

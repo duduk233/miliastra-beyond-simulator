@@ -8,7 +8,7 @@
 
 ```powershell
 dsh plugin --profile web add dsh-plugin-beyond-simulator
-dsh plugin --profile web add github:1475505/miliastra-beyond-simulator
+dsh plugin --profile web add github:duduk233/miliastra-beyond-simulator
 dsh plugin --profile web add ./release/dsh-plugin-beyond-simulator-2.3.1.tgz
 ```
 
@@ -19,7 +19,7 @@ dsh plugin --profile web add ./release/dsh-plugin-beyond-simulator-2.3.1.tgz
 ## 文档与功能入口
 
 - [完整使用指南](../docs/user-guide.md)：单篇包含新手快速入门、使用说明和常见问题，适用于 Web / Harness 共用编辑器。
-- [GitHub Releases](https://github.com/1475505/miliastra-beyond-simulator/releases)：公开发布说明与安装包。
+- [GitHub Releases](https://github.com/duduk233/miliastra-beyond-simulator/releases)：公开发布说明与安装包。
 - [模拟器操作Skill](../skill/SKILL.md)：工具工作流；构建复制到包内`dsh-plugin/skill.md`，通过独立skills组件注册`qxqy-simulator`。
 - [游戏制作预设](../agent/wonderland-lua-builder/README.md)：源码、七步流程与行为评估。构建嵌入声明式预设，并携带旧宿主目录副本；已有用户副本不覆盖。
 - [升级后会话无法加载与历史恢复](docs/session-recovery.md)：预设入口兼容、用户覆盖修正、原始日志位置与导出。
@@ -57,7 +57,7 @@ Desktop 拒绝页面子窗口时，编辑器先将代码和逻辑草稿提交到
 
 ### PTC 模式无法启动试玩
 
-[#28](https://github.com/1475505/miliastra-beyond-simulator/issues/28)：若宿主以 `node --input-type=module --eval ...` 启动，2.3.3 的试玩 Worker 会继承 `--input-type=module`。该参数只适用于字符串输入；Worker 的入口是文件 `worker.js`，因此 `qxqy_studio_play` 在 `start` 时即报 `ERR_INPUT_TYPE_NOT_ALLOWED`。共享 Controller 通过 `execArgv: []` 隔离宿主启动参数。安装含修复的 DSH 插件构建后，重启 Harness 生效。
+[#28](https://github.com/duduk233/miliastra-beyond-simulator/issues/28)：若宿主以 `node --input-type=module --eval ...` 启动，2.3.3 的试玩 Worker 会继承 `--input-type=module`。该参数只适用于字符串输入；Worker 的入口是文件 `worker.js`，因此 `qxqy_studio_play` 在 `start` 时即报 `ERR_INPUT_TYPE_NOT_ALLOWED`。共享 Controller 通过 `execArgv: []` 隔离宿主启动参数。安装含修复的 DSH 插件构建后，重启 Harness 生效。
 
 [回归用例](test/plugin.test.mjs) 在 Windows / Node.js 24.15.0 和 22.23.2 下按上述方式加载插件构建并调用注册工具：默认工程修复前同错，修复后可以开始、停止试玩（`observed / simulator / not_required`）。验证范围是插件和 Worker，未运行反馈者的完整 Harness PTC 会话。
 

@@ -28,11 +28,11 @@ Authoring JSON、GIA、四平台布局、试玩编排、日志、回放与断言
 | `host/` | Controller、工作区边界、持久 Worker、资源缓存 |
 | `host/quick-start-source.js` | Web/DSH 共用教学示例下载、格式校验及路径清理；流程见 [快速上手](../web/README.md#快速上手) |
 | `play/session.js`、`play/compile.js` | Authoring → Runtime、输入及运行快照 |
-| `play/pixi-renderer.js`、`play/browser-session.js` | Web/DSH 共用增量渲染与浏览器循环 |
+| `play/pixi-renderer.js`、`play/browser-session.js`、`play/browser-input.js` | Web/DSH 共用增量渲染、浏览器帧循环与输入绑定 |
 | `host-png.js` | 无浏览器的编辑器/试玩 PNG |
 | `log/`、`autotest/` | 日志、录制回放与断言 |
 
-在仓库根运行 `pnpm --filter qxqy-studio test`；全仓及浏览器检查见 [验证规则](../AGENTS.md#验证)。一次性无头任务可用 `node studio/cli.mjs --in job.json --out out.json`。
+在仓库根运行 `pnpm --filter qxqy-studio test`；全仓及浏览器检查见 [验证规则](../AGENTS.md#验证)。
 
 ## 存档保存与导入
 
@@ -85,9 +85,9 @@ Runtime 保留 Lua `EnumItem` 身份，`play/session.js` 在 scene/paint 边界�
 
 ## 图片填充渲染边界
 
-Lua 调用图片的 `SetFillHorizontal`、`SetFillVertical`、`SetFillRadial90`、`SetFillRadial180`、`SetFillRadial360` 后，试玩画面和试玩 PNG 截图会显示对应填充。不需要在检视器打开开关。直接修改 `fillType`、方向/起点字段也会更新画面，`fillAmount` 可以用 Tween 变化。`0` 不画图片，`1` 显示整图；`SetFillUnused()` 取消进度裁切。
+模拟器试玩及试玩 PNG 按 Lua 设置的 `fillType`、方向和 `fillAmount` 裁切图片，运行时投影不检查检视器的填充开关。`SetFillHorizontal`、`SetFillVertical`、`SetFillRadial90`、`SetFillRadial180`、`SetFillRadial360` 和字段赋值共用此路径，`fillAmount` 可以用 Tween 变化。`0` 不画图片，`1` 显示整图，`SetFillUnused()` 取消进度裁切。2026-12-07 PC 真机对照中，从关闭填充的 `100001` 图片模板实例化并换成 `100006`，调用 `SetFillRadial360(Top, 0.25)` 后读回 `0.25`，画面仍是整圈。需分别验证模板开关和换图的影响。完整工作区证据见 `probes/sibling-order-20260928/rain-layer-probe/README.md`。
 
-径向效果与 [Miliastra-image-editor-webui 的 `maskPreview.ts`](https://github.com/1475505/Miliastra-image-editor-webui/blob/main/frontend/src/maskPreview.ts) 对齐：90° 从所选角、180° 从所选边的中点、360° 从图片中心朝所选边开始，均顺时针。`play/image-fill.js` 先在归一化图片坐标求裁切区域，再按宽高拉伸；编辑画布、编辑器 PNG、试玩 Pixi 与试玩 PNG 共用。2026-12-05 对齐了用户 Radial90 左下起点 50% 真机对照支持的尺寸行为：拉宽图片时分界随对角线变化。旧版直接用像素角度，非正方形图片会偏离此规则。填充随图片变换，只裁图片本身，不改变子控件、点击范围或遮罩轮廓。编辑画布不执行 Lua，按 Authoring 的 `enableFill` 与参数显示。
+径向效果与 [Miliastra-image-editor-webui 的 `maskPreview.ts`](https://github.com/duduk233/Miliastra-image-editor-webui/blob/main/frontend/src/maskPreview.ts) 对齐：90° 从所选角、180° 从所选边的中点、360° 从图片中心朝所选边开始，均顺时针。`play/image-fill.js` 先在归一化图片坐标求裁切区域，再按宽高拉伸；编辑画布、编辑器 PNG、试玩 Pixi 与试玩 PNG 共用。2026-12-05 对齐了用户 Radial90 左下起点 50% 真机对照支持的尺寸行为：拉宽图片时分界随对角线变化。旧版直接用像素角度，非正方形图片会偏离此规则。填充随图片变换，只裁图片本身，不改变子控件、点击范围或遮罩轮廓。编辑画布不执行 Lua，按 Authoring 的 `enableFill` 与参数显示。
 
 GIA 按填充类型分别读写水平、垂直、90°、180°/360° 的方向槽（503/504/506/507），避免导入 Top 起点后回退成 Bottom。已知方向支持 JSON 重载及修改后导出；未知原始方向值保留，明确修改方向才替换。完整导入回归同时修复了编辑画布和编辑器 PNG 的径向裁切遗漏。
 
@@ -132,7 +132,7 @@ TORDER-01 同日六行原生端回传补充了 Radial180 Top 25%、Radial360 Top
 
 普通 HUD 原位更新 Text；只有尺寸、底色、裁切等几何变化才重建视觉对象。销毁释放自有 TextStyle，沿 Pixi 引用计数回收纹理，仅清除已失效文字键；不能递归销毁共享图片或池化纹理。
 
-回归入口为 `test/pixi-cache.test.mjs` 与 `web/test/text-churn-browser.test.mjs`，验证文字更新资源复用、隐藏恢复与跨局释放。[#16](https://github.com/1475505/miliastra-beyond-simulator/issues/16) 的 macOS 原工程、能耗与报告者纹理未释放路径未复现。
+回归入口为 `test/pixi-cache.test.mjs` 与 `web/test/text-churn-browser.test.mjs`，验证文字更新资源复用、隐藏恢复与跨局释放。[#16](https://github.com/duduk233/miliastra-beyond-simulator/issues/16) 的 macOS 原工程、能耗与报告者纹理未释放路径未复现。
 
 清理依赖锁定的 Pixi8.20 内部表，升级时运行上述浏览器回归。
 

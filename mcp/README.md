@@ -5,7 +5,7 @@
 新手入门、操作流程与排障集中在[完整使用指南](../docs/user-guide.md)，可直接跳到[连接 AI](../docs/user-guide.md#connect-ai)或[与 AI 配合](../docs/user-guide.md#ai)。本页维护配置与工具契约。
 
 <a id="052-更新"></a>
-公开发布说明见 [GitHub Releases](https://github.com/1475505/miliastra-beyond-simulator/releases)，本页维护当前接入与工具契约。更新或修改字体后重启 MCP 服务；配套 Web 使用兼容版本。
+公开发布说明见 [GitHub Releases](https://github.com/duduk233/miliastra-beyond-simulator/releases)，本页维护当前接入与工具契约。更新或修改字体后重启 MCP 服务；配套 Web 使用兼容版本。
 
 ## 安装与自检
 
@@ -125,7 +125,7 @@ qxqy_studio_play({ handle: "project-1", action: "fps", args: { fps: 30 } })
 非空内联 `scripts[].source` 优先于磁盘 `path`。保存文件后，用 `stop → load → start` 重载对应工程；只改磁盘或另一个进程的工程不会更新当前 handle。原始旧脚本反馈尚未复现，不能直接将源码优先级认定为根因。
 
 - `get {inspect:true}` 可取得运行树；本工具打开完整 JSON，Studio/Web/DSH 支持 GIA 子集，不支持 GIL 整关卡导入。
-- 光标需满足 raycast/showCursor 门控；按名 click 必须传名称，不能替代坐标命中。[#4](https://github.com/1475505/miliastra-beyond-simulator/issues/4) 仍缺原工程及调用参数，合成通过不代表该故障已关闭。浏览器输入传输问题见[输入队列](../studio/docs/browser-input.md#输入队列与请求顺序)。
+- 光标需满足 raycast/showCursor 门控；按名 click 必须传名称，不能替代坐标命中。[#4](https://github.com/duduk233/miliastra-beyond-simulator/issues/4) 仍缺原工程及调用参数，合成通过不代表该故障已关闭。浏览器输入传输问题见[输入队列](../studio/docs/browser-input.md#输入队列与请求顺序)。
 - `GetChildren` 的引用与顺序见[Runtime 契约](../client/lua-runtime/docs/observed-contract.md#控件字段与调用校验)。逆序逐个调用 Last 可能保持最终顺序，不能据此判定 setter 无效。
 
 ### 截图、声音与 Web 预览

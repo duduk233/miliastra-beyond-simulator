@@ -75,7 +75,7 @@ Web、MCP、DSH 使用同一套 `ImageAssetStore`，同一系统用户默认共�
 
 TORDER-01 的 106030、190×70 样本经实际 GIA 导入、编辑画布、试玩与 PNG 对照，Basic/Stretch 的整体类型差异和填充终点相符，但 Stretch 的本地圆角更大、线更粗。这是上述原始边框预览策略的已知残差，不能把两端预览一致当作真机切片精确还原；整板对齐截图在完整知识工作区 `probes/transform-order-20261205/local-import.md`。
 
-**非方形图标的外观（[#27](https://github.com/1475505/miliastra-beyond-simulator/issues/27)）**：静态闭锁 `100169` 的[逻辑画布](https://oss.070077.xyz/images/border/100169.json)与 PNG 均为 48×60，无裁切偏移、无切片边框。在模拟器中，96×120 的控件保留原图比例，改成 120×120 会把同一把锁横向拉宽 25%。编辑画布、Pixi 和 Host PNG 的基础绘制都按控件宽高映射。真机在相同矩形内如何缩放尚待同屏对照；不能从这张素材推导所有基础图片的修正系数。
+**非方形图标的外观（[#27](https://github.com/duduk233/miliastra-beyond-simulator/issues/27)）**：静态闭锁 `100169` 的[逻辑画布](https://oss.070077.xyz/images/border/100169.json)与 PNG 均为 48×60，无裁切偏移、无切片边框。在模拟器中，96×120 的控件保留原图比例，改成 120×120 会把同一把锁横向拉宽 25%。编辑画布、Pixi 和 Host PNG 的基础绘制都按控件宽高映射。真机在相同矩形内如何缩放尚待同屏对照；不能从这张素材推导所有基础图片的修正系数。
 
 Lua 使用已声明的枚举字段：
 

@@ -17,7 +17,7 @@
 ## 专题与实现入口
 
 - **界面设置**
-  - **快速上手**：`quick-start.js`，右下角常驻入口，以交付同一个游戏为主线，从真实「试玩」按钮直接开始，再带用户导出/导入 GIA、核对索引、找到并绑定目录、确认复制和实机试玩；不先安排功能介绍。关键操作用可见编号清单和加粗按钮名说明，游戏侧卡片在导航下方居中显示，继续按钮明确仅记录进度。宿主可选注入 `quickStart: { autoOpen, open(sessionId), back(sessionId) }` 提供远程示例副本；下载和会话切换属于宿主。定位使用 `data-quick-start-target`，遮罩透传输入、卡片避让目标，试玩时附加通用提示。接入与进度契约见 [Web 快速上手](../web/README.md#快速上手)。
+  - **快速上手**：`quick-start.js`，右下角常驻引导入口。宿主可选注入 `quickStart: { autoOpen, open(sessionId), back(sessionId) }` 提供远程示例副本（下载与会话切换归宿主）。定位使用 `data-quick-start-target`，遮罩透传输入、卡片避让目标，试玩时附加通用提示；完整五阶段流程与进度契约见 [Web 快速上手](../web/README.md#快速上手)。
   - [语言、联系作者与更新](../studio/docs/interface.md)：`footer.js`、`studio/i18n.js`。
   - [本地字体](../studio/docs/local-fonts.md)：`font-settings.js`，独立于项目revision。
 - **画布**（能力契约由[Studio](../studio/README.md#专题树)维护）

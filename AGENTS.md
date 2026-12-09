@@ -46,6 +46,6 @@ Lua VM 只放在 Runtime，Authoring/GIA 只放在 Studio，接入层复用共�
 
 - 文档按 [根 README 的文档树](README.md#文档树) → 模块 README → 专题组织。新增专题必须登记到所属模块；同一契约只维护一处，其他页面链接引用。
 - 专题保留当前用法、契约、实现入口、必要证据和未解决边界。调研完成后将有效结论并入专题，执行流水、旧测试总数和过期安装包哈希交给 Git 历史。
-- 发布公告维护在 [GitHub Releases](https://github.com/1475505/miliastra-beyond-simulator/releases)，仓库不再维护 CHANGELOG 或未发布更新列表；源码变更通过 Git 历史追溯。
+- 发布公告维护在 [GitHub Releases](https://github.com/duduk233/miliastra-beyond-simulator/releases)，仓库不再维护 CHANGELOG 或未发布更新列表；源码变更通过 Git 历史追溯。
 - 删除前检查仓库内引用及完整工作区的 `docs/`、`knowledge/`、`probes/` 引用。被外部使用的路径和锚点保留有效摘要，或同步迁移所有引用；不能仅靠增加链接把无用材料留在树上。
 - 长期测试优先验证可观察行为、独立预期、资源释放与宿主协议。删除重复覆盖、已完成的一次性扫描、文案/源码拼写和审校账本同步断言；有价值的断言并入现有用例。必要的构建导出与安装契约测试仍保留。

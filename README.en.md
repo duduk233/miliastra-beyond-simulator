@@ -145,6 +145,11 @@ See [in-game delivery and validation](agent/wonderland-lua-builder/skills/qxqy-g
 - **Lua 2D audio** can play during playtests, with assets downloaded on demand. See [audio assets](studio/docs/audio-assets.md).
 - **GIA supports a verified subset of content.** Review export notices and keep original files and complete JSON saves.
 
+## Interface settings
+
+- **Language and updates**: Switch languages next to **Font Settings** (auto mode follows the system language and defaults to English in non-Chinese environments). The footer provides **Check for Updates** and **Contact Author**. See the [interface guide](studio/docs/interface.md).
+- **Local custom fonts**: Use **Font Settings** to choose a local TTF/OTF file, the system font, or automatic discovery in Genshin Impact installation folders on Windows. Restart the host and refresh the page after saving; settings stay local. See the [font guide](studio/docs/local-fonts.md).
+
 ## Build from source
 
 Requires Node.js 22+ and pnpm 10.15.0. Run from the repository root:
@@ -166,7 +171,7 @@ Follow the branch for your task. Each module README owns its topic links.
   - [Web](web/README.md): editor, disk previews, and deployment.
   - [MCP](mcp/README.md): project handles, tools, and clocks.
   - [Harness plugin](dsh-plugin/README.md): installation, compatibility, and troubleshooting.
-    - [Release notes (GitHub Releases)](https://github.com/1475505/miliastra-beyond-simulator/releases)
+    - [Release notes (GitHub Releases)](https://github.com/duduk233/miliastra-beyond-simulator/releases)
     - [Simulator usage skill](skill/SKILL.md)
   - [Game-building preset](agent/wonderland-lua-builder/README.md): workflow, references, and behavior evaluations.
 - **Implementation and maintenance**
@@ -179,12 +184,4 @@ Follow the branch for your task. Each module README owns its topic links.
 
 ## License
 
-[GNU GPL v3.0 (GPL-3.0-only)](LICENSE) · [Source repository](https://github.com/1475505/miliastra-beyond-simulator)
-
-## Interface language and updates
-
-Switch languages next to **Font Settings**. Auto mode follows the system language and defaults to English in non-Chinese environments. The footer provides **Check for Updates** and **Contact Author**. See the [interface guide](studio/docs/interface.md).
-
-## Local custom fonts
-
-Use **Font Settings** to choose a local TTF/OTF file, the system font, or automatic discovery in Genshin Impact installation folders on Windows. Restart the host and refresh the page after saving. Settings stay on the local machine. See the [font guide](studio/docs/local-fonts.md).
+[GNU GPL v3.0 (GPL-3.0-only)](LICENSE) · [Source repository](https://github.com/duduk233/miliastra-beyond-simulator)
