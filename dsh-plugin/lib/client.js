@@ -53,7 +53,7 @@ window.__ModuleLoader__.load({
         } : null,
       }), [sessionId, info])
       if (!info) return React.createElement('div', { className: 'qxsim' }, error
-        ? React.createElement('button', { onClick: () => setAttempt(n => n + 1) }, error + ' · ' + t('重试'))
+        ? React.createElement('button', { onClick: () => setAttempt(n => n + 1) }, error + ' / ' + t('重试'))
         : t('正在载入千星沙箱…'))
       const id = sessionId + (state.lesson ? ':quick-start' : '')
       return React.createElement(scoped.SimulatorView, { key: id, sessionId: id })

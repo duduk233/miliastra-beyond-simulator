@@ -44,6 +44,7 @@ export class SimulatorController {
     this.archiveStamp = ''
     this.savedArchive = ''
     this.savedContentHash = this.studio.contentHash()
+    this.exportBaseline = this.studio.exportBaseline()
     this.scriptSync = new ScriptSync(this)
     this.controlGuidSync = new ControlGuidSync(this)
     this.imageAssets = imageAssets
@@ -74,7 +75,7 @@ export class SimulatorController {
   }
 
   exportData(format, assetType, options = {}) {
-    return this.studio.exportData(format, assetType, options)
+    return this.studio.exportData(format, assetType, { ...options, baseline: this.exportBaseline })
   }
 
   importData(format, data, filename) {
@@ -83,6 +84,7 @@ export class SimulatorController {
     const next = createStudio(this.studio.archiveData(), { workspacePath: this.activeWorkspacePath(), restoreSession: true })
     const result = next.importData(format, data, filename)
     this.studio = next
+    if (result.metadata?.format === 'qxqy-simulator-save') this.exportBaseline = next.exportBaseline()
     this.archivePath = ''; this.archiveStamp = ''; this.savedArchive = ''
     this.savedContentHash = null // Imported content has no workspace file until explicitly saved.
     this.scriptSync.plan = null
@@ -92,8 +94,8 @@ export class SimulatorController {
   }
 
   exportAction(action, args = {}) {
-    if (action === 'list') return this.studio.exportChoices()
-    if (action === 'preview') return this.studio.exportPreview(args)
+    if (action === 'list') return this.studio.exportChoices({ ...args, baseline: this.exportBaseline })
+    if (action === 'preview') return this.studio.exportPreview({ ...args, baseline: this.exportBaseline })
     if (action !== 'export') throw new Error(`unknown export action: ${action}`)
     const result = this.exportData(args.format || 'gia-partial', args.assetType || '', args)
     if (!args.path) return result
@@ -137,8 +139,8 @@ export class SimulatorController {
     const absolute = resolveWorkspaceOutput(this.activeWorkspacePath(), path)
     if (existsSync(absolute)) {
       const original = this.archivePath ? resolveWorkspaceOutput(this.activeWorkspacePath(), this.archivePath) : ''
-      if (absolute !== original) throw new Error('保存失败：目标文件已存在，但当前会话未关联此文件。请改用一个未使用的存档文件名保存；如需使用已有文件，请先导出「资产包 JSON（三类合一）」备份当前修改，再从顶部「⤓ 工作区存档」选择该文件。')
-      if (contentHash(readFileSync(absolute)) !== this.archiveStamp) throw new Error('保存失败：磁盘上的存档已被外部修改，当前版本无法直接覆盖。请改用一个未使用的存档文件名保存；如需使用磁盘上的最新版本，请先导出「资产包 JSON（三类合一）」备份当前修改，再从顶部「⤓ 工作区存档」重新选择该文件。')
+      if (absolute !== original) throw new Error('目标文件已存在。请换一个文件名保存，或先用「导出 → 下载完整存档 JSON」备份修改，再打开已有文件。')
+      if (contentHash(readFileSync(absolute)) !== this.archiveStamp) throw new Error('磁盘上的存档已被外部修改。请另存为新文件，或先用「导出 → 下载完整存档 JSON」备份修改，再重新打开。')
     }
     return this.saveArchive(path)
   }
@@ -158,7 +160,7 @@ export class SimulatorController {
     if (!workspacePath) throw new Error('workspace is not bound')
     const absolute = resolveWorkspaceFile(workspacePath, path)
     const bytes = readFileSync(absolute)
-    const result = this.importData('json', bytes.toString('base64'), basename(absolute))
+    const result = this.importData('archive', bytes.toString('base64'), basename(absolute))
     this.archivePath = String(path).trim().replaceAll('\\', '/')
     this.archiveStamp = contentHash(bytes)
     this.savedArchive = JSON.stringify(this.studio.archiveData())

@@ -9,7 +9,8 @@ window.__ModuleLoader__ = { load(module) {
     return React
   })
   plugin.apply({
-    effect() {},
+    effect(factory) { factory() },
+    inject() {}, // This fixture has no optional host locale service.
     slots: {
       inject(_name, register) { register() },
       register(_definition, View) {

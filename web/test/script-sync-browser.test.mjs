@@ -16,7 +16,8 @@ test('browser buttons save configuration, preview without copying, and explicitl
   const target = join(temp, 'client/default_import_file')
   mkdirSync(join(workspace, 'game'), { recursive: true }); mkdirSync(join(target, 'game'), { recursive: true })
   const studio = createStudio()
-  studio.patch({ op: 'addScript', path: 'game/main.lua', source: '-- browser new' })
+  const source = 'local name = "test"\n'.repeat(299) + '-- browser new'
+  studio.patch({ op: 'addScript', path: 'game/main.lua', source })
   writeFileSync(join(workspace, 'game.save.json'), JSON.stringify(studio.archiveData()))
   writeFileSync(join(target, 'game/main.lua'), '-- browser old')
   const app = await createWebServer({ workspace, initialPath: 'game.save.json', port: 0 })
@@ -81,10 +82,38 @@ test('browser buttons save configuration, preview without copying, and explicitl
   ` }, sessionId)
   await send('Page.navigate', { url: `${app.url}/editor` }, sessionId)
   await wait(`!!document.querySelector('.qxsim-editor-nav')`)
+  assert.equal(await evaluate(`!!document.querySelector('.qxsim-script-sync')`), false)
+  await click('服务端逻辑')
+  await wait(`!!document.querySelector('.qxsim-server-logic')`)
+  assert.equal(await evaluate(`!!document.querySelector('.qxsim-script-sync')`), false)
   await click('Lua 脚本')
-  await wait(`!![...document.querySelectorAll('summary')].find(e => e.textContent.includes('实机脚本同步'))`)
-  await evaluate(`[...document.querySelectorAll('summary')].find(e => e.textContent.includes('实机脚本同步')).click()`)
+  await wait(`!!document.querySelector('.qxsim-script-editor textarea')`)
+  const location = `(() => {
+    const summary = document.querySelector('.qxsim-script-sync summary')
+    if (!summary) return false
+    const r = summary.getBoundingClientRect()
+    return r.bottom <= document.querySelector('.qxsim-script-page').getBoundingClientRect().top &&
+      summary.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))
+  })()`
+  await evaluate(`(() => { const input = document.querySelector('.qxsim-script-editor textarea'); input.scrollTop = input.scrollHeight })()`)
+  await wait(`document.querySelector('.qxsim-lua-lineno:last-child')?.textContent === '300'`)
+  for (const width of [390, 737, 1280]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: false }, sessionId)
+    await wait(`innerWidth === ${width} && innerHeight === 720`)
+    assert.equal(await evaluate(location), true, `sync is reachable directly above the Lua source at ${width}px`)
+  }
+  await evaluate(`document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))`)
+  const toggle = () => evaluate(`document.querySelector('.qxsim-script-sync summary').click()`)
+  const editorHeight = `document.querySelector('.qxsim-script-editor textarea').getBoundingClientRect().height`
+  const fullHeight = await evaluate(editorHeight)
+  await toggle()
+  await wait(`document.querySelector('.qxsim-script-sync').open && ${editorHeight} < ${fullHeight}`)
+  assert.equal(await evaluate(`document.querySelector('.qxsim-script-editor textarea').value`), source)
   await fill('项目脚本文件夹', 'game')
+  await toggle()
+  await wait(`!document.querySelector('.qxsim-script-sync').open && ${editorHeight} === ${fullHeight}`)
+  await toggle()
+  await wait(`document.querySelector('.qxsim-script-sync').open && document.querySelector('[aria-label="项目脚本文件夹"]')?.value === 'game'`)
   await fill('千星沙箱脚本文件夹', target)
   await fill('游戏里的项目子文件夹', 'game')
   assert.equal(await evaluate(`document.querySelector('[aria-label="复制路径示例"]').innerText.includes(${JSON.stringify(`${target.replaceAll('\\', '/')}/game/main.lua`)})`), true)
@@ -125,5 +154,5 @@ test('browser buttons save configuration, preview without copying, and explicitl
   await evaluate(`syncTest.hold = ''; syncTest.release()`)
   await wait(`document.body.innerText.includes('脚本已复制到千星沙箱')`)
   assert.equal(await evaluate(`document.body.innerText.includes('回到千星沙箱，保存关卡并重新试玩')`), true)
-  assert.equal(readFileSync(join(target, 'game/main.lua'), 'utf8'), '-- browser new')
+  assert.equal(readFileSync(join(target, 'game/main.lua'), 'utf8'), source)
 })

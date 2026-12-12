@@ -590,7 +590,7 @@ function registerApi(ctx, registry, checkUpdates) {
         if (action === 'updates') value = await checkUpdates()
         else if (action === 'get') value = controller.get()
         else if (action === 'patch') value = controller.patch(body.op)
-        else if (action === 'export-list') value = controller.exportAction('list')
+        else if (action === 'export-list') value = controller.exportAction('list', body)
         else if (action === 'export-preview') value = controller.exportAction('preview', body)
         else if (action === 'export') value = controller.exportData(body.format, body.assetType, body)
         else if (action === 'import') value = controller.importData(body.format, body.data, body.filename)

@@ -217,6 +217,43 @@ const DIRECT_FIELDS = new Set([
 const COMPUTED = new Set(['posX', 'posY', 'width', 'height'])
 const ANCHOR_KEYS = new Set(['anchorMinX', 'anchorMinY', 'anchorMaxX', 'anchorMaxY', 'pivotX', 'pivotY'])
 
+// Resolve parent rectangles before their children. A drag or a multi-control
+// restore is one revision, even for a tree with stretched or nested controls.
+function setRects(project, rows) {
+  if (!Array.isArray(rows) || !rows.length) throw new Error('setRects requires controls')
+  const pending = new Map(rows.map(({ id, values }) => [id, values]))
+  if (pending.size !== rows.length) throw new Error('setRects: duplicate control')
+  const source = platformOfPreset(project.canvasId)
+  const mapPlatforms = fn => Object.fromEntries(PLATFORMS.map(platform => [platform, fn(platform)]))
+  function visit(node, parents) {
+    if (node.kind !== 'server-container') {
+      if (pending.has(node.id)) {
+        const current = readCurrentTransform(node.transformByPlatform, project.canvasId)
+        const rect = inspectorFromRectSafe(computeRect(parents[source], current))
+        let changed = false
+        for (const [key, value] of Object.entries(pending.get(node.id))) {
+          if (!COMPUTED.has(key)) throw new Error(`setRects: unknown field ${key}`)
+          const next = finiteNumber(value, key)
+          if (Math.abs(next - rect[key]) < 1e-6) continue
+          if ((key === 'width' || key === 'height') && next < 0) throw new Error(`${key} must not be negative`)
+          rect[key] = next
+          changed = true
+        }
+        if (changed) node.transformByPlatform = syncPlatformTransforms({
+          transformByPlatform: node.transformByPlatform, canvasId: project.canvasId, syncAllDevices: node.syncAllDevices !== false,
+          source: applyInspectorToTransform(parents[source], current, rect), sourceParentBox: parents[source], targetParentBoxByPlatform: parents,
+        })
+        pending.delete(node.id)
+      }
+      if (!pending.size || !node.children.length) return
+      parents = mapPlatforms(platform => computeRect(parents[platform], node.transformByPlatform[platform]))
+    }
+    for (const child of node.children) visit(child, parents)
+  }
+  visit(project.root, mapPlatforms(platform => canvasBox(platform === source ? project.canvasId : CANONICAL_CANVAS_BY_PLATFORM[platform])))
+  if (pending.size) throw new Error('setRects: invalid control')
+}
+
 function parseColor(v) {
   if (typeof v === 'number' && Number.isFinite(v)) return v >>> 0
   if (typeof v === 'string') {
@@ -283,6 +320,10 @@ const ENUM_VALUES = {
 function applyPatchMutating(project, op) {
   if (!op || typeof op !== 'object') throw new Error('patch requires op')
   const type = op.op
+  if (type === 'setRects') {
+    setRects(project, op.rows)
+    return project
+  }
   if (type === 'select') {
     if (op.id && findNode(project.root, op.id)) project.selectedId = op.id
     return project

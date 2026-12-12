@@ -177,7 +177,7 @@ test('DSH toolbar saves pending edits to the workspace, then hides the action ag
   await evaluate(`[...document.querySelectorAll('.qxsim-editor-nav button')].find(b => b.textContent === 'Lua 脚本').click()`)
   await wait(`${lua}?.value === ${JSON.stringify(source)}`)
   await replaceCode('-- edited')
-  await wait(`${save}?.matches(':last-child:enabled')`)
+  await wait(`${save}?.matches(':enabled') && ${save}.getBoundingClientRect().width > 0`)
   await replaceCode(source)
   await wait(`!${save}`)
   await replaceCode('-- save this draft')
@@ -191,12 +191,12 @@ test('DSH toolbar saves pending edits to the workspace, then hides the action ag
 
   await app.tool('qxqy_studio_patch', { op: { op: 'renameSave', name: 'Unsaved AI edit' } })
   await browser.navigate(app.url)
-  await wait(`${save}?.matches(':last-child:enabled')`)
+  await wait(`${save}?.matches(':enabled') && ${save}.getBoundingClientRect().width > 0`)
   for (const width of [1280, 1024, 480]) {
     await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: false }, browser.sessionId)
     await wait(`innerWidth === ${width}`)
     assert.equal(await evaluate(`(() => { const box = ${save}.getBoundingClientRect();
-      return box.right <= innerWidth && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === ${save}; })()`), true, `save is reachable at ${width}px`)
+      return box.right <= innerWidth && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('button') === ${save}; })()`), true, `save is reachable at ${width}px`)
   }
 })
 

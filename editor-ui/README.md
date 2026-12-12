@@ -16,6 +16,10 @@
 
 ## 专题与实现入口
 
+- **编辑器布局**：`toolbar.js` 按 `storage.path` 显示当前文件名与目录，管理工作区、导入导出与试玩入口。`workspace-picker.js` 仅在打开时请求存档列表，按名称搜索或用工作区相对路径打开。`layout.js` 和 `ui-workbench.js` 根据宿主容器宽度安排画布、属性与层级。
+- **构图对照**：`comparison.js` 管理临时原稿、分割线和拖动；与属性栏共用布局修改队列。`studio/ui/projection.js` 负责投影和命中，原稿与当前稿使用同一套画布渲染。
+- **Lua 脚本**：`script-page.js` 管理文件树和脚本属性。`lua-source.js` 使用原生文本框接收编辑，只绘制可视行附近的高亮和行号。仅此页顶部显示 `script-sync.js` 的折叠面板，管理同步设置、差异和写入。
+- **服务端逻辑**：`logic-page.js` 管理规则选择、事件和动作编辑及草稿校验。`index.js` 负责在保存、导出或试玩前提交草稿。
 - **界面设置**
   - **快速上手**：`quick-start.js`，右下角常驻引导入口。宿主可选注入 `quickStart: { autoOpen, open(sessionId), back(sessionId) }` 提供远程示例副本（下载与会话切换归宿主）。定位使用 `data-quick-start-target`，遮罩透传输入、卡片避让目标，试玩时附加通用提示；完整五阶段流程与进度契约见 [Web 快速上手](../web/README.md#快速上手)。
   - [语言、联系作者与更新](../studio/docs/interface.md)：`footer.js`、`studio/i18n.js`。

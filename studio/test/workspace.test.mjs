@@ -114,6 +114,22 @@ test('header discovery keeps malformed candidates visible and leaves JSON valida
   assert.throws(() => new SimulatorController(workspace).loadArchive('broken.save.json'), /JSON|escape|Unexpected|position/i)
 })
 
+test('header discovery requires a top-level format declaration, not a quoted marker', (t) => {
+  const workspace = workspaceFor(t)
+  fs.writeFileSync(join(workspace, 'audit.json'), JSON.stringify({
+    input: { format: 'qxqy-simulator-save', bytes: 7173 },
+    note: '本次导入的格式是 qxqy-simulator-save',
+  }))
+  fs.writeFileSync(join(workspace, 'ordered.json'), JSON.stringify({
+    version: 4,
+    format: 'qxqy-simulator-save',
+    meta: { name: 'Format after version' },
+  }))
+  const { archives } = listWorkspaceArchives(workspace)
+  assert.deepEqual(archives.map((archive) => archive.path), ['ordered.json'])
+  assert.equal(archives[0].name, 'Format after version')
+})
+
 test('unreadable archives and directories produce one aggregated diagnostic', (t) => {
   const workspace = workspaceFor(t)
   const blockedFile = archiveAt(workspace, 'denied.save.json')
@@ -184,6 +200,39 @@ test('scan budgets read positive integers per invocation and expose the effectiv
   assert.equal(entries.limits.entries, 1)
   for (const invalid of ['0', '-1', '0.5', '1.5', 'Infinity', 'invalid']) {
     process.env.QXQY_SCAN_ENTRY_LIMIT = invalid
-    assert.equal(listWorkspaceArchives(workspace).discovery.limits.entries, 10000, invalid)
+    assert.equal(listWorkspaceArchives(workspace).discovery.limits.entries, 50000, invalid)
   }
+})
+
+test('default scan budget reaches saves beyond the previous 10k entries and keeps .json and .save.json', (t) => {
+  const workspace = workspaceFor(t)
+  const root = fs.realpathSync(workspace)
+  archiveAt(workspace, 'deep/plain.json', 'Plain JSON archive')
+  archiveAt(workspace, 'deep/named.save.json', 'Named save archive')
+  fs.writeFileSync(join(workspace, 'deep', 'unrelated.json'), JSON.stringify({ format: 'not-a-save' }))
+  const originalOpenDir = fs.opendirSync
+  // The real workspace burned 10k entries in unrelated source trees before
+  // reaching workspace/. Synthesize that prefix without creating files.
+  mockBuiltin(t, 'opendirSync', (dir) => {
+    if (dir !== root) return originalOpenDir(dir)
+    let read = 0
+    return {
+      readSync() {
+        if (read < 10001) {
+          read += 1
+          return { name: `filler-${read}.txt`, isDirectory: () => false, isFile: () => true }
+        }
+        if (read === 10001) {
+          read += 1
+          return { name: 'deep', isDirectory: () => true, isFile: () => false }
+        }
+        return null
+      },
+      closeSync() {},
+    }
+  })
+  const { archives, discovery } = listWorkspaceArchives(workspace)
+  assert.deepEqual(archives.map((archive) => archive.path).sort(), ['deep/named.save.json', 'deep/plain.json'])
+  assert.equal(discovery.entryLimitReached, false)
+  assert.ok(discovery.scannedEntries > 10000)
 })

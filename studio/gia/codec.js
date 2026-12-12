@@ -654,7 +654,7 @@ export function exportGia(project, options = {}) {
     if (extra) rootObject.accessories.push(...extra.units)
   } else {
     const extra = scriptGraphUnits(options.scripts || [], new Set(guidById.values()))
-    warnings.push(...extra.warnings)
+    warnings.push(...extra.warnings.filter(warning => warning !== SCRIPT_MOUNT_WARNING))
     rootObject = buildServerGroupRootObject(project, guidById, extra, warnings)
   }
   const out = encodeAndValidate(rootObject, isClientTemplates ? validateGiaCompatibility : validateServerGiaCompatibility)
@@ -678,7 +678,7 @@ export function exportCombinedGia(serverProject, clientProject, options = {}) {
   // 独立 script.gia 确实不携带控件挂载；整合包会同时把映射 GUID
   // 写回两棵控件树的 GenericSlot，因此不应沿用该警告。
   warnings.push(...extra.warnings.filter((warning) => warning !== SCRIPT_MOUNT_WARNING))
-  const fileName = String(options.fileName || `${serverCopy.meta?.name || '整合包'} · 整合包.gia`)
+  const fileName = String(options.fileName || `${serverCopy.meta?.name || '整合包'} - 整合包.gia`)
   const filePath = canonicalFilePath({
     ...serverCopy,
     meta: { ...serverCopy.meta, giaFileName: fileName },

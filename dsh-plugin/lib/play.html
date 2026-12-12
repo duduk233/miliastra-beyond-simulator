@@ -3,36 +3,116 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title data-i18n="千星沙箱 · 独立试玩">千星沙箱 · 独立试玩</title>
+  <title data-i18n="千星沙箱 / 独立试玩">千星沙箱 / 独立试玩</title>
   <style>
     *{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden}
-    body{--bg:#0c1422;--panel:#101a2a;--panel2:#152238;--line:#263750;--text:#edf3ff;--muted:#8f9caf;--workspace:#111c2c;--input:#0d1726;--blue:#4382f3;color:var(--text);background:var(--bg);font:13px/1.45 Inter,"Microsoft YaHei UI","Microsoft YaHei",sans-serif}
-    body[data-theme=light]{--bg:#eef1f5;--panel:#fff;--panel2:#f3f5f8;--line:#d5dbe4;--text:#20252c;--muted:#68717e;--workspace:#d9dee6;--input:#fff}
-    button{font:inherit;color:inherit;cursor:pointer}button:disabled{opacity:.42;cursor:default}.app{height:100%;display:grid;grid-template-rows:56px minmax(0,1fr) 34px;background:var(--bg)}
-    .bar{display:grid;grid-template-columns:minmax(250px,1fr) auto minmax(360px,1fr);align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,var(--panel2),var(--panel));box-shadow:0 1px 12px #0003;z-index:2}
-    .brand,.device,.view-tabs,.actions,.status{display:flex;align-items:center}.brand{gap:10px;min-width:0}.icon{width:30px;height:30px;display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;background:var(--input);font-size:11px}.brand strong{font-size:16px}.device{gap:8px;margin-left:18px;color:var(--muted)}.device b{color:var(--text);font-weight:500}.view-tabs{height:36px;padding:3px;border:1px solid var(--line);border-radius:7px;background:var(--input)}.view-tabs button{min-width:100px;height:28px;padding:0 16px;border:0;border-radius:5px;background:transparent;color:var(--muted)}.view-tabs button.active{color:#fff;background:linear-gradient(#4c87fa,#376fd7);box-shadow:0 0 0 1px #5e90ef55}.actions{justify-content:flex-end;gap:7px}.actions button{height:34px;padding:0 12px;border:1px solid var(--line);border-radius:6px;background:var(--input)}.actions button:hover:not(:disabled){border-color:var(--blue)}.actions .stop{color:#f17884}.actions .primary{color:#fff;border-color:#3265d8;background:linear-gradient(#4c87fa,#376fd7)}.devsel,.playersel,.viewsel{height:30px;width:150px;margin-left:12px;padding:0 4px;border:1px solid var(--line);border-radius:6px;background:var(--input);color:var(--text);text-overflow:ellipsis}.playersel,.viewsel{width:108px}
-    .views{position:relative;min-width:0;min-height:0}.play-view{position:absolute;inset:0}.debug-view{position:absolute;inset:0;display:grid;grid-template-columns:minmax(280px,32%) minmax(420px,1fr);background:var(--bg)}.panel{min-height:0;background:color-mix(in srgb,var(--panel) 96%,transparent)}.tree-panel{display:grid;grid-template-rows:42px minmax(0,1fr) 42px minmax(160px,32%);border-right:1px solid var(--line)}.log-stack{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1fr) auto}.log-panel{display:grid;grid-template-rows:42px minmax(0,1fr);min-height:0}.log-panel + .log-panel{border-top:1px solid var(--line)}.case-panel{display:grid;grid-template-rows:42px auto;border-top:1px solid var(--line)}.case-body{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:10px 14px}.case-body input,.case-body textarea{width:100%;min-height:34px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--input);color:var(--text);font:12px/1.4 Consolas,"Microsoft YaHei UI",monospace}.case-body textarea{min-height:72px;resize:vertical}.vars{min-height:0;overflow:auto;padding:8px 10px}.var-row{display:grid;grid-template-columns:72px minmax(72px,1fr) 52px minmax(80px,1.2fr);gap:6px;align-items:center;padding:5px 4px;border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);font:12px/1.4 Consolas,"Microsoft YaHei UI",monospace}.var-row b{font-weight:650;color:var(--text)}.var-empty{padding:14px 8px;color:var(--muted)}.panel-head{display:flex;align-items:center;padding:0 14px;border-bottom:1px solid var(--line);font-weight:650}.panel-head small{margin-left:auto;color:var(--muted);font-weight:400}.tree{min-height:0;overflow:auto;padding:8px 7px}.log{min-height:0;overflow:auto;padding:12px 16px;white-space:pre-wrap;color:var(--muted);font:12px/1.8 Consolas,"Microsoft YaHei UI",monospace}.log:empty:before{content:"暂无日志。";color:var(--muted)}#log:empty:before{content:"暂无客户端脚本日志。Lua print / printerr 会显示在这里。"}#serverLog:empty:before{content:"暂无服务端日志。变量缺失、越界和信号投递记录在这里，不会混入脚本输出。"}
-    .workspace{position:absolute;inset:0;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;padding:28px;overflow:hidden;background-color:var(--workspace);background-image:radial-gradient(#ffffff0c 1px,transparent 1px),linear-gradient(135deg,#ffffff07 25%,transparent 25%,transparent 75%,#00000008 75%);background-size:4px 4px,24px 24px}.stage-shell{position:relative;filter:drop-shadow(0 14px 28px #0005)}.stage-shell.veiled{visibility:hidden}.loading{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--muted);background:var(--bg)}.loading .spin{width:14px;height:14px;border-radius:50%;border:2px solid #4382f338;border-top-color:var(--blue);animation:qxqy-spin .9s linear infinite}@keyframes qxqy-spin{to{transform:rotate(1turn)}}.stage-label{position:absolute;left:0;top:-23px;color:var(--muted);font-size:11px}.stage{position:relative;overflow:hidden;border:1px solid #4d7899;outline:1px solid #0005;background:radial-gradient(circle at 50% 45%,#123a6b,#061934 72%,#071426);touch-action:none;user-select:none}.fatal{position:absolute;inset:0;display:grid;place-items:center;padding:24px;color:#ef7784;background:color-mix(in srgb,var(--workspace) 88%,transparent)}.hidden{display:none!important}
+    body{--bg:#0b111c;--panel:#111a28;--panel2:#162233;--line:#26344a;--text:#eef3fb;--muted:#93a1b5;--workspace:#0d1624;--input:#0c1522;--blue:#3f82f7;--blue-strong:#2b63d3;--blue-soft:#1c3a6d;--dot:#ffffff12;--green:#4ed19a;--amber:#e2b164;--red:#f27784;color:var(--text);background:var(--bg);font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+    body[data-theme=light]{--bg:#eef1f6;--panel:#fff;--panel2:#f5f7fa;--line:#d7dee8;--text:#1e2430;--muted:#667083;--workspace:#e5eaf1;--input:#fbfcfe;--dot:#0f172a14;--blue:#2b63d3;--blue-strong:#2456bd;--blue-soft:#e3edff;--green:#1a8a5f;--amber:#8a6214;--red:#b3364a}
+    svg{display:block}.sprite{position:absolute;width:0;height:0;overflow:hidden}.ico,.view-tabs svg,.panel-head svg,.quick-start-hint strong svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    button{font:inherit;color:inherit;cursor:pointer}button:disabled{opacity:.4;cursor:default}
+    .app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg)}
+    .bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-height:58px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--panel);z-index:2}
+    .bar button,.brand strong,.device{white-space:nowrap}
+    .brand{display:flex;align-items:center;flex-wrap:wrap;gap:10px;min-width:0;flex:1 1 auto}
+    .brand .icon{flex:none;width:30px;height:30px}
+    .brand strong{font-size:15px;font-weight:650;letter-spacing:.01em}
+    .device{display:flex;align-items:center;gap:6px;margin-left:6px;color:var(--muted);font-size:12px}
+    .device b{color:var(--text);font-weight:550;font-variant-numeric:tabular-nums}
+    .view-tabs{display:flex;align-items:center;height:36px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--input);gap:2px}
+    .view-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;min-width:92px;padding:0 14px;border:0;border-radius:7px;background:transparent;color:var(--muted);font-weight:550;transition:background-color .12s,color .12s,transform .08s}
+    .view-tabs button:hover{color:var(--text)}
+    .view-tabs button:active{transform:scale(.98)}
+    .view-tabs button.active{color:#fff;background:var(--blue-strong);box-shadow:0 2px 8px #2b63d340}
+    .view-tabs svg{width:14px;height:14px}
+    .actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-left:auto}
+    .actions button{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:var(--input);font-weight:500;transition:background-color .12s,border-color .12s,color .12s,transform .08s}
+    .actions button:not(:disabled):hover{border-color:color-mix(in srgb,var(--blue) 55%,var(--line));background:color-mix(in srgb,var(--blue) 7%,var(--input))}
+    .actions button:not(:disabled):active{transform:scale(.97)}
+    .actions button:focus-visible,.brand select:focus-visible,.status select:focus-visible,.case-body textarea:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+    .actions .ico{width:15px;height:15px;flex:none}
+    .actions .stop{color:var(--red)}
+    .actions .stop:hover{background:color-mix(in srgb,var(--red) 9%,var(--input));border-color:color-mix(in srgb,var(--red) 45%,var(--line))}
+    .actions .primary{color:#fff;border-color:var(--blue-strong);background:var(--blue-strong);box-shadow:0 4px 12px #2b63d333}
+    .actions .primary:hover{background:color-mix(in srgb,#2b63d3 88%,#000);border-color:transparent}
+    .actions #theme{width:34px;padding:0}
+    .actions .back{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 40%,var(--line));background:color-mix(in srgb,var(--blue) 6%,var(--input));font-weight:600}
+    .actions .back:hover{background:color-mix(in srgb,var(--blue) 14%,var(--input));border-color:var(--blue)}
+    .app.has-quick-start #pause{color:var(--text);border-color:var(--line);background:var(--input);box-shadow:none}
+    .app.has-quick-start #close{color:#fff;border-color:var(--blue-strong);background:var(--blue-strong);box-shadow:0 4px 12px #2b63d340}
+    .app.has-quick-start #close:hover{background:color-mix(in srgb,#2b63d3 88%,#000);border-color:transparent}
+    #pause .i-play{display:none}#pause[data-paused=true] .i-pause{display:none}#pause[data-paused=true] .i-play{display:block}
+    #theme .i-moon{display:none}body[data-theme=light] #theme .i-sun{display:none}body[data-theme=light] #theme .i-moon{display:block}
+    #audio .i-on{display:none}#audio[data-state=on] .i-on{display:block}#audio[data-state=on] .i-off{display:none}
+    #keyInput[aria-pressed=false]{color:var(--muted);border-style:dashed}#step:disabled{background:transparent;border-style:dashed}
+    .devsel,.playersel,.viewsel{height:30px;width:150px;margin-left:2px;padding:0 6px;border:1px solid var(--line);border-radius:7px;background:var(--input);color:var(--text);font-size:12px;text-overflow:ellipsis}.playersel,.viewsel{width:104px}
+    .views{position:relative;min-width:0;min-height:0}.play-view{position:absolute;inset:0}.debug-view{position:absolute;inset:0;display:grid;grid-template-columns:minmax(280px,32%) minmax(420px,1fr);background:var(--bg)}.panel{min-height:0;background:var(--panel)}.tree-panel{display:grid;grid-template-rows:42px minmax(0,1fr) 42px minmax(160px,32%);border-right:1px solid var(--line)}.log-stack{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1fr) auto}.log-panel{display:grid;grid-template-rows:42px minmax(0,1fr);min-height:0}.log-panel + .log-panel{border-top:1px solid var(--line)}.case-panel{display:grid;grid-template-rows:42px auto;border-top:1px solid var(--line)}.case-body{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:10px 14px}.case-body textarea{width:100%;min-height:76px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--text);font:12px/1.5 Consolas,"Microsoft YaHei UI",monospace;resize:vertical}.case-body button{height:32px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--input)}.case-body button:hover:not(:disabled){border-color:var(--blue)}.case-body #saveCase{color:var(--muted)}.case-body #runCase{color:#fff;border-color:var(--blue-strong);background:var(--blue-strong)}
+    .vars{min-height:0;overflow:auto;padding:8px 10px}.var-row{display:grid;grid-template-columns:72px minmax(72px,1fr) 52px minmax(80px,1.2fr);gap:6px;align-items:center;padding:6px 4px;border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);font:11.5px/1.4 Consolas,"Microsoft YaHei UI",monospace}.var-row b{font-weight:650;color:var(--text)}.var-empty{padding:14px 8px;color:var(--muted);font-size:12px;line-height:1.6}
+    .panel-head{display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--panel2) 55%,var(--panel));font-size:12px;font-weight:600;letter-spacing:.02em}.panel-head svg{width:14px;height:14px;color:var(--muted);flex:none}.panel-head small{margin-left:auto;color:var(--muted);font-weight:400;letter-spacing:0}
+    .tree{min-height:0;overflow:auto;padding:8px 7px}.log{min-height:0;overflow:auto;padding:10px 14px;white-space:pre-wrap;color:var(--muted);font:12px/1.75 Consolas,"Microsoft YaHei UI",monospace}.log:empty:before{content:"暂无日志。";color:var(--muted)}#log:empty:before{content:"暂无客户端脚本日志。Lua print / printerr 会显示在这里。"}#serverLog:empty:before{content:"暂无服务端日志。变量缺失、越界和信号投递记录在这里，不会混入脚本输出。"}
+    .workspace{position:absolute;inset:0;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;padding:26px;overflow:hidden;background-color:var(--workspace);background-image:radial-gradient(var(--dot) 1px,transparent 1.15px);background-size:22px 22px;background-position:center}
+    .stage-shell{position:relative;filter:drop-shadow(0 18px 42px #0006)}.stage-shell.veiled{visibility:hidden}
+    .loading{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--muted);background:var(--bg)}.loading .spin{width:15px;height:15px;border-radius:50%;border:2px solid color-mix(in srgb,var(--blue) 25%,transparent);border-top-color:var(--blue);animation:qxqy-spin .9s linear infinite}@keyframes qxqy-spin{to{transform:rotate(1turn)}}
+    .stage-label{position:absolute;left:1px;top:-24px;display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px;letter-spacing:.02em;font-variant-numeric:tabular-nums}.stage-label:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--blue)}
+    .stage{position:relative;overflow:hidden;border:1px solid color-mix(in srgb,#4d7899 55%,var(--line));border-radius:10px;background:radial-gradient(circle at 50% 42%,#123a6b,#061934 72%,#071426);box-shadow:inset 0 0 0 1px #ffffff12;touch-action:none;user-select:none}
+    .fatal{position:absolute;inset:0;z-index:3;display:grid;place-items:center;padding:24px;color:var(--red);background:var(--bg);font-size:13px;line-height:1.6;text-align:center}.hidden{display:none!important}
     .stage-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-    .app.has-quick-start{grid-template-rows:56px auto minmax(0,1fr) 34px}.quick-start-hint{padding:10px 18px;background:color-mix(in srgb,#32a6b7 12%,var(--panel));border-bottom:1px solid #32a6b755;display:flex;align-items:center;gap:14px;font-size:12px}.quick-start-hint strong{color:#32a6b7;white-space:nowrap}.quick-start-hint span{color:var(--text)}
-    .status{gap:14px;padding:0 14px;border-top:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:11px}.status .live{color:#62d398}.status .error{color:#f07480}.spacer{flex:1}.metric{padding-left:14px;border-left:1px solid var(--line)}
-    @media(max-width:1050px){.bar{grid-template-columns:1fr auto 1fr}.device{display:none}.devsel{width:118px;margin-left:8px}.view-tabs button{min-width:78px}.workspace{padding:20px}.debug-view{grid-template-columns:260px minmax(360px,1fr)}}
-    @media(max-width:760px){.debug-view{grid-template-columns:1fr}.tree-panel{display:none}.brand strong{font-size:14px}.brand .devsel{width:104px;margin-left:6px}.actions button{padding:0 9px}.actions #theme{display:none}.view-tabs button{min-width:64px;padding:0 10px}}
-  </style>
+    .app.has-quick-start{grid-template-rows:auto auto minmax(0,1fr) auto}.quick-start-hint{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:9px 16px;border-bottom:1px solid var(--line);background:linear-gradient(90deg,color-mix(in srgb,var(--blue) 10%,var(--panel)),var(--panel) 72%);box-shadow:inset 3px 0 0 var(--blue);font-size:12px}.quick-start-hint strong{display:inline-flex;align-items:center;gap:6px;color:var(--blue);font-weight:650;white-space:nowrap}.quick-start-hint strong svg{width:13px;height:13px}.hint-steps{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}.hint-steps li{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel2) 70%,var(--input));color:var(--muted);white-space:nowrap}.hint-steps b{color:var(--blue);font-weight:650}.hint-steps li:last-child{border-color:color-mix(in srgb,var(--blue) 40%,var(--line));background:color-mix(in srgb,var(--blue) 8%,var(--input));color:var(--blue)}.quick-start-copy{flex:1 1 280px;min-width:0;color:var(--text);opacity:.86}
+    .status{display:flex;align-items:center;flex-wrap:wrap;gap:12px;min-height:36px;padding:0 16px;border-top:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:11px}#state{display:inline-flex;align-items:center;gap:7px;font-weight:550}#state:before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 16%,transparent)}.status .live{color:var(--green)}.status .paused{color:var(--amber)}.status .error{color:var(--red)}.spacer{flex:1}.metric{padding-left:12px;border-left:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}.status select{height:26px;min-width:0;margin:0;padding:0 4px;border:1px solid var(--line);border-radius:6px;background:var(--input);color:var(--text);font-size:11px}.status .devsel,.status .playersel{width:auto}
+    @media(max-width:1360px){.device{display:none}.devsel{width:126px}.playersel,.viewsel{width:88px}.view-tabs button{min-width:76px;padding:0 10px}.lbl.opt{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
+    @media(max-width:1120px){.actions{flex-basis:100%;justify-content:flex-end;margin-left:0}.workspace{padding:22px}.debug-view{grid-template-columns:260px minmax(360px,1fr)}}
+    @media(max-width:760px){
+      .debug-view{grid-template-columns:minmax(0,1fr)}.tree-panel{display:none}.bar{min-height:52px;padding:7px 10px;gap:6px 8px}.brand{gap:6px}.brand strong{font-size:14px}
+      .view-tabs{height:34px}.view-tabs button{height:26px;min-width:64px;padding:0 9px}.actions button{height:32px;padding:0 9px}
+      .workspace{padding:26px 14px 14px}.stage-label{top:-21px;font-size:10px}
+      .quick-start-hint{padding:8px 10px;gap:6px 10px}.quick-start-copy{flex-basis:100%}
+      .status{padding:0 10px;gap:8px}.metric{padding-left:8px}.status #viewMode{display:none}
+    }
+    @media(max-width:600px){
+      #pause .lbl,#step .lbl,#stop .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+      .actions{gap:5px}.actions #theme{width:32px}.brand .playersel,.brand .viewsel{width:78px}
+      .case-body{grid-template-columns:minmax(0,1fr) auto auto;padding:8px 10px;gap:6px}
+      .status #state{flex:1 1 100%}.status .spacer{display:none}
+    }
+    @media(max-width:430px){
+      .brand strong{display:none}.brand{gap:5px}.brand .devsel{width:112px}.brand .playersel,.brand .viewsel{width:74px}
+      .actions{justify-content:flex-start}.actions button{padding:0 8px}.actions .back{padding:0 10px}
+      .quick-start-hint{font-size:11.5px}.hint-steps li{height:20px;padding:0 7px}
+      .status{font-size:10.5px}.status .metric{font-size:10px}
+    }
+</style>
 </head>
 <body data-qxqy-font-ui>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.4v13.2L18.6 12z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.6" y="5" width="3.6" height="14" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.8" y="5" width="3.6" height="14" rx="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-step" viewBox="0 0 24 24"><path d="M6.5 5.4v13.2L16 12z" fill="currentColor" stroke="none"/><path d="M18.5 5v14"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.2" y="6.2" width="11.6" height="11.6" rx="2.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4.6 9.6a7.6 7.6 0 1 1 .8 5.9"/><path d="M4 4.8v4.8h4.8"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M18.7 5.3l-1.5 1.5M6.8 17.2l-1.5 1.5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.6A8 8 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6Z"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.4h3.2L12 5.8v12.4L7.2 14.6H4z"/><path d="M15.4 8.6a5 5 0 0 1 0 6.8M18 6a8.5 8.5 0 0 1 0 12"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.4h3.2L12 5.8v12.4L7.2 14.6H4z"/><path d="m15.6 9.4 5 5.2M20.6 9.4l-5 5.2"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2.2"/><path d="M6.6 10h.01M9.6 10h.01M12.6 10h.01M15.6 10h.01M18 10h.01M7.5 14.2h9"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m11 6-6 6 6 6"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m5.5 8 4 4-4 4"/><path d="M12.5 17h6"/></symbol>
+    <symbol id="i-tree" viewBox="0 0 24 24"><rect x="10" y="4" width="11" height="5" rx="1.4"/><rect x="10" y="15" width="11" height="5" rx="1.4"/><path d="M4 6.5h3M4 17.5h3M7 6.5v11"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="6" rx="1.6"/><rect x="3.5" y="13.5" width="17" height="6" rx="1.6"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3.5h6M10 3.5v5L5.6 17a2 2 0 0 0 1.8 3h9.2a2 2 0 0 0 1.8-3L14 8.5v-5"/><path d="M7.8 14h8.4"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.2c.9 4.2 1.8 5.1 6 6-4.2.9-5.1 1.8-6 6-.9-4.2-1.8-5.1-6-6 4.2-.9 5.1-1.8 6-6Z" fill="currentColor" stroke="none"/></symbol>
+  </svg>
   <div class="app">
     <header class="bar">
-      <div class="brand"><span class="icon">UI</span><strong data-i18n="模拟器">模拟器</strong><select id="deviceSel" class="devsel hidden" aria-label="切换设备画布" data-i18n-aria-label="切换设备画布" title="切换设备画布：以新画布重建运行时，GetUICanvasSize 与预设像素一致" data-i18n-title="切换设备画布：以新画布重建运行时，GetUICanvasSize 与预设像素一致"></select><select id="playerCountSel" class="playersel hidden" aria-label="试玩人数" data-i18n-aria-label="试玩人数" title="试玩人数：最多 8 人，每人一份独立客户端" data-i18n-title="试玩人数：最多 8 人，每人一份独立客户端"></select><select id="playerViewSel" class="viewsel hidden" aria-label="当前玩家视角" data-i18n-aria-label="当前玩家视角" title="切换当前玩家视角：输入、画面和 PlayerSelf 都跟随该玩家" data-i18n-title="切换当前玩家视角：输入、画面和 PlayerSelf 都跟随该玩家"></select><span class="device"><span data-i18n="设备">设备 </span><b id="resolution" data-i18n="准备中…">准备中…</b></span></div>
-      <div class="view-tabs" role="tablist" aria-label="试玩页面" data-i18n-aria-label="试玩页面"><button class="active" data-view="play" role="tab" data-i18n="试玩">试玩</button><button data-view="log" role="tab" data-i18n="日志">日志</button></div>
-      <div class="actions"><button id="keyInput" data-key-input-toggle aria-pressed="true" title="转发官方键位的按下/抬起事件（含鼠标左右键）；关闭不影响画布点击" data-i18n-title="转发官方键位的按下/抬起事件（含鼠标左右键）；关闭不影响画布点击" data-i18n="键位响应：开">键位响应：开</button><button id="audio" data-audio-toggle title="点击解锁浏览器音效" data-i18n-title="点击解锁浏览器音效" data-i18n="开启声音">开启声音</button><button id="pause" data-i18n="Ⅱ 暂停运行">Ⅱ 暂停运行</button><button id="step" disabled title="暂停后可单帧调试" data-i18n-title="暂停后可单帧调试" data-i18n="▷ 单帧调试">▷ 单帧调试</button><button class="stop" id="stop" data-i18n="■ 结束试玩">■ 结束试玩</button><button class="primary hidden" id="restart" data-i18n="↻ 重新开始">↻ 重新开始</button><button id="theme" title="切换亮暗主题" data-i18n-title="切换亮暗主题">◐</button><button id="close" data-i18n="返回编辑">返回编辑</button></div>
+      <div class="brand"><img class="icon" alt="" draggable="false"><strong data-i18n="模拟器">模拟器</strong><select id="deviceSel" class="devsel hidden" aria-label="切换设备画布" data-i18n-aria-label="切换设备画布" title="切换设备画布：以新画布重建运行时，GetUICanvasSize 与预设像素一致" data-i18n-title="切换设备画布：以新画布重建运行时，GetUICanvasSize 与预设像素一致"></select><select id="playerCountSel" class="playersel hidden" aria-label="试玩人数" data-i18n-aria-label="试玩人数" title="试玩人数：最多 8 人，每人一份独立客户端" data-i18n-title="试玩人数：最多 8 人，每人一份独立客户端"></select><select id="playerViewSel" class="viewsel hidden" aria-label="当前玩家视角" data-i18n-aria-label="当前玩家视角" title="切换当前玩家视角：输入、画面和 PlayerSelf 都跟随该玩家" data-i18n-title="切换当前玩家视角：输入、画面和 PlayerSelf 都跟随该玩家"></select><span class="device"><span data-i18n="设备">设备 </span><b id="resolution" data-i18n="准备中…">准备中…</b></span></div>
+      <div class="view-tabs" role="tablist" aria-label="试玩页面" data-i18n-aria-label="试玩页面"><button class="active" data-view="play" role="tab"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="试玩">试玩</span></button><button data-view="log" role="tab"><svg class="ico" aria-hidden="true"><use href="#i-terminal"/></svg><span data-i18n="日志">日志</span></button></div>
+      <div class="actions"><button id="keyInput" data-key-input-toggle aria-pressed="true" title="转发官方键位的按下/抬起事件（含鼠标左右键）；关闭不影响画布点击" data-i18n-title="转发官方键位的按下/抬起事件（含鼠标左右键）；关闭不影响画布点击"><svg class="ico" aria-hidden="true"><use href="#i-keyboard"/></svg><span class="lbl opt" data-i18n="键位响应：开">键位响应：开</span></button><button id="audio" data-audio-toggle title="点击解锁浏览器音效" data-i18n-title="点击解锁浏览器音效"><svg class="ico i-off" aria-hidden="true"><use href="#i-mute"/></svg><svg class="ico i-on" aria-hidden="true"><use href="#i-sound"/></svg><span class="lbl opt" data-i18n="开启声音">开启声音</span></button><button class="primary" id="pause"><svg class="ico i-pause" aria-hidden="true"><use href="#i-pause"/></svg><svg class="ico i-play" aria-hidden="true"><use href="#i-play"/></svg><span class="lbl" id="pauseLabel" data-i18n="Ⅱ 暂停运行">Ⅱ 暂停运行</span></button><button id="step" disabled title="暂停后可单帧调试" data-i18n-title="暂停后可单帧调试"><svg class="ico" aria-hidden="true"><use href="#i-step"/></svg><span class="lbl" data-i18n="▷ 单帧调试">▷ 单帧调试</span></button><button class="stop" id="stop"><svg class="ico" aria-hidden="true"><use href="#i-stop"/></svg><span class="lbl" data-i18n="■ 结束试玩">■ 结束试玩</span></button><button class="primary hidden" id="restart"><svg class="ico" aria-hidden="true"><use href="#i-restart"/></svg><span class="lbl" data-i18n="↻ 重新开始">↻ 重新开始</span></button><button id="theme" title="切换亮暗主题" aria-label="切换亮暗主题" data-i18n-title="切换亮暗主题" data-i18n-aria-label="切换亮暗主题"><svg class="ico i-sun" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ico i-moon" aria-hidden="true"><use href="#i-moon"/></svg></button><button class="back" id="close"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg><span data-i18n="返回编辑">返回编辑</span></button></div>
     </header>
-    <aside id="quickStartHint" class="quick-start-hint hidden" aria-label="快速上手试玩提示" data-i18n-aria-label="快速上手试玩提示"><strong data-i18n="快速上手">快速上手</strong><span data-i18n="可暂停后单帧调试；切到「日志」查看脚本输出、错误和变量。完成后点「返回编辑」。">可暂停后单帧调试；切到「日志」查看脚本输出、错误和变量。完成后点「返回编辑」。</span></aside>
+    <aside id="quickStartHint" class="quick-start-hint hidden" aria-label="快速上手试玩提示" data-i18n-aria-label="快速上手试玩提示"><strong><svg class="ico" aria-hidden="true"><use href="#i-spark"/></svg><span data-i18n="快速上手">快速上手</span></strong><ol class="hint-steps"><li><b>1</b><span data-i18n="试玩">试玩</span></li><li><b>2</b><span data-i18n="日志">日志</span></li><li><b>3</b><span data-i18n="返回编辑">返回编辑</span></li></ol><span class="quick-start-copy" data-i18n="可暂停后单帧调试；切到「日志」查看脚本输出、错误和变量。完成后点「返回编辑」。">可暂停后单帧调试；切到「日志」查看脚本输出、错误和变量。完成后点「返回编辑」。</span></aside>
     <div class="views">
       <main class="workspace play-view" id="workspace"><div class="stage-shell veiled" id="shell"><div class="stage-label" id="stageLabel"></div><div class="stage" id="stage"><canvas id="cv" class="stage-canvas"></canvas></div></div><div class="loading" id="loading"><span class="spin"></span><span data-i18n="正在准备试玩…">正在准备试玩…</span></div><div class="fatal hidden" id="fatal"></div></main>
       <section class="debug-view hidden" id="logView">
-        <aside class="panel tree-panel"><div class="panel-head"><span data-i18n="运行时场景树">运行时场景树 </span><small id="nodeCount" data-i18n="0 节点">0 节点</small></div><div class="tree" id="sceneTree"></div><div class="panel-head"><span data-i18n="服务端变量">服务端变量 </span><small id="varCount" data-i18n="0 项">0 项</small></div><div class="vars" id="serverVars"></div></aside>
-        <div class="log-stack"><main class="panel log-panel"><div class="panel-head"><span data-i18n="客户端脚本日志">客户端脚本日志 </span><small data-i18n="最近 100 条">最近 100 条</small></div><div class="log" id="log"></div></main><aside class="panel log-panel"><div class="panel-head"><span data-i18n="服务端日志">服务端日志 </span><small data-i18n="变量 / 信号">变量 / 信号</small></div><div class="log" id="serverLog"></div></aside><section class="panel case-panel"><div class="panel-head"><span data-i18n="自动测用例">自动测用例 </span><small id="caseHint" data-i18n="先试玩，再保存回放">先试玩，再保存回放</small></div><div class="case-body"><textarea id="caseAsserts" spellcheck="false" placeholder='断言 JSON 数组，例如 [{"kind":"log","contains":"clicked"}]' data-i18n-placeholder="断言 JSON 数组，例如 [{&quot;kind&quot;:&quot;log&quot;,&quot;contains&quot;:&quot;clicked&quot;}]"></textarea><button id="saveCase" data-i18n="保存用例">保存用例</button><button id="runCase" data-i18n="回放用例">回放用例</button></div></section></div>
+        <aside class="panel tree-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-tree"/></svg><span data-i18n="运行时场景树">运行时场景树 </span><small id="nodeCount" data-i18n="0 节点">0 节点</small></div><div class="tree" id="sceneTree"></div><div class="panel-head"><svg aria-hidden="true"><use href="#i-db"/></svg><span data-i18n="服务端变量">服务端变量 </span><small id="varCount" data-i18n="0 项">0 项</small></div><div class="vars" id="serverVars"></div></aside>
+        <div class="log-stack"><main class="panel log-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-terminal"/></svg><span data-i18n="客户端脚本日志">客户端脚本日志 </span><small data-i18n="最近 100 条">最近 100 条</small></div><div class="log" id="log"></div></main><aside class="panel log-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-server"/></svg><span data-i18n="服务端日志">服务端日志 </span><small data-i18n="变量 / 信号">变量 / 信号</small></div><div class="log" id="serverLog"></div></aside><section class="panel case-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-flask"/></svg><span data-i18n="自动测用例">自动测用例 </span><small id="caseHint" data-i18n="先试玩，再保存回放">先试玩，再保存回放</small></div><div class="case-body"><textarea id="caseAsserts" spellcheck="false" placeholder='断言 JSON 数组，例如 [{"kind":"log","contains":"clicked"}]' data-i18n-placeholder="断言 JSON 数组，例如 [{&quot;kind&quot;:&quot;log&quot;,&quot;contains&quot;:&quot;clicked&quot;}]"></textarea><button id="saveCase" data-i18n="保存用例">保存用例</button><button id="runCase" data-i18n="回放用例">回放用例</button></div></section></div>
       </section>
     </div>
     <footer class="status"><span class="live" id="state" data-i18n="● 正在启动">● 正在启动</span><span id="viewMode" data-i18n="页面：试玩">页面：试玩</span><span class="spacer"></span>
@@ -42,15 +122,24 @@
       </select><span class="metric" id="frame">Frame 0</span><span class="metric" id="time">0.00s</span></footer>
   </div>
   <script type="module">
-    import { PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage } from '/qxqy-simulator/play-renderer.js'
+    import { PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand } from '/qxqy-simulator/play-renderer.js'
 
     (() => {
       'use strict'
+      applyPageBrand(document.querySelector('.brand .icon'))
+      const GLYPH = /^[\s■□▶▷Ⅱ↻◐●⚠•]+/u
+      const plain = (value) => value.replace(GLYPH, '')
+      const polish = () => {
+        for (const el of document.querySelectorAll('.bar .lbl')) el.textContent = plain(el.textContent)
+        const state = document.getElementById('state')
+        if (state) state.textContent = plain(state.textContent)
+      }
       // The parent reads qxqyEmbeddedPlay synchronously on iframe load. Do not
       // delay that controller's registration behind an OS-language request.
       void loadSystemLanguage('/qxqy-simulator/api/locale')
       localizePage()
-      subscribeLocale(() => { localizePage(); if (play.snapshot) applyStatus(play.snapshot) })
+      polish()
+      subscribeLocale(() => { localizePage(); polish(); if (play.snapshot) applyStatus(play.snapshot) })
       const API = '/qxqy-simulator/api/play'
       const sessionId = decodeURIComponent(location.hash.slice(1))
       const embedded = window.parent !== window && new URLSearchParams(location.search).get('embedded') === '1'
@@ -166,12 +255,13 @@
         if (next.fps) $('fpsSel').value = String(next.fps)
         $('frame').textContent = 'Frame ' + (next.frame || 0)
         $('time').textContent = Number(next.time || 0).toFixed(2) + 's'
-        $('pause').textContent = next.paused ? t('▶ 继续运行') : t('Ⅱ 暂停运行')
+        $('pause').dataset.paused = String(!!next.paused)
+        $('pauseLabel').textContent = plain(next.paused ? t('▶ 继续运行') : t('Ⅱ 暂停运行'))
         $('pause').disabled = false
         $('step').disabled = !next.paused
         if (!play.snapshot?.mountError) {
-          $('state').textContent = next.paused ? t('Ⅱ 已暂停') : t('● 试玩运行中')
-          $('state').className = 'live'
+          $('state').textContent = plain(next.paused ? t('Ⅱ 已暂停') : t('● 试玩运行中'))
+          $('state').className = next.paused ? 'paused' : 'live'
         }
       }
 
@@ -189,7 +279,7 @@
           sel.replaceChildren(...presets.map((preset) => {
             const opt = document.createElement('option')
             opt.value = preset.id
-            opt.textContent = t(preset.label) || (preset.id + ' · ' + preset.width + '×' + preset.height)
+            opt.textContent = t(preset.label) || (preset.id + ' / ' + preset.width + '×' + preset.height)
             return opt
           }))
           sel.dataset.locale = getLocale()
@@ -244,13 +334,13 @@
         syncPlayerSelects(next)
         $('keyHintSel').value = next.keyHintDevice || 'auto'
         $('resolution').textContent = next.canvasWidth + '×' + next.canvasHeight
-        const viewLabel = next.playerCount > 1 ? (t(' · 玩家') + (next.viewPlayerIndex || 1)) : ''
-        $('stageLabel').textContent = next.canvasWidth + '×' + next.canvasHeight + viewLabel + t(' · 点击输入')
+        const viewLabel = next.playerCount > 1 ? (t(' / 玩家') + (next.viewPlayerIndex || 1)) : ''
+        $('stageLabel').textContent = next.canvasWidth + '×' + next.canvasHeight + viewLabel + t(' / 点击输入')
         applyStatus(next)
         $('stop').disabled = false
         $('restart').classList.add('hidden')
-        $('state').textContent = next.mountError ? t('⚠ 脚本挂载失败') : next.paused ? t('Ⅱ 已暂停') : t('● 试玩运行中')
-        $('state').className = next.mountError ? 'error' : 'live'
+        $('state').textContent = plain(next.mountError ? t('⚠ 脚本挂载失败') : next.paused ? t('Ⅱ 已暂停') : t('● 试玩运行中'))
+        $('state').className = next.mountError ? 'error' : next.paused ? 'paused' : 'live'
         renderTree(next)
         renderVars(next.serverVars)
         $('log').textContent = (next.logs || []).slice(-100).map((entry) => Number(entry.time || 0).toFixed(2).padStart(7, ' ') + '  [' + entry.level + ']  ' + entry.text).join('\n')
@@ -265,7 +355,7 @@
         $('fatal').classList.remove('hidden')
         $('fatal').textContent = t(error?.message || String(error))
         $('state').className = 'error'
-        $('state').textContent = t('⚠ 试玩错误')
+        $('state').textContent = plain(t('⚠ 试玩错误'))
       }
 
       // Another page or the AI took over the same play session: leave it running.
@@ -288,7 +378,9 @@
         onError: showError,
         onPreempted: showPreempted,
         onAudioStatus: status => {
-          $('audio').textContent = status.muted ? t('声音已关闭') : !status.unlocked ? t('开启声音') : t('声音已开启')
+          const label = $('audio').querySelector('.lbl')
+          label.textContent = status.muted ? t('声音已关闭') : !status.unlocked ? t('开启声音') : t('声音已开启')
+          $('audio').dataset.state = status.muted ? 'muted' : status.unlocked ? 'on' : 'off'
           $('audio').title = status.error || (status.muted || status.unlocked ? t('切换静音') : t('点击或在画布内操作以解锁音效'))
         },
         isActive: () => !closing,
@@ -298,7 +390,7 @@
       $('keyInput').addEventListener('click', () => {
         play.setKeyInputEnabled(!play.keyInputEnabled)
         $('keyInput').setAttribute('aria-pressed', String(play.keyInputEnabled))
-        $('keyInput').textContent = play.keyInputEnabled ? t('键位响应：开') : t('键位响应：关')
+        $('keyInput').querySelector('.lbl').textContent = play.keyInputEnabled ? t('键位响应：开') : t('键位响应：关')
         if (play.keyInputEnabled) focusStage()
       })
       $('audio').addEventListener('click', () => play.audio?.toggle())
@@ -316,7 +408,7 @@
       $('stop').addEventListener('click', async () => {
         if (!play.running) return
         try { await play.stop() } catch (error) { showError(error); return }
-        $('state').textContent = t('■ 试玩已结束，可重新开始或返回编辑')
+        $('state').textContent = plain(t('■ 试玩已结束，可重新开始或返回编辑'))
         $('state').className = ''
         $('pause').disabled = true
         $('step').disabled = true
@@ -449,8 +541,10 @@
         } catch (error) { showError(error) }
       })
       for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => setView(button.dataset.view))
-      addEventListener('resize', () => fitStage(true))
+      const stageResize = new ResizeObserver(() => { if (workspace.clientWidth) fitStage(true) })
+      stageResize.observe(workspace)
       addEventListener('pagehide', () => {
+        stageResize.disconnect()
         closing = true
         play.destroy()
         // Embedded close/unmount is owned by the parent. A late keepalive stop

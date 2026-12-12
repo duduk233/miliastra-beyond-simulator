@@ -54,7 +54,7 @@ export function createUIVfxComponents(React) {
       && `${row.id} ${row.name} ${row.nameEn}`.toLowerCase().includes(search.toLowerCase()))
     const command = stop => ref.current.dispatchEvent(new CustomEvent(commandEvent, { bubbles: true, detail: { id: item.id, stop } }))
     return e('div', { ref, className: 'qxsim-section-body', 'data-ui-vfx-picker': '' },
-      e('strong', null, asset ? `${asset.id} · ${english ? asset.nameEn : asset.name}` : t('请选择动效素材')),
+      e('strong', null, asset ? `${asset.id} / ${english ? asset.nameEn : asset.name}` : t('请选择动效素材')),
       e('p', { className: 'qxsim-muted' }, t('画布预览静音；加载失败只跳过当前动效。')),
       e('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
         e('button', { className: 'qxsim-action', onClick: () => setOpen(!open) }, t('选择素材')),

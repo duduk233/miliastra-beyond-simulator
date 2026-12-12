@@ -42,14 +42,14 @@ test('blocked play popup falls back to an owned iframe with saved drafts, keyboa
   await evaluate(`(() => { const el = document.querySelector('.qxsim-script-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(source)}); el.dispatchEvent(new Event('input', { bubbles: true })); })()`)
   // Failed saves must keep the draft and never launch a stale game.
   await evaluate(`window.fetchOriginal = window.fetch; window.fetch = (url, init) => String(url).endsWith('/patch') ? Promise.reject(new Error('test save failure')) : fetchOriginal(url, init)`)
-  await click('▷ 试玩 ↗')
+  await click('试玩')
   await wait(`document.querySelector('[role=alert]')?.textContent.includes('test save failure')`)
   assert.equal(await evaluate(`!!document.querySelector('.qxsim-play-overlay')`), false)
   assert.equal(await evaluate(`document.querySelector('.qxsim-script-editor textarea').value`), source)
   await evaluate(`window.fetch = fetchOriginal`)
   // Delay the save: no frame/start may exist until this completes.
   await evaluate(`window.fetchOriginal = window.fetch; window.fetch = async (url, init) => { if (String(url).endsWith('/patch')) await new Promise(r => { window.releaseSave = r }); return fetchOriginal(url, init) }`)
-  await click('▷ 试玩 ↗')
+  await click('试玩')
   await wait(`!!window.releaseSave`)
   assert.equal(await evaluate(`!!document.querySelector('.qxsim-play-overlay')`), false)
   await evaluate(`releaseSave(); window.fetch = fetchOriginal`)
@@ -82,12 +82,12 @@ test('blocked play popup falls back to an owned iframe with saved drafts, keyboa
   await wait(`!document.querySelector('.qxsim-play-overlay')`)
   assert.equal((await api('get')).ok, false)
   assert.equal(await evaluate(`document.querySelector('.qxsim-script-editor textarea').value`), source)
-  assert.equal(await evaluate(`document.activeElement.textContent`), '▷ 试玩 ↗')
+  assert.equal(await evaluate(`document.activeElement.textContent`), '试玩')
 
   // Return from the iframe before its start fetch settles; the parent must
   // drain that start before stop and before removing the frame.
   await evaluate(`window.fetch = async (url, init) => { if (String(url).endsWith('/play') && JSON.parse(init.body).action === 'start') await new Promise(r => { window.delayedStart = r }); return fetchOriginal(url, init) }`)
-  await click('▷ 试玩 ↗')
+  await click('试玩')
   await wait(`!!window.delayedStart`)
   await click('关闭试玩')
   assert.equal(await evaluate(`document.querySelector('.qxsim-play-overlay').open`), true)
@@ -97,7 +97,7 @@ test('blocked play popup falls back to an owned iframe with saved drafts, keyboa
 
   // The normal browser path still uses a separate tab, not the fallback.
   await evaluate(`window.open = openOriginal`)
-  await click('▷ 试玩 ↗')
+  await click('试玩')
   await wait(`!document.querySelector('.qxsim-actions button[disabled]')`)
   let popup
   for (let i = 0; i < 100 && !popup; i++) {
@@ -118,19 +118,19 @@ test('blocked play popup falls back to an owned iframe with saved drafts, keyboa
   await browser.navigate(`${app.url}/fixture`)
   await wait(`!!document.querySelector('.qxsim-editor-nav')`)
   await evaluate(`window.open = () => null; window.fetchOriginal = window.fetch; window.fetch = async (url, init) => { if (String(url).endsWith('/play') && JSON.parse(init.body).action === 'start') await new Promise(r => { window.releaseStart = r }); return fetchOriginal(url, init) }`)
-  await click('▷ 试玩 ↗')
+  await click('试玩')
   await wait(`!!window.releaseStart`)
   await evaluate(`mountSession(null)`)
   await wait(`!document.querySelector('.qxsim')`)
   await evaluate(`mountSession('lifecycle-a')`)
   await wait(`!!document.querySelector('.qxsim-editor-nav')`)
-  await click('▷ 试玩 ↗')
+  await click('试玩')
   assert.equal(await evaluate(`!!document.querySelector('.qxsim-play-overlay')`), false)
   await evaluate(`window.fetch = fetchOriginal; releaseStart()`)
   await wait(`${frame}?.contentDocument.querySelector('#state')?.textContent.includes('试玩运行中')`)
   await browser.key('Escape', 'Escape')
   await wait(`!document.querySelector('.qxsim-play-overlay')`)
-  await click('▷ 试玩 ↗')
+  await click('试玩')
   await wait(`${frame}?.contentDocument.querySelector('#state')?.textContent.includes('试玩运行中')`)
   await evaluate(`mountSession('lifecycle-b')`)
   await wait(`document.querySelector('.qxsim')?.dataset.qxsimSessionId === 'lifecycle-b' && !document.querySelector('.qxsim-play-overlay')`)

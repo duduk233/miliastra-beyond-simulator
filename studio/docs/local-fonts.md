@@ -6,7 +6,7 @@
 
 ## 使用
 
-在 Web / Harness 编辑器上方点击「字体设置」，选择以下方式并保存：
+在 Web / Harness 编辑器顶栏点击齿轮「设置」，打开「字体设置」，选择以下方式并保存：
 
 - **自动尝试原神的默认安装位置**（默认）：依次尝试 Windows 的 `%ProgramFiles%\Genshin Impact\Genshin Impact Game\...`、`%SystemDrive%\Mihoyo\Genshin Impact\Genshin Impact Game\...`、`%ProgramFiles%\HoYoPlay\games\Genshin Impact game\...`、`%ProgramFiles%\miHoYo Launcher\games\Genshin Impact Game\...`；后缀均为 `YuanShen_Data\StreamingAssets\MiHoYoSDKRes\HttpServerResources\font\zh-cn.ttf`。这些是有限的候选位置，不保证涵盖每种启动器布局，不扫描整盘；都未找到时使用系统字体。非 Windows 不自动查找。
 - **指定本机字体文件**：填写完整绝对路径，可粘贴 Windows「复制文件地址」得到的带引号路径。安装在 E: 等其他盘符时使用此项；输入框默认提供通用安装位置，代码不保存开发者的个人盘符。

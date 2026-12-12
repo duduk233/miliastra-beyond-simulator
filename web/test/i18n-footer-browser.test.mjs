@@ -40,7 +40,7 @@ test('English defaults, language persistence, contacts and update retry preserve
   assert.ok(await evaluate(has('UI Editor')))
   assert.ok(await evaluate(has('Contact Author')))
   for (const kind of ['Grid Scroller', 'Text Window', 'Image']) {
-    await evaluate("[...document.querySelectorAll('.qxsim-row')].find(row=>row.title.startsWith(" + JSON.stringify(kind + ' ·') + ")).click()")
+    await evaluate("[...document.querySelectorAll('.qxsim-row')].find(row=>row.title.startsWith(" + JSON.stringify(kind + ' ') + ")).click()")
     await wait("document.querySelector('.qxsim-inspector-line strong')?.textContent === " + JSON.stringify(kind))
   }
   await evaluate("[...document.querySelectorAll('.qxsim-switch-row')].find(row=>row.textContent==='Fill by Progress').querySelector('input').click()")
@@ -66,7 +66,7 @@ test('English defaults, language persistence, contacts and update retry preserve
   await click('Close')
   assert.equal(await saveData(), before)
   await click('Lua Scripts')
-  await click('＋ New Script')
+  await click('New Script')
   await wait("Boolean(document.querySelector('.qxsim-script-page textarea'))")
   const beforeDraft = await saveData()
   const draft = '-- 玩家文字保持中文 {0}\nfunction OnStart() end'

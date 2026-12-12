@@ -102,6 +102,7 @@ export class ScriptSync {
     const backupRoot = resolveWorkspaceOutput(plan.workspace, backupRelative)
     if (inside(plan.root, backupRoot)) throw new Error('备份目录不能位于实机脚本目录中')
     const results = []
+    let backupCount = 0
     for (const row of rows) {
       let temporary = ''
       try {
@@ -111,6 +112,7 @@ export class ScriptSync {
           const backup = resolveWorkspaceOutput(plan.workspace, `${backupRelative}/${row.targetRelative}`)
           mkdirSync(dirname(backup), { recursive: true })
           writeFileSync(backup, readFileSync(target), { flag: 'wx' })
+          backupCount++
         }
         mkdirSync(dirname(target), { recursive: true })
         temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`)
@@ -121,7 +123,7 @@ export class ScriptSync {
       } catch (error) { results.push({ id: row.id, target: row.target, status: '失败', error: error.message }) }
       finally { if (temporary) rmSync(temporary, { force: true }) }
     }
-    this.lastResult = { completed: results.every(row => row.status === '成功'), at: new Date().toISOString(), backupRoot, results }
+    this.lastResult = { completed: results.every(row => row.status === '成功'), at: new Date().toISOString(), backupRoot, backupCount, results }
     return this.lastResult
   }
 }

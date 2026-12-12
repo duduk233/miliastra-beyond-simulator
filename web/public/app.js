@@ -1,5 +1,6 @@
-import { PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage } from './play-renderer.js'
+import { PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand } from './play-renderer.js'
 
+applyPageBrand(document.querySelector('.brand-mark'))
 await loadSystemLanguage('/editor/api/locale')
 localizePage()
 subscribeLocale(() => { localizePage(); if (model) render() })
@@ -128,10 +129,10 @@ function renderArchives() {
     return
   }
   for (const archive of archives) {
-    elements.archive.append(option(archive.path, `${archive.name} · ${archive.path}`))
+    elements.archive.append(option(archive.path, `${archive.name} / ${archive.path}`))
   }
   if (model.activePath && !archives.some(archive => archive.path === model.activePath)) {
-    elements.archive.prepend(option(model.activePath, `${model.snapshot?.save?.name || t('当前存档')} · ${model.activePath}`))
+    elements.archive.prepend(option(model.activePath, `${model.snapshot?.save?.name || t('当前存档')} / ${model.activePath}`))
   }
   elements.archive.value = model.activePath || previous || archives[0].path
 }
@@ -153,7 +154,7 @@ function activeCanvas() {
 function syncCanvasReadout() {
   const hasArchive = Boolean(model?.activePath)
   const canvas = hasArchive ? activeCanvas() : null
-  elements.canvasLabel.textContent = canvas ? `${canvas.label} · ${canvas.width}×${canvas.height}` : '—'
+  elements.canvasLabel.textContent = canvas ? `${canvas.label} / ${canvas.width}×${canvas.height}` : '—'
   elements.metricCanvas.textContent = canvas ? `${canvas.width}×${canvas.height}` : '—'
   if (mode === 'play' && model?.play?.canvasId && elements.device.value !== model.play.canvasId) {
     elements.device.value = model.play.canvasId
@@ -195,7 +196,7 @@ function renderTree() {
     })
     const icon = document.createElement('span')
     icon.className = 'tree-icon'
-    icon.textContent = kindIcons[row.kind] || '·'
+    icon.textContent = kindIcons[row.kind] || '◇'
     const name = document.createElement('span')
     name.className = 'tree-name'
     name.textContent = row.name
@@ -266,9 +267,9 @@ function renderStage() {
   elements.activePath.textContent = model?.activePath || t('尚未打开存档')
   elements.playReadout.textContent = mode === 'play'
     ? model?.play?.running
-      ? `Frame ${model.play.frame} · ${model.play.time.toFixed(3)}s${model.play.paused ? t(' · 已暂停') : ''}`
+      ? `Frame ${model.play.frame} / ${model.play.time.toFixed(3)}s${model.play.paused ? t(' / 已暂停') : ''}`
       : t('等待启动 Runtime')
-    : t('编辑器静态预览 · 磁盘自动刷新')
+    : t('编辑器静态预览 / 磁盘自动刷新')
 }
 
 // The video planes and transparent Pixi canvas share this exact viewport, not
@@ -334,9 +335,9 @@ function updatePlayChrome() {
   const playState = model?.play
   elements.playReadout.textContent = mode === 'play'
     ? playState?.running
-      ? `Frame ${playState.frame} · ${Number(playState.time || 0).toFixed(3)}s${playState.paused ? t(' · 已暂停') : ''}`
+      ? `Frame ${playState.frame} / ${Number(playState.time || 0).toFixed(3)}s${playState.paused ? t(' / 已暂停') : ''}`
       : t('等待启动 Runtime')
-    : t('编辑器静态预览 · 磁盘自动刷新')
+    : t('编辑器静态预览 / 磁盘自动刷新')
   if (mode === 'play') elements.runtimeLogs.textContent = formatLogs(playState?.logs)
   syncCanvasReadout()
   renderControls()

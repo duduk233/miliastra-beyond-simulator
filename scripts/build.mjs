@@ -79,7 +79,7 @@ export async function buildProduct(product) {
     // import.meta.url in the bundled Controller resolves beside this entry.
     await bundle('studio/host/worker.js', join(output, 'worker.js'))
     if (product === 'web') {
-      await bundle('studio/play/pixi-renderer.js', join(root, 'web/public/play-renderer.js'), true)
+      await bundle('dsh-plugin/lib/play-renderer.js', join(root, 'web/public/play-renderer.js'), true)
       await bundle('web/lib/editor-client.js', join(root, 'web/public/editor.js'), true)
       // Reuse the standalone play surface, with Web routes and external scripts
       // so the deployed page does not need unsafe-inline script permissions.

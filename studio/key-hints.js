@@ -115,7 +115,7 @@ export function keyHintWireCode(value, device, name) {
 }
 
 export function keyHintOptions(device, current) {
-  const options = KEY_HINT_KEYS[device].map(entry => ({ value: entry.name, label: entry.physical ? `${entry.physical} · ${entry.label}` : entry.label }))
+  const options = KEY_HINT_KEYS[device].map(entry => ({ value: entry.name, label: entry.physical ? `${entry.physical} / ${entry.label}` : entry.label }))
   if (typeof current === 'number') {
     const label = invalidControllerKey(current, device) ? '15（无效，请重新选择）' : `原始键码 ${current}（${keyHintCode(current, device)}）`
     options.unshift({ value: String(current), label })

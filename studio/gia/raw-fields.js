@@ -30,9 +30,9 @@ const KIND_FIELDS = Object.freeze({
     {
       key: 'textAlign', label: '水平对齐枚举原始值', type: 'enum', defaultValue: 0, wire: 'TextConfig.align',
       options: [
-        { value: 0, label: '0 · 左对齐' },
-        { value: 1, label: '1 · 居中' },
-        { value: 2, label: '2 · 右对齐' },
+        { value: 0, label: '0 / 左对齐' },
+        { value: 1, label: '1 / 居中' },
+        { value: 2, label: '2 / 右对齐' },
       ],
     },
   ],
@@ -42,9 +42,9 @@ const KIND_FIELDS = Object.freeze({
     {
       key: 'textAlign', label: '水平对齐枚举原始值', type: 'enum', defaultValue: 0, wire: 'TextConfig.align',
       options: [
-        { value: 0, label: '0 · 左对齐' },
-        { value: 1, label: '1 · 居中' },
-        { value: 2, label: '2 · 右对齐' },
+        { value: 0, label: '0 / 左对齐' },
+        { value: 1, label: '1 / 居中' },
+        { value: 2, label: '2 / 右对齐' },
       ],
     },
     { key: 'textField511', label: '文本视窗 field511', type: 'number', defaultValue: 1, wire: 'TextConfig.field511' },
@@ -84,11 +84,11 @@ const KIND_FIELDS = Object.freeze({
       defaultValue: 1,
       wire: 'ImageConfig.fillType',
       options: [
-        { value: 1, label: '1 · 横向' },
-        { value: 2, label: '2 · 纵向' },
-        { value: 3, label: '3 · 90度环绕' },
-        { value: 4, label: '4 · 180度环绕' },
-        { value: 5, label: '5 · 360度环绕' },
+        { value: 1, label: '1 / 横向' },
+        { value: 2, label: '2 / 纵向' },
+        { value: 3, label: '3 / 90度环绕' },
+        { value: 4, label: '4 / 180度环绕' },
+        { value: 5, label: '5 / 360度环绕' },
       ],
     },
   ],

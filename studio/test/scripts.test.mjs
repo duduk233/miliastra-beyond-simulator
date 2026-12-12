@@ -235,14 +235,14 @@ test('asset-package GIA exports the official three-file bundle', () => {
   const empty = studio.exportData('save-gia')
   assert.equal(empty.format, 'qxqy-gia-package')
   assert.deepEqual(empty.files.map((file) => file.filename), [
-    '演示包 · 服务器控件模板.gia',
+    '演示包 - 服务器控件模板.gia',
   ])
   assert.ok(empty.warnings.some((line) => /Lua实例化面板/.test(line)))
 
   studio.patch({ op: 'addScript', controlId: 'n2', controlAsset: 'server-control-template', path: 'lua/a.lua', source: 'print("a")' })
   const withScript = studio.exportData('save-gia')
   assert.equal(withScript.files.length, 2)
-  assert.equal(withScript.files[1].filename, '演示包 · 脚本.gia')
+  assert.equal(withScript.files[1].filename, '演示包 - 脚本.gia')
   assert.ok(withScript.warnings.some((line) => /挂载关系不进入 GIA/.test(line)))
   assert.ok(withScript.warnings.some((line) => /Lua实例化面板/.test(line)))
 
@@ -251,9 +251,9 @@ test('asset-package GIA exports the official three-file bundle', () => {
   const full = studio.exportData('save-gia')
   assert.equal(full.files.length, 3)
   assert.deepEqual(full.files.map((file) => file.filename), [
-    '演示包 · 服务器控件模板.gia',
-    '演示包 · 客户端控件模板.gia',
-    '演示包 · 脚本.gia',
+    '演示包 - 服务器控件模板.gia',
+    '演示包 - 客户端控件模板.gia',
+    '演示包 - 脚本.gia',
   ])
 
   const target = createStudio()
@@ -291,7 +291,7 @@ test('current-view GIA is the on-screen tree, not the factory client template', 
   studio.patch({ op: 'renameSave', name: 'Flappy Fish' })
   studio.patch({ op: 'set', id: 'n1', key: 'name', value: 'GameRoot' })
   const current = studio.exportData('gia')
-  assert.equal(current.filename, 'Flappy Fish · 服务器控件模板.gia')
+  assert.equal(current.filename, 'Flappy Fish - 服务器控件模板.gia')
   const names = []
   const walk = (node) => {
     names.push(node.name)
@@ -303,7 +303,7 @@ test('current-view GIA is the on-screen tree, not the factory client template', 
 
   const packed = studio.exportData('save-gia')
   assert.deepEqual(packed.files.map((file) => file.filename), [
-    'Flappy Fish · 服务器控件模板.gia',
+    'Flappy Fish - 服务器控件模板.gia',
   ])
   assert.equal(packed.files.some((file) => /客户端/.test(file.filename)), false)
 })
@@ -321,15 +321,15 @@ test('combined GIA keeps client templates as UIControlTemplate graphs', () => {
   const separate = studio.exportData('save-gia')
   assert.equal(separate.format, 'qxqy-gia-package')
   assert.deepEqual(separate.files.map((file) => file.filename), [
-    '整合演示 · 服务器控件模板.gia',
-    '整合演示 · 客户端控件模板.gia',
-    '整合演示 · 脚本.gia',
+    '整合演示 - 服务器控件模板.gia',
+    '整合演示 - 客户端控件模板.gia',
+    '整合演示 - 脚本.gia',
   ])
   assert.match(studio.exportData('gia', 'server-control-template').filename, /服务器控件模板\.gia$/)
   assert.match(studio.exportData('gia', 'client-control-template').filename, /客户端控件模板\.gia$/)
 
   const combined = studio.exportData('gia-combined')
-  assert.equal(combined.filename, '整合演示 · 整合包.gia')
+  assert.equal(combined.filename, '整合演示 - 整合包.gia')
   assert.ok(combined.warnings.some((line) => /模板边界/.test(line)))
   assert.equal(combined.warnings.some((line) => /挂载关系不进入 GIA/.test(line)), false)
   const bytes = Buffer.from(combined.data, 'base64')

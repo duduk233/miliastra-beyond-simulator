@@ -76,9 +76,13 @@ test('successful imports detach the old save; failed imports preserve the projec
   controller.saveArchive('original.json')
   const before = controller.get()
   const original = readFileSync(join(workspace, 'original.json'), 'utf8')
+  const asset = Buffer.from(controller.exportData('json').data, 'base64')
+  writeFileSync(join(workspace, 'asset.json'), asset)
+  assert.throws(() => controller.loadArchive('asset.json'), /完整的模拟器存档/)
+  assert.deepEqual(controller.get(), before, 'a single asset path must not replace the project or take over its save path')
   const invalid = controller.studio.archiveData()
   invalid.version = 999
-  const invalidAsset = JSON.parse(Buffer.from(controller.exportData('json').data, 'base64').toString('utf8'))
+  const invalidAsset = JSON.parse(asset.toString('utf8'))
   invalidAsset.root.name = 'Must not replace the old root'
   invalidAsset.scripts = {} // invalid after the tree itself has been parsed
   for (const text of ['{', JSON.stringify(invalid), JSON.stringify(invalidAsset)]) {

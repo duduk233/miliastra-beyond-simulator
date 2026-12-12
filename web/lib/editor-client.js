@@ -2,8 +2,10 @@ import { localizePage, subscribeLocale, loadSystemLanguage } from '../../studio/
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { createEditor } from 'qxqy-editor-ui'
+import { applyPageBrand } from '../../editor-ui/brand.js'
 import manifest from '../package.json' with { type: 'json' }
 
+applyPageBrand()
 await loadSystemLanguage('/editor/api/locale')
 localizePage()
 subscribeLocale(() => localizePage())

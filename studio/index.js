@@ -32,6 +32,7 @@ import { GUID_MAX, GUID_MIN, collectUsedGuids, isStoredGuid, isValidGuid, nextFr
 import { collectClientNodes } from './gia/client-order.js'
 import { scriptGuidSignature } from './control-guid-lua.js'
 import { clientExportChoices, prepareClientExport } from './gia/partial-export.js'
+import { changedChoices, exportBaseline, prepareChanges } from './gia/changed-export.js'
 
 // 脚本与测试从 qxqy-studio 包入口直接消费这些 GIA 工具导出。
 export { exportGia, exportCombinedGia, importGia, inspectGia, validateGiaCompatibility, validateServerGiaCompatibility, exportScriptGia, importScriptGia, isScriptGia }
@@ -385,7 +386,7 @@ export function createStudio(seed, options = {}) {
   function assetExportStem(project) {
     const save = safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)
     const kind = project.meta?.assetType === CLIENT_ASSET ? '客户端控件模板' : '服务器控件模板'
-    return `${save} · ${kind}`
+    return `${save} - ${kind}`
   }
 
   function buildCombinedControlProject() {
@@ -394,7 +395,7 @@ export function createStudio(seed, options = {}) {
     if (!hostRoot) throw new Error('整合包需要服务端客户端控件容器下至少有一个根控件')
     return exportCombinedGia(projects.server, projects.client, {
       scripts,
-      fileName: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} · 整合包.gia`,
+      fileName: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} - 整合包.gia`,
     })
   }
 
@@ -670,7 +671,8 @@ export function createStudio(seed, options = {}) {
     })
   }
 
-  function exportChoices() {
+  function exportChoices(options = {}) {
+    if (options.format === 'gia-changes') return changedChoices(archiveRecord(), options.baseline)
     return toJson({ assetType: CLIENT_ASSET, revision: projects.client.version,
       rows: clientExportChoices(projects.client, scriptsInProject(CLIENT_ASSET)) })
   }
@@ -689,6 +691,7 @@ export function createStudio(seed, options = {}) {
   }
 
   function exportPreview(options = {}) {
+    if (options.format === 'gia-changes') return prepareChanges(archiveData(), options.baseline, options, true)
     const result = partialExport(options)
     return toJson({ snapshot: snapshotProject(result.project), selection: result.selection, warnings: result.warnings })
   }
@@ -704,18 +707,23 @@ export function createStudio(seed, options = {}) {
 
   function exportDataRaw(format = 'json', requestedAssetType = '', options = {}) {
     const normalized = String(format).toLowerCase()
+    if (normalized === 'gia-changes') {
+      const result = prepareChanges(archiveData(), options.baseline, options)
+      return { filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} - 已改动项.gia`,
+        mimeType: 'application/octet-stream', encoding: 'base64', data: result.buffer.toString('base64'), warnings: result.warnings }
+    }
     if (normalized === 'gia-partial') {
       const partial = partialExport(options)
       const result = exportGia(partial.project, { scripts: partial.scripts, includeScriptMappings: true })
       const label = partial.selection.templateCount === 1 ? partial.project.root.children[0].name : '部分组合'
-      return toJson({ filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} · ${safeFilePart(label, '部分组合')}.gia`,
+      return toJson({ filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} - ${safeFilePart(label, '部分组合')}.gia`,
         mimeType: 'application/octet-stream', encoding: 'base64', data: result.buffer.toString('base64'),
         selection: partial.selection, warnings: [...new Set([...partial.warnings, ...result.warnings])] })
     }
     if (normalized === 'save' || normalized === 'archive') {
       const data = Buffer.from(JSON.stringify(archiveData(), null, 2), 'utf8')
       return toJson({
-        filename: `${currentSaveName().replace(/[\\/:*?"<>|]/g, '-')} · 资产包.json`,
+        filename: `${currentSaveName().replace(/[\\/:*?"<>|]/g, '-')} - 资产包.json`,
         mimeType: 'application/json',
         encoding: 'base64',
         data: data.toString('base64'),
@@ -723,8 +731,7 @@ export function createStudio(seed, options = {}) {
       })
     }
     if (normalized === 'save-gia' || normalized === 'archive-gia') {
-      // 官方编辑器中三类资产本就是独立 GIA 文件（UIControlGroup / UIControlTemplate 列表 / script.gia），
-      // 没有单文件混合格式的证据，因此资产包 GIA 以多文件交付，不捏造合并格式。
+      // Legacy multi-file API. The editor uses gia-changes for a single selected package.
       // 另一类 UI 若仍是出厂默认且当前没在看、也没有脚本挂上去，就不要夹带进压缩包，
       // 否则用户会以为「页面上的 Flappy Fish」导出成了「Lua实例化面板」。
       const files = []
@@ -754,7 +761,7 @@ export function createStudio(seed, options = {}) {
       includeUi(CLIENT_ASSET, '客户端控件模板仍是默认「Lua实例化面板」，未改动且当前未显示，已从资产包 GIA 中省略。')
       if (scripts.some((script) => script.path || script.source)) collect('scripts-gia')
       if (!files.length) {
-        throw new Error('资产包 GIA 没有可导出的已改动项；请先编辑当前界面，或改用「当前界面 GIA」。')
+        throw new Error('没有可导出的已改动项。可在「导出」中选择对应控件模板的 GIA。')
       }
       return toJson({
         format: 'qxqy-gia-package',
@@ -765,7 +772,7 @@ export function createStudio(seed, options = {}) {
     if (normalized === 'gia-combined' || normalized === 'combined-gia' || normalized === 'combined') {
       const result = buildCombinedControlProject()
       return toJson({
-        filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} · 整合包.gia`,
+        filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} - 整合包.gia`,
         mimeType: 'application/octet-stream',
         encoding: 'base64',
         data: result.buffer.toString('base64'),
@@ -787,7 +794,7 @@ export function createStudio(seed, options = {}) {
       })
       const data = Buffer.from(JSON.stringify(bundle, null, 2), 'utf8')
       return toJson({
-        filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} · 脚本.json`,
+        filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} - 脚本.json`,
         mimeType: 'application/json',
         encoding: 'base64',
         data: data.toString('base64'),
@@ -797,7 +804,7 @@ export function createStudio(seed, options = {}) {
     if (normalized === 'scripts-gia' || normalized === 'scriptsgia') {
       const result = exportScriptGia(scripts)
       return toJson({
-        filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} · 脚本.gia`,
+        filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} - 脚本.gia`,
         mimeType: 'application/octet-stream',
         encoding: 'base64',
         data: result.buffer.toString('base64'),
@@ -881,7 +888,7 @@ export function createStudio(seed, options = {}) {
     let warnings = []
     let metadata = {}
     let importedGiaScripts = []
-    if (normalized === 'json') {
+    if (normalized === 'json' || normalized === 'archive') {
       try {
         next = JSON.parse(bytes.toString('utf8'))
       } catch {
@@ -907,6 +914,8 @@ export function createStudio(seed, options = {}) {
         usedScriptGuids.clear()
         return toJson({ snapshot: get(), warnings, metadata: { format: SAVE_FORMAT } })
       }
+      // Only a complete save may become the destination for later workspace writes.
+      if (normalized === 'archive') throw new Error('请选择完整的模拟器存档 JSON。单项资产请用顶栏「导入」。')
     } else if (normalized === 'lua') {
       scripts.push(adoptScript({
         path: basename(filename || 'imported.lua'),
@@ -1221,6 +1230,7 @@ export function createStudio(seed, options = {}) {
     setWorkspace,
     exportData,
     exportChoices,
+    exportBaseline: () => exportBaseline(archiveRecord()),
     exportPreview,
     importData,
     pick,

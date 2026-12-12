@@ -8,17 +8,18 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', '.dsh', 'coverage'])
 const MAX_FILES = 50
 const HEAD_BYTES = 4096
 // Scan budgets are env-overridable so large monorepo workspaces (thousands of
-// decompiled-source dirs) can still surface their saves in the archive picker;
-// defaults stay conservative. 2026-10-13: genshin-ts repo hit both limits and
-// workspace/hmlt-qixia/hmlt-qixia.save.json never appeared in the GUI list.
+// decompiled-source dirs) can still surface their saves in the archive picker.
+// Defaults cover the full knowledge workspace (about 28k entries / 1.3k dirs in
+// 2026-12) with headroom; the previous 10k/1k budget stopped inside unrelated
+// source trees before reaching workspace/... and probes/... saves.
 const envInt = (name, fallback) => {
   const n = Number(process.env[name])
   return Number.isSafeInteger(n) && n > 0 ? n : fallback
 }
 // 调用时读取（非模块加载时定格）：进程中途变更/测试密闭性都友好
 const scanLimits = () => ({
-  entries: envInt('QXQY_SCAN_ENTRY_LIMIT', 10000),
-  directories: envInt('QXQY_SCAN_DIR_LIMIT', 1000),
+  entries: envInt('QXQY_SCAN_ENTRY_LIMIT', 50000),
+  directories: envInt('QXQY_SCAN_DIR_LIMIT', 4000),
   depth: envInt('QXQY_SCAN_DEPTH_LIMIT', 8),
 })
 
@@ -79,6 +80,35 @@ function fileHead(path, size = HEAD_BYTES) {
   }
 }
 
+// A document may quote "format":"qxqy-simulator-save" in an audit or notes
+// field without being a save. Only a depth-1 declaration identifies one; full
+// JSON validation still belongs to opening so malformed saves stay visible.
+function atTopLevel(head, index) {
+  let depth = 0
+  let quoted = false
+  for (let i = 0; i < index; i++) {
+    const char = head[i]
+    if (quoted) {
+      if (char === '\\') i++
+      else if (char === '"') quoted = false
+      continue
+    }
+    if (char === '"') quoted = true
+    else if (char === '{' || char === '[') depth++
+    else if (char === '}' || char === ']') depth--
+  }
+  return depth === 1
+}
+
+function declaresSave(head) {
+  const pattern = /"format"\s*:\s*"([^"\\]*)"/g
+  let match
+  while ((match = pattern.exec(head))) {
+    if (match[1] === SAVE_MARK && atTopLevel(head, match.index)) return true
+  }
+  return false
+}
+
 function walk(dir, root, out, depth, discovery) {
   const L = discovery.limits
   if (depth > L.depth) {
@@ -125,7 +155,7 @@ function walk(dir, root, out, depth, discovery) {
       try {
         const stat = statSync(full)
         const head = fileHead(full)
-        if (!head.includes(SAVE_MARK)) continue
+        if (!declaresSave(head)) continue
         const encodedName = head.match(/"name"\s*:\s*("(?:\\.|[^"\\])*")/)?.[1]
         let name = basename(entry.name, '.json')
         if (encodedName) {

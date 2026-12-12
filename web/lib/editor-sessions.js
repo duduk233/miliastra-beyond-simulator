@@ -61,7 +61,7 @@ export class EditorSessions {
       if (row === keep || row.inFlight || c.worker || c.pending.size) continue
       const parked = deflateSync(Buffer.from(JSON.stringify({
         archive: c.studio.archiveData(),
-        storage: { archivePath: c.archivePath, archiveStamp: c.archiveStamp, savedArchive: c.savedArchive, savedContentHash: c.savedContentHash },
+        storage: { archivePath: c.archivePath, archiveStamp: c.archiveStamp, savedArchive: c.savedArchive, savedContentHash: c.savedContentHash, exportBaseline: c.exportBaseline },
         scriptSync: { plan: c.scriptSync.plan, lastResult: c.scriptSync.lastResult },
         guidPlan: c.controlGuidSync.plan,
       })))
@@ -113,7 +113,7 @@ export class EditorSessions {
         if (!Number.isInteger(body.op?.expectedRevision)) throw new Error('expectedRevision is required')
         return { ...controller.patch(body.op), ...(row.quickStart ? { quickStart: row.quickStart } : {}) }
       }
-      if (action === 'export-list') return controller.exportAction('list')
+      if (action === 'export-list') return controller.exportAction('list', body)
       if (action === 'export-preview') return controller.exportAction('preview', body)
       if (action === 'export') return controller.exportData(body.format, body.assetType, body)
       if (action === 'play') return controller.play(body.action, body.args || {}, signal)

@@ -4,5 +4,8 @@
   "private": true,
   "type": "module",
   "exports": "./index.js",
-  "license": "GPL-3.0-only"
+  "license": "GPL-3.0-only",
+  "dependencies": {
+    "lucide": "0.577.0"
+  }
 }
