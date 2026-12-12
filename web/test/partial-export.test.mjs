@@ -111,10 +111,6 @@ test('browser inspector export and partial-combination dialog preview/check/down
   await browser.evaluate(`document.querySelector('[aria-label="导出 Card"]').click();document.querySelector('[aria-label="导出 Badge"]').click();document.querySelector('[aria-label="导出 Other"]').click();document.querySelector('[aria-label="预览 Badge"]').click()`)
   await browser.wait(`!!document.querySelector('[data-export-preview-id="image"] [data-control-id="image"]')`)
   assert.equal(await browser.evaluate(`document.querySelector('.qxsim-export-preview [data-control-id="image"]').style.background.includes('255, 0, 0')`), true)
-  if (process.env.QXQY_EXPORT_SCREENSHOT) {
-    const image = await browser.send('Page.captureScreenshot', { format: 'png' }, browser.sessionId)
-    writeFileSync(process.env.QXQY_EXPORT_SCREENSHOT, Buffer.from(image.data, 'base64'))
-  }
   await browser.evaluate(`(() => {const d=document.querySelector('.qxsim-export-dialog');[...d.querySelectorAll('button')].find(b=>b.textContent==='导出 GIA').click()})()`)
   await browser.wait('exportDownloads.length===2')
   downloaded = await browser.evaluate('exportDownloads[1]')

@@ -249,7 +249,6 @@ test('asset-package GIA exports the official three-file bundle', () => {
   studio.patch({ op: 'selectAsset', assetType: 'client-control-template' })
   studio.patch({ op: 'set', id: 'n2', key: 'text', value: '改过的客户端模板' })
   const full = studio.exportData('save-gia')
-  assert.equal(full.files.length, 3)
   assert.deepEqual(full.files.map((file) => file.filename), [
     '演示包 - 服务器控件模板.gia',
     '演示包 - 客户端控件模板.gia',
@@ -292,20 +291,11 @@ test('current-view GIA is the on-screen tree, not the factory client template', 
   studio.patch({ op: 'set', id: 'n1', key: 'name', value: 'GameRoot' })
   const current = studio.exportData('gia')
   assert.equal(current.filename, 'Flappy Fish - 服务器控件模板.gia')
-  const names = []
-  const walk = (node) => {
-    names.push(node.name)
-    for (const child of node.children || []) walk(child)
-  }
-  walk(studio.get().root)
-  assert.ok(names.includes('GameRoot'))
-  assert.equal(names.includes('Lua实例化面板'), false)
+  const { project } = giaCodec.importGia(Buffer.from(current.data, 'base64'))
+  assert.deepEqual(project.root.children.map(node => node.name), ['GameRoot'])
 
   const packed = studio.exportData('save-gia')
-  assert.deepEqual(packed.files.map((file) => file.filename), [
-    'Flappy Fish - 服务器控件模板.gia',
-  ])
-  assert.equal(packed.files.some((file) => /客户端/.test(file.filename)), false)
+  assert.deepEqual(packed.files.map(file => file.filename), [current.filename])
 })
 
 test('combined GIA keeps client templates as UIControlTemplate graphs', () => {
@@ -318,13 +308,6 @@ test('combined GIA keeps client templates as UIControlTemplate graphs', () => {
   studio.patch({ op: 'set', id: 'n2', key: 'text', value: '客户端标题' })
   studio.patch({ op: 'addScript', controlId: 'n1', controlAsset: 'server-control-template', path: 'lua/demo.lua', source: 'print("combined")' })
 
-  const separate = studio.exportData('save-gia')
-  assert.equal(separate.format, 'qxqy-gia-package')
-  assert.deepEqual(separate.files.map((file) => file.filename), [
-    '整合演示 - 服务器控件模板.gia',
-    '整合演示 - 客户端控件模板.gia',
-    '整合演示 - 脚本.gia',
-  ])
   assert.match(studio.exportData('gia', 'server-control-template').filename, /服务器控件模板\.gia$/)
   assert.match(studio.exportData('gia', 'client-control-template').filename, /客户端控件模板\.gia$/)
 

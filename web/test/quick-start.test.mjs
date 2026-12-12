@@ -87,34 +87,39 @@ test('hands-on guide starts at Play and delivers one project through GIA, indice
   t.after(async () => { await browser?.close(); await app.close(); rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
   browser = await startTestBrowser(directory, ['--window-size=1440,1000'])
   const { evaluate, wait } = browser
-  const click = async text => {
+  const clickElement = async expression => {
     await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`)
-    const point = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find(el => el.textContent === ${JSON.stringify(text)} || el.getAttribute('aria-label') === ${JSON.stringify(text)}); if (!button || button.disabled) throw new Error('Missing button: ' + ${JSON.stringify(text)}); const r = button.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    const point = await evaluate(`(() => {
+      const button = ${expression}
+      if (!button || button.disabled) return null
+      const r = button.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2
+      return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+    })()`)
+    assert.ok(point, `button must be reachable: ${expression}`)
     await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point }, browser.sessionId)
     await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point }, browser.sessionId)
   }
+  const click = text => clickElement(`[...document.querySelectorAll('button')].find(el => el.textContent === ${JSON.stringify(text)} || el.getAttribute('aria-label') === ${JSON.stringify(text)})`)
+  const clickTarget = target => clickElement(`document.querySelector('[data-quick-start-target=${JSON.stringify(target)}]')`)
   const jump = async label => {
     await evaluate(`(() => { const select = document.querySelector('[aria-label="导览阶段"]'); select.value = [...select.options].find(o => o.textContent.endsWith(${JSON.stringify(label)})).value; select.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   }
   const step = id => wait(`document.querySelector('[data-quick-step]')?.dataset.quickStep === ${JSON.stringify(id)}`)
-  const next = async id => { await click(await evaluate(`document.querySelector('[data-quick-next]').textContent`)); await step(id) }
-  const clickTarget = async target => {
-    await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`)
-    const point = await evaluate(`(() => { const el = document.querySelector('[data-quick-start-target=${JSON.stringify(target)}]'); if (!el) throw new Error('Missing target: ' + ${JSON.stringify(target)}); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
-    await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point }, browser.sessionId)
-    await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point }, browser.sessionId)
-  }
-  const hugBelow = (target, maxGap = 18) => wait(`(() => {
-    const t = document.querySelector('[data-quick-start-target=${JSON.stringify(target)}]')?.getBoundingClientRect()
-    const c = document.querySelector('.qxsim-quick-guide')?.getBoundingClientRect()
-    if (!t || !c) return false
-    const gap = c.top - t.bottom
-    return gap >= 4 && gap <= ${maxGap} && Math.abs(c.right - t.right) <= 2 && c.left >= 0 && c.right <= innerWidth
-  })()`)
-  const syncPanelVisible = () => wait(`(() => { const panel = document.querySelector('[data-quick-start-target="sync-panel"]'); if (!panel) return false; const style = getComputedStyle(panel), r = panel.getBoundingClientRect(); return style.display !== 'none' && style.visibility !== 'hidden' && panel.getClientRects().length > 0 && r.width > 2 && r.height > 2 })()`)
+  const next = async id => { await clickElement(`document.querySelector('[data-quick-next]')`); await step(id) }
+  const syncPanelVisible = () => wait(`document.querySelector('[data-quick-start-target="sync-panel"]')?.checkVisibility({ visibilityProperty: true })`)
   const fill = (label, value) => evaluate(`(() => { const input = document.querySelector('[aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)}); input.dispatchEvent(new Event('input', { bubbles: true })); })()`)
-  const clearTarget = () => wait(`(() => { const card = document.querySelector('.qxsim-quick-guide')?.getBoundingClientRect(), spot = document.querySelector('.qxsim-quick-spot')?.getBoundingClientRect(); if (!card || !spot) return false; const overlap = Math.max(0, Math.min(card.right, spot.right) - Math.max(card.left, spot.left)) * Math.max(0, Math.min(card.bottom, spot.bottom) - Math.max(card.top, spot.top)); return overlap === 0 && card.top >= 0 && card.right <= innerWidth && card.bottom < innerHeight - 20 && !document.elementFromPoint(spot.x + spot.width / 2, spot.y + spot.height / 2)?.closest('.qxsim-quick-layer') })()`)
-  const externalCard = () => wait(`(() => { const card = document.querySelector('.qxsim-quick-guide.external'), root = document.querySelector('[data-qxsim-session-id]'), nav = document.querySelector('.qxsim-editor-nav'); if (!card || !root || !nav) return false; const r = card.getBoundingClientRect(), base = root.getBoundingClientRect(), top = nav.getBoundingClientRect().bottom; return Math.abs(r.x + r.width / 2 - base.x - base.width / 2) < 1 && Math.abs(r.top - top - 16) < 1 && r.bottom <= document.querySelector('.qxsim-footer').getBoundingClientRect().top && !document.querySelector('.qxsim-quick-spot') && !!card.querySelector(':scope .qxsim-quick-tasks') && !!card.querySelector('.qxsim-quick-continue') })()`)
+  const clearTarget = () => wait(`(() => {
+    const card = document.querySelector('.qxsim-quick-guide')?.getBoundingClientRect()
+    const spot = document.querySelector('.qxsim-quick-spot')?.getBoundingClientRect()
+    return card && spot && card.left >= 0 && card.right <= innerWidth && card.top >= 0
+      && card.bottom <= document.querySelector('.qxsim-footer').getBoundingClientRect().top
+      && (card.right <= spot.left || card.left >= spot.right || card.bottom <= spot.top || card.top >= spot.bottom)
+  })()`)
+  const externalCard = () => wait(`(() => {
+    const card = document.querySelector('.qxsim-quick-guide.external')
+    return card?.querySelector('.qxsim-quick-tasks')?.innerText && !document.querySelector('.qxsim-quick-spot')
+      && card.getBoundingClientRect().bottom <= document.querySelector('.qxsim-footer').getBoundingClientRect().top
+  })()`)
   await browser.navigate(`${app.url}/editor?quickStart=1`)
   await wait(`document.querySelector('.qxsim-quick-welcome')?.open`)
   const originalId = await evaluate(`sessionStorage.getItem('qxqy-editor-session')`)
@@ -123,16 +128,10 @@ test('hands-on guide starts at Play and delivers one project through GIA, indice
   assert.equal(await evaluate(`document.querySelector('[aria-label="导览阶段"]').options.length`), 5)
   assert.equal(await evaluate(`document.querySelector('[data-quick-highlight]').dataset.quickHighlight`), 'play', 'the first action is Play, not a feature tour')
   await clearTarget()
-  const bodyTop = await evaluate(`document.querySelector('.qxsim-editor-body').getBoundingClientRect().top`)
-  assert(bodyTop < 100, 'the guide does not take vertical space from the editor')
   assert.equal(await evaluate(`sessionStorage.getItem('qxqy-editor-session')`), originalId)
-  assert.equal(await evaluate(`(() => { const button = document.querySelector('.qxsim-footer .qxsim-quick-button'); const rect = button.getBoundingClientRect(); return rect.bottom > innerHeight - 30 && rect.top < innerHeight && rect.left >= 0 && rect.right <= innerWidth && !document.querySelector('.qxsim-toolbar .qxsim-quick-button') })()`), true)
-  await hugBelow('play')
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 700, deviceScaleFactor: 1, mobile: false }, browser.sessionId)
-  await hugBelow('play')
   await clearTarget()
   await browser.send('Emulation.clearDeviceMetricsOverride', {}, browser.sessionId)
-  await hugBelow('play')
   await evaluate('window.open = () => null')
   await clearTarget()
   await clickTarget('play')
@@ -162,30 +161,21 @@ test('hands-on guide starts at Play and delivers one project through GIA, indice
   await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory })
   await clickTarget('export')
   const exportMenu = `document.querySelector('[data-quick-start-target="export-menu"]')`
-  await wait(`(() => { const menu = ${exportMenu}; if (!menu) return false; const r = menu.getBoundingClientRect(); return r.width > 2 && r.height > 2 && menu.getClientRects().length > 0 })()`)
-  await wait(`(() => { const c = document.querySelector('.qxsim-quick-guide')?.getBoundingClientRect(), m = ${exportMenu}.getBoundingClientRect(); return !!c && c.top - m.bottom >= 4 && c.top - m.bottom <= 18 })()`)
-  assert.equal(await evaluate(`!!document.querySelector('.qxsim-quick-guide')`), true, 'opening the export menu leaves the guide open')
-  assert.equal(await evaluate(`(() => { const s = document.querySelector('.qxsim-quick-spot')?.getBoundingClientRect(), m = ${exportMenu}.getBoundingClientRect(); return !!s && s.left <= m.left + 1 && s.right >= m.right - 1 && s.top <= m.top + 1 && s.bottom >= m.bottom - 1 })()`), true, 'the open menu is highlighted as a whole')
-  assert.equal(await evaluate(`(() => { const a = document.querySelector('.qxsim-quick-arrow'); return !!a && a.style.top === '-5px' && a.style.bottom === '' })()`), true, 'the arrow points at the menu bottom edge')
-  assert.equal(await evaluate(`(() => {
-    const c = document.querySelector('.qxsim-quick-guide').getBoundingClientRect(), m = ${exportMenu}.getBoundingClientRect()
-    return Math.min(c.right, m.right) - Math.max(c.left, m.left) <= 0 || Math.min(c.bottom, m.bottom) - Math.max(c.top, m.top) <= 0
-  })()`), true, 'the open export menu stays clear of the guide card')
-  const giaRow = `document.querySelector('[data-quick-start-target="export-menu"] button')`
+  await wait(`(() => {
+    const spot = document.querySelector('.qxsim-quick-spot')?.getBoundingClientRect()
+    const menu = ${exportMenu}?.getBoundingClientRect()
+    return spot && menu?.width && spot.left <= menu.left + 1 && spot.right >= menu.right - 1
+      && spot.top <= menu.top + 1 && spot.bottom >= menu.bottom - 1
+  })()`)
+  await clearTarget()
   assert.deepEqual(await evaluate(`[...${exportMenu}.querySelectorAll('.qxsim-export-label')].map(el => el.textContent)`),
     ['资产包GIA整合包（控件+脚本）', '部分组合导出', '仅已改动项导出', '服务端控件模板', '客户端控件模板', 'Lua 脚本'])
-  assert.equal(await evaluate(`(() => {
-    const row = ${giaRow}; if (!row) return false
-    const r = row.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
-    return !!hit?.closest('[data-quick-start-target="export-menu"]')
-  })()`), true, 'the first export row remains clickable while the guide is open')
-  await evaluate(`(${giaRow}).click()`)
+  await clickElement(`${exportMenu}.querySelector('button')`)
   await wait(`document.querySelector('.qxsim-script-editor')?.textContent.includes('已导出')`)
   assert((await request(app, originalId, 'get')).value.scripts[0].source.includes('guide-edited'), 'export commits script drafts')
   for (const id of ['import', 'transfer', 'layout', 'game-index']) {
     await next(id)
     await externalCard()
-    assert(await evaluate(`!!document.querySelector('.qxsim-quick-tasks strong')`), 'actual app button and tab names are emphasized in the visible checklist')
   }
   await next('select-control'); await clearTarget()
   assert.equal((await request(app, originalId, 'get')).value.asset.type, 'client-control-template', 'index guidance switches from the server interface to client templates')

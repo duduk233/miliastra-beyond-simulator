@@ -158,19 +158,20 @@ test('unreadable archives and directories produce one aggregated diagnostic', (t
   assert.equal(resolveWorkspaceFile(workspace, 'readable.save.json'), fs.realpathSync(readableFile))
 })
 
-test('discovery stops streaming entries at its budget and reports an incomplete list', (t) => {
+test('discovery finds late saves and stops streaming at the scan budget', (t) => {
   const workspace = workspaceFor(t)
+  archiveAt(workspace, 'late.json')
+  const filler = { name: 'source.txt', isDirectory: () => false, isFile: () => true }
+  const save = { ...filler, name: 'late.json' }
   let reads = 0
   let closed = false
   mockBuiltin(t, 'opendirSync', () => ({
-    readSync() {
-      reads += 1
-      return { name: `${reads}.txt`, isDirectory: () => false, isFile: () => true }
-    },
+    // The old 10k limit missed saves after large source trees.
+    readSync() { return ++reads === 10001 ? save : filler },
     closeSync() { closed = true },
   }))
   const { archives, discovery } = listWorkspaceArchives(workspace)
-  assert.deepEqual(archives, [])
+  assert.deepEqual(archives.map(row => row.path), ['late.json'])
   assert.equal(discovery.scannedEntries, discovery.limits.entries)
   assert.equal(reads, discovery.limits.entries + 1)
   assert.equal(closed, true)
@@ -181,13 +182,13 @@ test('discovery stops streaming entries at its budget and reports an incomplete 
 
 test('scan budgets read positive integers per invocation and expose the effective limits', t => {
   const workspace = workspaceFor(t)
-  const path = 'one/two/deep.save.json'
+  const path = 'one/two/deep.json'
   archiveAt(workspace, path)
   archiveAt(workspace, 'root.save.json')
   process.env.QXQY_SCAN_DEPTH_LIMIT = '1'
   assert.equal(listWorkspaceArchives(workspace).archives.some(row => row.path === path), false)
   process.env.QXQY_SCAN_DEPTH_LIMIT = '3'
-  assert.equal(listWorkspaceArchives(workspace).archives.some(row => row.path === path), true)
+  assert.deepEqual(listWorkspaceArchives(workspace).archives.map(row => row.path).sort(), [path, 'root.save.json'])
   process.env.QXQY_SCAN_DIR_LIMIT = '1'
   const dirs = listWorkspaceArchives(workspace).discovery
   assert.equal(dirs.scannedDirectories, 1)
@@ -202,37 +203,4 @@ test('scan budgets read positive integers per invocation and expose the effectiv
     process.env.QXQY_SCAN_ENTRY_LIMIT = invalid
     assert.equal(listWorkspaceArchives(workspace).discovery.limits.entries, 50000, invalid)
   }
-})
-
-test('default scan budget reaches saves beyond the previous 10k entries and keeps .json and .save.json', (t) => {
-  const workspace = workspaceFor(t)
-  const root = fs.realpathSync(workspace)
-  archiveAt(workspace, 'deep/plain.json', 'Plain JSON archive')
-  archiveAt(workspace, 'deep/named.save.json', 'Named save archive')
-  fs.writeFileSync(join(workspace, 'deep', 'unrelated.json'), JSON.stringify({ format: 'not-a-save' }))
-  const originalOpenDir = fs.opendirSync
-  // The real workspace burned 10k entries in unrelated source trees before
-  // reaching workspace/. Synthesize that prefix without creating files.
-  mockBuiltin(t, 'opendirSync', (dir) => {
-    if (dir !== root) return originalOpenDir(dir)
-    let read = 0
-    return {
-      readSync() {
-        if (read < 10001) {
-          read += 1
-          return { name: `filler-${read}.txt`, isDirectory: () => false, isFile: () => true }
-        }
-        if (read === 10001) {
-          read += 1
-          return { name: 'deep', isDirectory: () => true, isFile: () => false }
-        }
-        return null
-      },
-      closeSync() {},
-    }
-  })
-  const { archives, discovery } = listWorkspaceArchives(workspace)
-  assert.deepEqual(archives.map((archive) => archive.path).sort(), ['deep/named.save.json', 'deep/plain.json'])
-  assert.equal(discovery.entryLimitReached, false)
-  assert.ok(discovery.scannedEntries > 10000)
 })
