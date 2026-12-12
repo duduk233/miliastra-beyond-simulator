@@ -1,9 +1,14 @@
 /** Thin single-process server: custom variables + signals + a small executable rule set. No full node graph. */
 import { luaValueFromJson, luaValueToJson } from './lua-value.js'
+import { VAR_TYPES, MAX_LIST_LENGTH, defaultForType, dictionaryKey, dictValueSchema, normalizeVariables, resolveVariables, validateValue } from './variables.js'
+import { checkSignalCount, normalizeSignalCatalog, signalArgument } from './signals.js'
+import { activeTemplate, exportPlayerSave, readPlayerSave, saveEntries, saveSpec } from './player-saves.js'
 
-export { luaValueFromJson, luaValueToJson }
+export { luaValueFromJson, luaValueToJson, VAR_TYPES, normalizeVariables, resolveVariables }
 
-export const MAX_PLAYERS = 8
+export const MAX_PLAYERS = 16
+/** Upper bound for one explicit variable write's cascading change rules. */
+export const MAX_LOGIC_CASCADE = 100
 export const PLAYER_SLOTS = Object.freeze(Array.from({ length: MAX_PLAYERS }, (_, i) => `Player${i + 1}`))
 export const AVATAR_SLOTS = Object.freeze(Array.from({ length: MAX_PLAYERS }, (_, i) => `Avatar${i + 1}`))
 
@@ -15,13 +20,6 @@ export const ALL_ENTITY_TYPES = Object.freeze([...ENTITY_TYPES, ...PLAYER_SLOTS,
 export const CLIENT_SIGNAL_TARGETS = Object.freeze(['PlayerSelf', 'AllPlayers', ...PLAYER_SLOTS])
 export const LOGIC_ENTITY_TYPES = Object.freeze(['Level', 'PlayerSelf', ...PLAYER_SLOTS])
 
-export const VAR_TYPES = Object.freeze([
-  'Int', 'Float', 'String', 'Bool', 'Vector3', 'Entity', 'Guid', 'PrefabId', 'ConfigId',
-  'IntList', 'FloatList', 'StringList', 'BoolList', 'Vector3List',
-  'EntityList', 'GuidList', 'PrefabIdList', 'ConfigIdList',
-  'Dict', 'Struct',
-])
-
 const INT_MIN = -2147483648
 const INT_MAX = 2147483647
 
@@ -29,9 +27,11 @@ const SIGNAL_OR_VAR_NODES = new Set([
   'set-custom-variable',
   'get-custom-variable',
   'custom-variable-changed',
+  'modify-struct',
   '设置自定义变量',
   '获取自定义变量',
   '自定义变量变化时',
+  '修改结构体',
   'send-signal',
   'listen-signal',
   'send-client-script-signal',
@@ -40,6 +40,7 @@ const SIGNAL_OR_VAR_NODES = new Set([
   '发送客户端脚本信号',
   'setVar',
   'getVar',
+  'modifyStruct',
   'signal',
   'var',
 ])
@@ -53,8 +54,7 @@ export function avatarEntity(index) {
 }
 
 export function playerIndexOf(name) {
-  const match = String(name || '').match(/^(?:Player|Avatar)([1-8])$/)
-  return match ? Number(match[1]) : 0
+  return PLAYER_SLOTS.indexOf(name) + 1 || AVATAR_SLOTS.indexOf(name) + 1
 }
 
 export function normalizePlayerCount(raw) {
@@ -98,7 +98,7 @@ function requireEntity(entityType) {
 function requireLogicEntity(entityType, label) {
   const name = requireEntity(entityType)
   if (!LOGIC_ENTITY_TYPES.includes(name)) {
-    throw new Error(`${label}.entityType must be Level, PlayerSelf, or Player1-8`)
+    throw new Error(`${label}.entityType must be Level, PlayerSelf, or Player1-${MAX_PLAYERS}`)
   }
   return name
 }
@@ -118,7 +118,7 @@ function requireSignalName(name) {
 function requireClientSignalTarget(target) {
   const value = String(target || 'PlayerSelf')
   if (!CLIENT_SIGNAL_TARGETS.includes(value)) {
-    throw new Error(`unsupported client signal target: ${target}. use PlayerSelf, AllPlayers, or Player1-8`)
+    throw new Error(`unsupported client signal target: ${target}. use PlayerSelf, AllPlayers, or Player1-${MAX_PLAYERS}`)
   }
   return value
 }
@@ -147,11 +147,19 @@ function cloneJson(value) {
   return JSON.parse(JSON.stringify(value))
 }
 
-function typedParams(params) {
+function typedParams(params, logic, name) {
+  const schema = logic.signalSchemas?.find(item => item.name === name)
+  if (schema) {
+    checkSignalCount(schema, params)
+    return schema.params.map((spec, i) => signalArgument(spec, params[i], `signal ${name}.${spec.name}`))
+  }
   if (!Array.isArray(params)) return []
   return params.map((item) => {
     if (item && typeof item === 'object' && Object.prototype.hasOwnProperty.call(item, 'value') && ('type' in item)) {
-      return { type: String(item.type || ''), value: item.value }
+      const type = String(item.type || '')
+      // An empty Lua table has no sequence keys; the signal carries its list type.
+      const emptyList = type.endsWith('List') && isPlainObject(item.value) && !Object.keys(item.value).length
+      return { type, value: emptyList ? [] : item.value }
     }
     return { type: inferType(item), value: item }
   })
@@ -165,50 +173,292 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+const valueSources = ['fromSignalParam', 'fromVariable', 'fromEvent', 'makeStruct']
+function valueReferenceKind(value) {
+  if (!isPlainObject(value)) return ''
+  for (const key of valueSources) {
+    if (Object.prototype.hasOwnProperty.call(value, key)) return key
+  }
+  return ''
+}
+
 function signalParamReference(value, label) {
   if (!isPlainObject(value) || !Object.prototype.hasOwnProperty.call(value, 'fromSignalParam')) return null
   if (Object.keys(value).some((key) => key !== 'fromSignalParam')) {
     throw new Error(`${label}.fromSignalParam cannot be combined with literal fields`)
   }
-  const index = Number(value.fromSignalParam)
+  const raw = value.fromSignalParam
+  if (typeof raw === 'string' && raw.trim() && !/^\d+$/.test(raw.trim())) return { fromSignalParam: raw.trim() }
+  const index = typeof raw === 'string' && raw.trim() ? Number(raw) : raw
   if (!Number.isSafeInteger(index) || index < 0) {
     throw new Error(`${label}.fromSignalParam must be a non-negative integer`)
   }
   return { fromSignalParam: index }
 }
 
-function normalizeValueSpec(value, label) {
-  const ref = signalParamReference(value, label)
-  if (ref) return ref
+function parseValueReference(value, label) {
+  const kind = valueReferenceKind(value)
+  if (!kind) return null
+  if (Object.keys(value).some(key => !valueSources.includes(key))) {
+    throw new Error(`${label}.${kind} cannot be combined with literal fields`)
+  }
+  if (Object.keys(value).length > 1) {
+    throw new Error(`${label} cannot combine ${kind} with another value reference`)
+  }
+  if (kind === 'fromSignalParam') return signalParamReference(value, label)
+  if (kind === 'makeStruct') {
+    if (!isPlainObject(value.makeStruct)) throw new Error(`${label}.makeStruct must be an object`)
+    return { makeStruct: value.makeStruct }
+  }
+  if (kind === 'fromEvent') {
+    if (value.fromEvent !== 'before' && value.fromEvent !== 'after') {
+      throw new Error(`${label}.fromEvent must be "before" or "after"`)
+    }
+    return { fromEvent: value.fromEvent }
+  }
+  if (!isPlainObject(value.fromVariable)) throw new Error(`${label}.fromVariable must be an object`)
+  const raw = value.fromVariable
+  for (const key of Object.keys(raw)) {
+    if (!['entityType', 'name', 'index', 'field', 'key'].includes(key)) {
+      throw new Error(`${label}.fromVariable.${key} is not supported`)
+    }
+  }
+  const ref = {
+    entityType: requireLogicEntity(raw.entityType, `${label}.fromVariable`),
+    name: requireName(raw.name),
+    ...(raw.key !== undefined ? { key: raw.key } : {}),
+  }
+  if (raw.index !== undefined) {
+    if (!Number.isSafeInteger(raw.index) || raw.index < 0) {
+      throw new Error(`${label}.fromVariable.index must be a non-negative integer (0-based)`)
+    }
+    ref.index = raw.index
+  }
+  if (raw.field !== undefined) {
+    if (typeof raw.field !== 'string' || raw.field.trim() === '') {
+      throw new Error(`${label}.fromVariable.field must be a non-empty string`)
+    }
+    ref.field = raw.field
+  }
+  return { fromVariable: ref }
+}
+
+function typeSignature(spec) {
+  if (!spec?.type) return ''
+  if (spec.type === 'Struct' || spec.type === 'StructList') return `${spec.type}:${spec.struct ?? ''}`
+  if (spec.type === 'Dict') return `Dict:${spec.keyType}:${spec.valueType}:${spec.struct ?? ''}`
+  return spec.type
+}
+
+function typesMatch(target, source) {
+  return typeSignature(target) !== '' && typeSignature(target) === typeSignature(source)
+}
+
+function typeIsScalar(type) {
+  if (!type) return false
+  return type !== 'Struct' && type !== 'StructList' && type !== 'Dict' && !type.endsWith('List')
+}
+
+function variableSourceSpec(ref, declarations, label) {
+  const spec = declarations.get(`${luaEntityForSlot(ref.entityType)}.${ref.name}`)
+  if (ref.key !== undefined) ref.key = dictionaryKey(spec, ref.key, `${label}.fromVariable.key`)
+  if (!spec) return undefined
+  let source = ref.key !== undefined ? dictValueSchema(spec) : spec
+  if (ref.index !== undefined) {
+    if (source.type === 'StructList') {
+      source = { type: 'Struct', struct: source.struct, fields: source.fields }
+    } else if (source.type.endsWith('List')) {
+      source = { type: source.type.slice(0, -4) }
+    } else {
+      throw new Error(`${label}.fromVariable.index: ${ref.entityType}.${ref.name} 不是列表`)
+    }
+  }
+  if (ref.field !== undefined) {
+    if (source.type !== 'Struct') {
+      throw new Error(`${label}.fromVariable.field: ${ref.entityType}.${ref.name} 需要先指定结构体列表下标`)
+    }
+    const field = (source.fields || []).find(item => item.name === ref.field)
+    if (!field) throw new Error(`${label}.fromVariable.field: ${ref.entityType}.${ref.name} 找不到字段 ${ref.field}`)
+    source = field
+  }
+  return source
+}
+
+function validateValueReference(ref, label, { event, eventSpec, declarations, targetSpec, owner, schema }) {
+  if (ref.fromSignalParam !== undefined) {
+    if (event !== 'signal') throw new Error(`${label}.fromSignalParam is only available on signal rules`)
+    const key = ref.fromSignalParam
+    if (!schema && typeof key === 'number') return
+    const source = typeof key === 'number' ? schema.params[key] : schema?.params.find(param => param.name === key)
+    if (!source) throw new Error(`${label}.fromSignalParam: unknown signal parameter ${key}`)
+    if (targetSpec && !typesMatch(targetSpec, source)) {
+      throw new Error(`${label}.fromSignalParam: ${source.name} type mismatch: ${targetSpec.type} vs ${source.type}`)
+    }
+    return
+  }
+  if (ref.fromEvent !== undefined) {
+    if (event !== 'customVariableChanged') {
+      throw new Error(`${label}.fromEvent is only available on customVariableChanged rules`)
+    }
+    if (eventSpec && !typeIsScalar(eventSpec.type)) {
+      throw new Error(`${label}.fromEvent only supports scalar custom variables`)
+    }
+    if (targetSpec && eventSpec && !typesMatch(targetSpec, eventSpec)) {
+      throw new Error(`${label}.fromEvent type mismatch: ${typeSignature(targetSpec)} vs ${typeSignature(eventSpec)}`)
+    }
+    return
+  }
+  if (owner === 'Level' && ref.fromVariable.entityType === 'PlayerSelf') throw new Error(`${label}: Level ${event} has no PlayerSelf; use Level or Player1-${MAX_PLAYERS}`)
+  const source = variableSourceSpec(ref.fromVariable, declarations, label)
+  if (targetSpec && source && !typesMatch(targetSpec, source)) {
+    throw new Error(`${label}.fromVariable type mismatch: ${typeSignature(targetSpec)} vs ${typeSignature(source)}`)
+  }
+}
+
+function normalizeValueSpec(value, label, context = {}) {
+  // Import the previous editor preview's named constants as plain integers.
+  if (context.legacyEnums && value?.fromEnum && Object.keys(value).length === 1) {
+    const { name, member } = value.fromEnum
+    const source = context.legacyEnums.find(row => row.name === name)?.members.find(row => row.name === member)
+    if (!source) throw new Error(`${label}: unknown legacy member ${name}.${member}`)
+    return validateValue({ type: 'Int' }, source.value, label)
+  }
+  const ref = parseValueReference(value, label)
+  if (ref?.makeStruct) {
+    const target = context.targetSpec
+    if (target?.type !== 'Struct') throw new Error(`${label}.makeStruct: 需要已声明的结构体目标`)
+    const members = Object.entries(ref.makeStruct).map(([name, input]) => {
+      const field = target.fields.find(item => item.name === name)
+      if (!field) throw new Error(`${label}.makeStruct: ${target.struct} 找不到字段 ${name}`)
+      const path = `${label}.makeStruct.${name}`
+      const member = normalizeValueSpec(input, path, { ...context, targetSpec: field })
+      if (!valueReferenceKind(member)) validateValue(field, luaValueFromJson(member), path)
+      return [name, member]
+    })
+    return { makeStruct: Object.fromEntries(members) }
+  }
+  if (ref) {
+    validateValueReference(ref, label, context)
+    return ref
+  }
   return luaValueToJson(luaValueFromJson(value))
 }
 
-function normalizeLogicAction(raw, ruleIndex, actionIndex) {
+// Legacy actions may specify only a type name. Container types need a full
+// declaration to validate their fields or dictionary keys.
+function simpleSpec(type) {
+  if (!type || type === 'Dict' || type === 'Struct' || type === 'StructList') return undefined
+  return { type }
+}
+
+function normalizeNotify(raw, label) {
+  if (raw === undefined) return undefined
+  if (typeof raw !== 'boolean') throw new Error(`${label}.notify must be a boolean`)
+  return raw
+}
+
+function normalizeLogicAction(raw, ruleIndex, actionIndex, context) {
   if (!isPlainObject(raw)) throw new Error(`serverLogic.rules[${ruleIndex}].actions[${actionIndex}] must be an object`)
+  const { declarations, event, owner } = context
   const kind = String(raw.kind || raw.type || '')
   const label = `serverLogic.rules[${ruleIndex}].actions[${actionIndex}]`
+  if (owner === 'Level' && (raw.entityType === 'PlayerSelf' || raw.target === 'PlayerSelf')) {
+    throw new Error(`${label}: Level ${event} has no PlayerSelf; use Level or Player1-${MAX_PLAYERS}`)
+  }
   if (kind === 'setCustomVariable') {
     const entityType = requireLogicEntity(raw.entityType, label)
+    const name = requireName(raw.name)
     const hasValue = Object.prototype.hasOwnProperty.call(raw, 'value')
     if (!hasValue) throw new Error(`${label}.value is required`)
+    const spec = declarations.get(`${luaEntityForSlot(entityType)}.${name}`)
+    if (raw.variableType && !VAR_TYPES.includes(raw.variableType)) throw new Error(`${label}.variableType: ${raw.variableType}`)
+    if (spec && raw.variableType && raw.variableType !== spec.type) throw new Error(`${label}: ${name} 已声明为 ${spec.type}`)
+    let target = spec ?? simpleSpec(raw.variableType)
+    if (raw.key !== undefined) {
+      if (raw.index !== undefined || raw.row !== undefined || raw.field !== undefined) throw new Error(`${label}: key cannot be combined with index, row or field`)
+      dictionaryKey(spec, raw.key, `${label}.key`)
+      target = dictValueSchema(spec)
+    } else if (raw.index !== undefined) {
+      if (raw.row !== undefined || raw.field !== undefined) throw new Error(`${label}: index 不能与 row 或 field 同时使用`)
+      if (spec?.type !== 'StructList') throw new Error(`${label}: ${entityType}.${name} 需要已声明的结构体列表`)
+      if (!Number.isInteger(raw.index) || raw.index < 0 || raw.index >= (spec.maxRows ?? MAX_LIST_LENGTH)) throw new Error(`${label}.index: 列表序号越界`)
+      target = { type: 'Struct', struct: spec.struct, fields: spec.fields }
+    } else if (raw.row !== undefined || raw.field !== undefined) {
+      if (spec?.type !== 'StructList') throw new Error(`${label}: ${entityType}.${name} 需要已声明的结构体列表`)
+      const limit = spec.maxRows ?? MAX_LIST_LENGTH
+      if (!Number.isInteger(raw.row) || raw.row < 1 || raw.row > limit) throw new Error(`${label}: ${name} 行号应为 1–${limit}`)
+      target = spec.fields.find(field => field.name === raw.field)
+      if (!target) throw new Error(`${label}: ${name} 找不到字段 ${raw.field ?? ''}`)
+    }
+    const value = normalizeValueSpec(raw.value, `${label}.value`, { ...context, targetSpec: target })
+    if (target && !valueReferenceKind(value)) {
+      validateValue(target, luaValueFromJson(value), `${label}: ${entityType}.${name}${raw.row ? `[${raw.row}].${raw.field}` : ''}`)
+    }
+    const notify = normalizeNotify(raw.notify, label)
     return {
       kind,
       entityType,
-      name: requireName(raw.name),
-      value: normalizeValueSpec(raw.value, `${label}.value`),
+      name, value,
+      ...(raw.key !== undefined ? { key: String(raw.key) } : {}),
+      ...(raw.index !== undefined ? { index: raw.index } : {}),
+      ...(raw.row ? { row: raw.row, field: raw.field } : {}),
       ...(raw.variableType ? { variableType: String(raw.variableType) } : {}),
+      ...(notify !== undefined ? { notify } : {}),
+    }
+  }
+  if (kind === 'modifyStruct') {
+    const entityType = requireLogicEntity(raw.entityType, label)
+    const name = requireName(raw.name)
+    const hasValue = Object.prototype.hasOwnProperty.call(raw, 'value')
+    if (!hasValue) throw new Error(`${label}.value is required`)
+    if (typeof raw.field !== 'string' || raw.field.trim() === '') throw new Error(`${label}.field is required`)
+    const spec = declarations.get(`${luaEntityForSlot(entityType)}.${name}`)
+    if (spec && spec.type !== 'Struct' && spec.type !== 'StructList') {
+      throw new Error(`${label}: ${entityType}.${name} 不是结构体变量`)
+    }
+    if (raw.index !== undefined && (!Number.isSafeInteger(raw.index) || raw.index < 0)) {
+      throw new Error(`${label}.index must be a non-negative integer (0-based)`)
+    }
+    if (spec?.type === 'Struct' && raw.index !== undefined) {
+      throw new Error(`${label}: ${entityType}.${name} 是结构体，不需要 index`)
+    }
+    if (spec?.type === 'StructList' && raw.index === undefined) {
+      throw new Error(`${label}: ${entityType}.${name} 是结构体列表，需要 index`)
+    }
+    const fieldSpec = spec?.fields?.find(field => field.name === raw.field)
+    if (spec && !fieldSpec) throw new Error(`${label}: ${name} 找不到字段 ${raw.field}`)
+    const value = normalizeValueSpec(raw.value, `${label}.value`, { ...context, targetSpec: fieldSpec })
+    if (fieldSpec && !valueReferenceKind(value)) {
+      validateValue(fieldSpec, luaValueFromJson(value), `${label}: ${entityType}.${name}.${raw.field}`)
+    }
+    return {
+      kind,
+      entityType,
+      name,
+      ...(raw.index !== undefined ? { index: raw.index } : {}),
+      field: raw.field,
+      value,
     }
   }
   if (kind === 'sendClientScriptSignal') {
     if (!Array.isArray(raw.params)) throw new Error(`${label}.params must be an array`)
+    const signalName = requireSignalName(raw.signalName)
+    const output = context.catalog.signalSchemas?.find(item => item.name === signalName)
+    checkSignalCount(output, raw.params)
     return {
       kind,
       target: requireClientSignalTarget(raw.target),
-      signalName: requireSignalName(raw.signalName),
-      params: raw.params.map((value, index) => normalizeValueSpec(value, `${label}.params[${index}]`)),
+      signalName,
+      params: raw.params.map((value, index) => {
+        const targetSpec = output?.params[index]
+        const path = `${label}.params[${index}]`
+        const next = normalizeValueSpec(value, path, { ...context, targetSpec })
+        if (targetSpec && !valueReferenceKind(next)) signalArgument(targetSpec, next, `${path}.${targetSpec.name}`)
+        return next
+      }),
     }
   }
-  throw new Error(`${label}.kind must be setCustomVariable or sendClientScriptSignal`)
+  throw new Error(`${label}.kind must be setCustomVariable, modifyStruct, or sendClientScriptSignal`)
 }
 
 function logicEnabledField(raw, label) {
@@ -226,52 +476,104 @@ function logicEnabledField(raw, label) {
 export function normalizeServerLogic(raw) {
   if (raw === undefined || raw === null) return { version: 1, rules: [] }
   if (!isPlainObject(raw)) throw new Error('serverLogic must be an object')
+  if (raw.playerCount !== undefined && (!Number.isInteger(raw.playerCount) || raw.playerCount < 1 || raw.playerCount > MAX_PLAYERS)) {
+    throw new Error(`serverLogic.playerCount must be an integer 1-${MAX_PLAYERS}`)
+  }
   const inputRules = raw.rules === undefined ? [] : raw.rules
   if (!Array.isArray(inputRules)) throw new Error('serverLogic.rules must be an array')
+  const variables = raw.variables === undefined ? undefined : normalizeVariables(raw.variables)
+  const catalog = normalizeSignalCatalog(raw)
+  const runtimeVariables = variables === undefined ? undefined : resolveVariables(variables)
+  const declarations = new Map()
+  const shared = { catalog, declarations, legacyEnums: raw.enums }
+  for (const spec of runtimeVariables?.defs || []) declarations.set(`${spec.entityType}.${spec.name}`, spec)
+  // Validate rules against configured templates, including temporarily disabled ones.
+  for (const template of runtimeVariables?.saveTemplates || []) {
+    for (const entry of template.entries) {
+      const spec = saveSpec(template, entry)
+      declarations.set(`PlayerSelf.${spec.name}`, spec)
+    }
+  }
   return {
     version: 1,
     ...logicEnabledField(raw, 'serverLogic'),
+    ...(raw.playerCount !== undefined ? { playerCount: raw.playerCount } : {}),
+    ...catalog,
+    ...(variables ? { variables } : {}),
     rules: inputRules.map((rawRule, ruleIndex) => {
       if (!isPlainObject(rawRule)) throw new Error(`serverLogic.rules[${ruleIndex}] must be an object`)
-      const enabled = logicEnabledField(rawRule, `serverLogic.rules[${ruleIndex}]`)
+      const label = `serverLogic.rules[${ruleIndex}]`
+      const enabled = logicEnabledField(rawRule, label)
       if (!Array.isArray(rawRule.actions) || rawRule.actions.length === 0) {
-        throw new Error(`serverLogic.rules[${ruleIndex}].actions must be a non-empty array`)
+        throw new Error(`${label}.actions must be a non-empty array`)
       }
       const event = rawRule.event === undefined ? 'signal' : String(rawRule.event)
-      if (event !== 'signal' && event !== 'entityCreated') {
-        throw new Error(`serverLogic.rules[${ruleIndex}].event must be signal or entityCreated`)
+      if (event !== 'signal' && event !== 'entityCreated' && event !== 'customVariableChanged') {
+        throw new Error(`${label}.event must be signal or entityCreated or customVariableChanged`)
       }
-      const actions = rawRule.actions.map((action, actionIndex) => normalizeLogicAction(action, ruleIndex, actionIndex))
+      if (event === 'customVariableChanged') {
+        const entityType = requireLogicEntity(rawRule.entityType, label)
+        const name = requireName(rawRule.name)
+        const eventSpec = declarations.get(`${luaEntityForSlot(entityType)}.${name}`)
+        const actions = rawRule.actions.map((action, actionIndex) => normalizeLogicAction(action, ruleIndex, actionIndex, { ...shared, event, eventSpec, owner: entityType }))
+        return {
+          id: String(rawRule.id || `changed-${ruleIndex + 1}`),
+          ...enabled,
+          event,
+          entityType,
+          name,
+          actions,
+        }
+      }
       if (event === 'entityCreated') {
-        const entityType = requireLogicEntity(rawRule.entityType, `serverLogic.rules[${ruleIndex}]`)
+        const entityType = requireLogicEntity(rawRule.entityType, label)
+        const actions = rawRule.actions.map((action, actionIndex) => normalizeLogicAction(action, ruleIndex, actionIndex, { ...shared, event, owner: entityType }))
         for (const action of actions) {
-          if (action.kind !== 'setCustomVariable' || signalParamReference(action.value, 'entityCreated value')) {
-            throw new Error(`serverLogic.rules[${ruleIndex}]: entityCreated only supports setCustomVariable with literal values`)
-          }
-          if (entityType === 'Level' && action.entityType === 'PlayerSelf') {
-            throw new Error(`serverLogic.rules[${ruleIndex}]: Level entityCreated has no PlayerSelf; use Level or Player1-8`)
+          if (action.kind !== 'setCustomVariable' && action.kind !== 'modifyStruct') {
+            throw new Error(`${label}: entityCreated only supports setCustomVariable or modifyStruct`)
           }
         }
         return { id: String(rawRule.id || `created-${ruleIndex + 1}`), ...enabled, event, entityType, actions }
       }
+      const signalName = requireSignalName(rawRule.signalName)
+      const entityType = rawRule.entityType === undefined ? undefined : requireLogicEntity(rawRule.entityType, label)
+      const schema = catalog.signalSchemas?.find(item => item.name === signalName)
+      const actions = rawRule.actions.map((action, actionIndex) => normalizeLogicAction(action, ruleIndex, actionIndex, { ...shared, event, schema }))
       return {
         id: String(rawRule.id || `signal-${ruleIndex + 1}`),
         ...enabled,
-        signalName: requireSignalName(rawRule.signalName),
+        ...(entityType ? { entityType } : {}),
+        signalName,
         actions,
       }
     }),
   }
 }
 
-function resolveLogicValue(spec, entry, { typed = false } = {}) {
-  const ref = signalParamReference(spec, 'server logic value')
-  if (ref) {
+function resolveLogicValue(spec, entry, { typed = false, readVariable }) {
+  if (spec?.makeStruct) {
+    // The declared target fills unconnected members and validates the entire value before it is stored.
+    return Object.fromEntries(Object.entries(spec.makeStruct).map(([name, input]) => [name, resolveLogicValue(input, entry, { readVariable })]))
+  }
+  if (spec?.fromSignalParam !== undefined) {
     const values = typed ? entry.params : entry.values
-    if (ref.fromSignalParam >= values.length) {
-      throw new Error(`signal ${entry.name} has no parameter at index ${ref.fromSignalParam}`)
+    const key = spec.fromSignalParam
+    const index = typeof key === 'number' ? key : entry.params.findIndex(item => item.name === key)
+    if (index < 0 || index >= values.length) throw new Error(`signal ${entry.name} has no parameter at index ${key}`)
+    const input = values[index]
+    return structuredClone(typed ? { type: input.type, value: input.value } : input ?? null)
+  }
+  if (spec?.fromEvent !== undefined) {
+    const value = entry[spec.fromEvent]
+    if (value !== null && typeof value === 'object' && entry[`${spec.fromEvent}Type`] !== 'Vector3') {
+      throw new Error(`custom variable ${entry.name} is not a scalar; fromEvent only supports scalars`)
     }
-    return structuredClone(values[ref.fromSignalParam] ?? null)
+    if (typed && entry[`${spec.fromEvent}Type`]) return { type: entry[`${spec.fromEvent}Type`], value: structuredClone(value) }
+    return structuredClone(value)
+  }
+  if (spec?.fromVariable !== undefined) {
+    if (typeof readVariable !== 'function') throw new Error('custom variable references are not available here')
+    return readVariable(spec.fromVariable, entry, typed)
   }
   return luaValueFromJson(spec)
 }
@@ -296,9 +598,16 @@ export function createServer(options = {}) {
   let onlineLatencyMs = Number(options.onlineLatencyMs || 0)
   if (!Number.isFinite(onlineLatencyMs) || onlineLatencyMs < 0) onlineLatencyMs = 0
   let logic = normalizeServerLogic(options.logic)
-  let playerCount = normalizePlayerCount(options.playerCount)
+  let playerCount = normalizePlayerCount(options.playerCount ?? logic.playerCount)
   let viewPlayerIndex = normalizePlayerIndex(options.viewPlayerIndex, playerCount)
   let entitiesInitialized = false
+  let playerSaves = options.playerSaves
+  let template
+  let initialPlayerSaves
+  const inactiveSaveNames = new Set()
+  let cascadeActive = 0
+  let cascadeTotal = 0
+  let cascadeLogged = false
 
   function log(level, text) {
     logs.push({
@@ -315,9 +624,34 @@ export function createServer(options = {}) {
     if (Number.isFinite(time)) clock = time
   }
 
-  function record(entityType, name, value, type) {
+  function record(entityType, name, value, type, spec) {
+    if (!Object.hasOwn(bags[entityType], name) && Object.keys(bags[entityType]).length >= 500) {
+      throw new Error(`${entityType}.${name}: 每个实体最多 500 个自定义变量`)
+    }
     bags[entityType][name] = value
-    meta[entityType][name] = { type: type || inferType(value) || meta[entityType][name]?.type || '' }
+    meta[entityType][name] = { type: type || inferType(value) || meta[entityType][name]?.type || '', spec }
+  }
+
+  function initializeVariables() {
+    const vars = logic.variables ? resolveVariables(logic.variables) : undefined
+    if (!vars) return
+    template = activeTemplate(vars)
+    for (const other of vars.saveTemplates) {
+      if (other === template) continue
+      for (const entry of other.entries) inactiveSaveNames.add(saveSpec(other, entry).name)
+    }
+    for (const spec of vars.defs) {
+      const slots = spec.entityType === 'Level' ? ['Level'] : PLAYER_SLOTS.slice(0, playerCount)
+      for (const slot of slots) record(slot, spec.name, structuredClone(spec.default), spec.type, spec)
+    }
+    if (!template) return
+    for (const slot of PLAYER_SLOTS.slice(0, playerCount)) {
+      const entries = readPlayerSave(template, slot, playerSaves?.[slot], log)
+      for (const entry of template.entries) {
+        const spec = saveSpec(template, entry)
+        record(slot, spec.name, entries[spec.name], spec.type, spec)
+      }
+    }
   }
 
   function applyIntRange(entityType, name, value) {
@@ -335,19 +669,109 @@ export function createServer(options = {}) {
     return et
   }
 
-  function notifySlot(slot, name) {
+  function notifySlot(slot, name, before, after, writerIndex) {
     const luaEntity = luaEntityForSlot(slot)
+    const snapshotBefore = structuredClone(before)
+    const snapshotAfter = structuredClone(after)
     if (slot === 'Level') {
       for (let i = 1; i <= playerCount; i += 1) {
         const rt = runtimes[i]
-        if (rt && typeof rt.notifyVarHandlers === 'function') rt.notifyVarHandlers('Level', name)
+        if (rt && typeof rt.notifyVarHandlers === 'function') rt.notifyVarHandlers('Level', name, snapshotBefore, snapshotAfter)
       }
-      return
+    } else {
+      const index = playerIndexOf(slot)
+      if (index) {
+        const rt = runtimes[index]
+        if (rt && typeof rt.notifyVarHandlers === 'function') rt.notifyVarHandlers(luaEntity, name, snapshotBefore, snapshotAfter)
+      }
     }
-    const index = playerIndexOf(slot)
-    if (!index) return
-    const rt = runtimes[index]
-    if (rt && typeof rt.notifyVarHandlers === 'function') rt.notifyVarHandlers(luaEntity, name)
+    const sourcePlayer = playerIndexOf(slot) || writerIndex || viewPlayerIndex
+    const eventSpec = meta[slot][name]?.spec
+    runLogic({
+      event: 'customVariableChanged',
+      entityType: slot,
+      name,
+      before: snapshotBefore,
+      after: snapshotAfter,
+      beforeType: eventSpec?.type,
+      afterType: eventSpec?.type,
+      playerIndex: sourcePlayer,
+    })
+  }
+
+  function readVariable(ref, entry, typed) {
+    const slot = resolveSlot(ref.entityType, entry.playerIndex)
+    if (!Object.prototype.hasOwnProperty.call(bags[slot], ref.name)) {
+      throw new Error(`custom variable ${slot}.${ref.name} 不存在`)
+    }
+    let value = bags[slot][ref.name]
+    let spec = meta[slot][ref.name]?.spec
+    if (ref.key !== undefined) {
+      if (!Object.hasOwn(value, ref.key)) throw new Error(`${slot}.${ref.name} 找不到字典键 ${ref.key}`)
+      value = value[ref.key]
+      spec = dictValueSchema(spec)
+    }
+    if (ref.index !== undefined) {
+      if (!Array.isArray(value)) throw new Error(`${slot}.${ref.name} 不是列表，不能使用 index`)
+      if (!Number.isSafeInteger(ref.index) || ref.index < 0 || ref.index >= value.length) {
+        throw new Error(`${slot}.${ref.name} 索引 ${ref.index} 越界`)
+      }
+      value = value[ref.index]
+      if (spec?.type === 'StructList') spec = { type: 'Struct', struct: spec.struct, fields: spec.fields }
+      else if (spec?.type?.endsWith('List')) spec = { type: spec.type.slice(0, -4) }
+    }
+    if (ref.field !== undefined) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error(`${slot}.${ref.name} 不是结构体，不能读取字段 ${ref.field}`)
+      }
+      if (!Object.prototype.hasOwnProperty.call(value, ref.field)) {
+        throw new Error(`${slot}.${ref.name} 找不到字段 ${ref.field}`)
+      }
+      value = value[ref.field]
+      if (spec && spec.type === 'Struct') {
+        spec = (spec.fields || []).find(field => field.name === ref.field) || spec
+      }
+    }
+    const copied = structuredClone(value)
+    if (typed && spec?.type) return { type: spec.type, value: copied }
+    return copied
+  }
+
+  function modifyStructValue(slot, name, index, field, value) {
+    const key = requireName(name)
+    if (!Object.prototype.hasOwnProperty.call(bags[slot], key)) throw new Error(`${slot}.${key} 不存在`)
+    const spec = meta[slot][key]?.spec
+    const current = bags[slot][key]
+    let next
+    if (spec) {
+      if (spec.type === 'StructList') {
+        if (!Array.isArray(current)) throw new Error(`${slot}.${key} 不是结构体列表`)
+        if (!Number.isSafeInteger(index) || index < 0 || index >= current.length) {
+          throw new Error(`${slot}.${key} 索引 ${index} 越界`)
+        }
+        next = current.slice()
+        next[index] = { ...current[index], [field]: value }
+      } else {
+        if (index !== undefined) throw new Error(`${slot}.${key} 是结构体，不需要 index`)
+        if (!current || typeof current !== 'object' || Array.isArray(current)) throw new Error(`${slot}.${key} 不是结构体`)
+        next = { ...current, [field]: value }
+      }
+      return api.setVar(slot, key, next, { notify: false })
+    }
+    if (Array.isArray(current)) {
+      if (!Number.isSafeInteger(index) || index < 0 || index >= current.length) {
+        throw new Error(`${slot}.${key} 索引 ${index} 越界`)
+      }
+      next = current.slice()
+      next[index] = { ...current[index], [field]: value }
+    } else if (isPlainObject(current)) {
+      if (index !== undefined) throw new Error(`${slot}.${key} 不是列表，不能使用 index`)
+      next = { ...current, [field]: value }
+    } else {
+      throw new Error(`${slot}.${key} 不是结构体`)
+    }
+    record(slot, key, next, meta[slot][key]?.type || inferType(next), meta[slot][key]?.spec)
+    return structuredClone(next)
   }
 
   function deliveryPlayers(target, relativePlayerIndex) {
@@ -357,28 +781,104 @@ export function createServer(options = {}) {
     return [playerIndexOf(resolved)]
   }
 
-  function runLogic(entry) {
-    if (logic.enabled === false) return
+  function ruleMatchesEvent(rule, entry) {
+    if (rule.event !== entry.event) return false
+    if (entry.event === 'entityCreated') {
+      const entity = rule.entityType === 'PlayerSelf' ? playerEntity(entry.playerIndex) : rule.entityType
+      return entity === entry.entityType
+    }
+    if (entry.event === 'customVariableChanged') {
+      if (rule.name !== entry.name) return false
+      if (rule.entityType === 'Level') return entry.entityType === 'Level'
+      if (rule.entityType === 'PlayerSelf') return PLAYER_SLOTS.includes(entry.entityType)
+      return rule.entityType === entry.entityType
+    }
+    return rule.signalName === entry.name
+  }
+
+  function* listeners(entry) {
     for (const rule of logic.rules) {
-      if (rule.enabled === false) continue
-      if (entry.event === 'entityCreated') {
-        if (rule.event !== 'entityCreated') continue
-        const entity = rule.entityType === 'PlayerSelf' ? playerEntity(entry.playerIndex) : rule.entityType
-        if (entity !== entry.entityType) continue
-      } else if (rule.event === 'entityCreated' || rule.signalName !== entry.name) continue
-      for (const action of rule.actions) {
-        if (action.kind === 'setCustomVariable') {
-          const value = resolveLogicValue(action.value, entry)
-          api.setVar(action.entityType, action.name, value, { type: action.variableType, playerIndex: entry.playerIndex })
-          log('info', `logic ${rule.id}: set ${action.entityType}.${action.name}`)
-          continue
+      if (rule.enabled === false || !ruleMatchesEvent(rule, entry)) continue
+      // Keep one inbound record. Only the relative player of the listener changes.
+      if (entry.direction !== 'inbound' || !rule.entityType || rule.entityType === 'Level') {
+        yield [rule, entry]
+      } else if (rule.entityType === 'PlayerSelf') {
+        for (let i = 1; i <= playerCount; i++) yield [rule, { ...entry, playerIndex: i }]
+      } else {
+        const index = playerIndexOf(rule.entityType)
+        if (index <= playerCount) yield [rule, { ...entry, playerIndex: index }]
+      }
+    }
+  }
+
+  function runLogic(trigger) {
+    if (logic.enabled === false) return
+    if (cascadeActive === 0) {
+      cascadeTotal = 0
+      cascadeLogged = false
+    }
+    if (trigger.event === 'customVariableChanged') {
+      if (cascadeTotal >= MAX_LOGIC_CASCADE) {
+        if (!cascadeLogged) {
+          cascadeLogged = true
+          log('error', `logic cascade limit exceeded (${MAX_LOGIC_CASCADE}): possible infinite recursion; 级联上限`)
         }
-        if (action.kind === 'sendClientScriptSignal') {
-          const params = action.params.map((value) => resolveLogicValue(value, entry, { typed: true }))
-          api.sendToClient(action.signalName, params, { target: action.target, playerIndex: entry.playerIndex })
-          log('info', `logic ${rule.id}: sent ${action.signalName} to ${action.target}`)
+        return
+      }
+      cascadeTotal += 1
+    }
+    cascadeActive += 1
+    try {
+      for (const [rule, entry] of listeners(trigger)) {
+        for (const action of rule.actions) {
+          if (action.kind === 'setCustomVariable') {
+            const slot = resolveSlot(action.entityType, entry.playerIndex)
+            if (slot !== 'Level' && inactiveSaveNames.has(action.name)) continue
+            try {
+              let value = resolveLogicValue(action.value, entry, { readVariable })
+              if (action.key !== undefined) value = { ...bags[slot][action.name], [action.key]: value }
+              if (action.row || action.index !== undefined) {
+                const rows = bags[slot][action.name]
+                const index = action.index ?? (action.row - 1)
+                if (!rows?.[index]) throw new Error(`${slot}.${action.name} 第 ${index + 1} 行不存在`)
+                value = rows.with(index, action.row ? { ...rows[index], [action.field]: value } : value)
+              }
+              api.setVar(slot, action.name, value, {
+                type: action.variableType,
+                notify: action.notify !== false,
+                playerIndex: entry.playerIndex,
+              })
+              log('info', `logic ${rule.id}: set ${action.entityType}.${action.name}`)
+            } catch (error) {
+              log('error', `logic ${rule.id}: ${error.message}`)
+            }
+            continue
+          }
+          if (action.kind === 'modifyStruct') {
+            const slot = resolveSlot(action.entityType, entry.playerIndex)
+            if (slot !== 'Level' && inactiveSaveNames.has(action.name)) continue
+            try {
+              const value = resolveLogicValue(action.value, entry, { readVariable })
+              modifyStructValue(slot, action.name, action.index, action.field, value)
+              log('info', `logic ${rule.id}: modify ${action.entityType}.${action.name}.${action.field}`)
+            } catch (error) {
+              log('error', `logic ${rule.id}: ${error.message}`)
+            }
+            continue
+          }
+          if (action.kind === 'sendClientScriptSignal') {
+            try {
+              const params = action.params.map((value) => resolveLogicValue(value, entry, { typed: true, readVariable }))
+              api.sendToClient(action.signalName, params, { target: action.target, playerIndex: entry.playerIndex })
+              log('info', `logic ${rule.id}: sent ${action.signalName} to ${action.target}`)
+            } catch (error) {
+              log('error', `logic ${rule.id}: ${error.message}`)
+            }
+          }
         }
       }
+    } finally {
+      cascadeActive -= 1
     }
   }
 
@@ -386,6 +886,7 @@ export function createServer(options = {}) {
     if (!runtime) return
     runtime.serverBridge = {
       getVar: (entityType, name) => api.getVar(entityType, name, { playerIndex }),
+      getVarSpec: (entityType, name) => meta[resolveSlot(entityType, playerIndex)][name]?.spec,
       setVar: (entityType, name, value) => api.setVar(entityType, name, value, { playerIndex }),
       receiveFromClient: (signalName, params) => api.receiveFromClient(signalName, params, { playerIndex }),
     }
@@ -402,6 +903,7 @@ export function createServer(options = {}) {
     get clock() { return clock },
     get playerCount() { return playerCount },
     get viewPlayerIndex() { return viewPlayerIndex },
+    get initialPlayerSaves() { return initialPlayerSaves },
     setClock(time) {
       clock = Number(time) || 0
     },
@@ -417,13 +919,20 @@ export function createServer(options = {}) {
 
     initializeEntities() {
       if (entitiesInitialized) return
+      initializeVariables()
       entitiesInitialized = true
+      initialPlayerSaves = api.exportSaves()
       // Simulator lifecycle policy: Level, then the participating player seats,
       // before any client script starts. Viewing another seat is not creation.
       runLogic({ event: 'entityCreated', entityType: 'Level', playerIndex: 0 })
       for (let index = 1; index <= playerCount; index += 1) {
         runLogic({ event: 'entityCreated', entityType: playerEntity(index), playerIndex: index })
       }
+    },
+
+    exportSaves() {
+      if (!template || !entitiesInitialized) return null
+      return Object.fromEntries(PLAYER_SLOTS.slice(0, playerCount).map(slot => [slot, exportPlayerSave(template, bags[slot])]))
     },
 
     log(level, text) {
@@ -438,9 +947,12 @@ export function createServer(options = {}) {
       }
       const type = spec.type ? String(spec.type) : inferType(spec.value ?? spec.defaultValue)
       if (type && !VAR_TYPES.includes(type)) throw new Error(`unsupported custom variable type: ${type}`)
-      let value = spec.value !== undefined ? spec.value : (spec.defaultValue !== undefined ? spec.defaultValue : null)
-      if (type === 'Int' && typeof value === 'bigint') value = applyIntRange(slot, key, value).value ?? null
-      record(slot, key, value, type)
+      // Old config.vars may contain untyped dictionaries/structs without a schema.
+      const declared = spec.type && (type === 'Dict' ? spec.keyType : type.startsWith('Struct') ? spec.fields : true)
+      const fallback = declared ? defaultForType(type) : null
+      const initial = spec.value !== undefined ? spec.value : (spec.defaultValue !== undefined ? spec.defaultValue : spec.default ?? fallback)
+      const value = declared ? validateValue(spec, initial, `${slot}.${key}`) : initial
+      record(slot, key, value, type, declared ? structuredClone(spec) : undefined)
       return api.getVar(slot, key)
     },
 
@@ -451,12 +963,29 @@ export function createServer(options = {}) {
         log('engine', `GetGlobalCustomVariableValue missing ${slot}.${key}; returning nil (simulator policy)`)
         return undefined
       }
-      return bags[slot][key]
+      const value = bags[slot][key]
+      return meta[slot][key]?.spec && typeof value === 'object' ? structuredClone(value) : value
     },
 
     setVar(entityType, name, value, { notify = true, type, playerIndex } = {}) {
       const slot = resolveSlot(entityType, playerIndex)
       const key = requireName(name)
+      const spec = meta[slot][key]?.spec ?? simpleSpec(type)
+      const before = bags[slot][key]
+      if (Array.isArray(value) && value.length > MAX_LIST_LENGTH) throw new Error(`${slot}.${key} exceeds ${MAX_LIST_LENGTH} list elements (got ${value.length})`)
+      if (PLAYER_SLOTS.includes(slot) && inactiveSaveNames.has(key)) throw new Error(`${key} 所属的存档模板未启用`)
+      if (spec) {
+        if (type && type !== spec.type) throw new Error(`${slot}.${key} 已声明为 ${spec.type}`)
+        const next = validateValue(spec, value, `${slot}.${key}`)
+        if (spec.maxRows) {
+          saveEntries(template, { ...bags[slot], [key]: next }, (path, beforeValue, afterValue) => {
+            if (path === key || path.startsWith(`${key}[`)) log('warn', `${slot}.${path} 保存时将截断：${beforeValue} → ${afterValue}`)
+          })
+        }
+        record(slot, key, next, spec.type, spec)
+        if (notify) notifySlot(slot, key, before, next, playerIndex)
+        return structuredClone(next)
+      }
       const declared = type || meta[slot][key]?.type || inferType(value)
       if (declared && !VAR_TYPES.includes(declared) && declared !== '') {
         throw new Error(`unsupported custom variable type: ${declared}`)
@@ -465,10 +994,10 @@ export function createServer(options = {}) {
       if (declared === 'Int' || (declared === '' && typeof value === 'number' && Number.isInteger(value))) {
         const ranged = applyIntRange(slot, key, value)
         next = ranged.value
-        if (next === undefined) return undefined
+        if (!ranged.ok) return next
       }
       record(slot, key, next, declared)
-      if (notify) notifySlot(slot, key)
+      if (notify) notifySlot(slot, key, before, next, playerIndex)
       return next
     },
 
@@ -492,7 +1021,11 @@ export function createServer(options = {}) {
       const sender = normalizePlayerIndex(playerIndex || viewPlayerIndex, playerCount)
       syncRuntimeClock(sender)
       const signalName = requireSignalName(name)
-      const parameters = typedParams(params)
+      let parameters
+      try { parameters = typedParams(params, logic, signalName) } catch (error) {
+        log('error', `Player${sender} → ${signalName}: ${error.message}`)
+        return null
+      }
       const entry = {
         id: seq++,
         direction: 'inbound',
@@ -513,7 +1046,7 @@ export function createServer(options = {}) {
       const clientTarget = requireClientSignalTarget(target)
       const relative = playerIndex || viewPlayerIndex
       const players = deliveryPlayers(clientTarget, relative)
-      const parameters = typedParams(params)
+      const parameters = typedParams(params, logic, signalName)
       const entry = {
         id: seq++,
         direction: 'outbound',
@@ -595,6 +1128,7 @@ export function createServer(options = {}) {
       }
       if (config.playerCount !== undefined) api.setPlayerCount(config.playerCount)
       if (config.viewPlayerIndex !== undefined) api.setViewPlayerIndex(config.viewPlayerIndex)
+      if (config.playerSaves !== undefined) playerSaves = config.playerSaves
       if (config.logic !== undefined || config.serverLogic !== undefined) {
         api.setLogic(config.logic ?? config.serverLogic)
       }
@@ -713,6 +1247,10 @@ export function createServer(options = {}) {
       seq = 1
       clock = 0
       entitiesInitialized = false
+      template = undefined
+      playerSaves = undefined
+      initialPlayerSaves = undefined
+      inactiveSaveNames.clear()
     },
 
     destroy() {

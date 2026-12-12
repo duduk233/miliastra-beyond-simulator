@@ -234,8 +234,9 @@ end
   } finally { restored.playStop() }
 })
 
-test('multiplayer play isolates PlayerSelf per seat and view switches client snapshot', () => {
+test('16 clients isolate PlayerSelf, receive targeted and broadcast signals, and replay the selected seat', t => {
   const studio = createStudio()
+  t.after(() => studio.playStop())
   studio.patch({
     op: 'setServerLogic',
     logic: {
@@ -266,10 +267,10 @@ end
 `,
   })
 
-  const started = studio.playStart({ playerCount: 2 })
-  assert.equal(started.playerCount, 2)
+  const started = studio.playStart({ playerCount: 16 })
+  assert.equal(started.playerCount, 16)
   assert.equal(started.viewPlayerIndex, 1)
-  assert.equal(started.players.length, 2)
+  assert.equal(started.players.length, 16)
 
   studio.playServerSet('PlayerSelf', 'Gold', 1)
   studio.playSetView(2)
@@ -288,8 +289,33 @@ end
   assert.equal(asOne.server.vars.PlayerSelf.Gold.value, 1)
   assert.match(asOne.logs.map((row) => row.text).join('\n'), /gold\t1/)
 
-  studio.playServerSend('Ping', ['all'], 'AllPlayers')
+  studio.playServerSend('Ack', ['private'], 'Player16')
+  studio.playServerSend('Ack', ['all'], 'AllPlayers')
+  for (let i = 1; i <= 16; i++) {
+    const logs = studio.playSetView(i).logs.map(row => row.text)
+    assert.equal(logs.includes('ack\tprivate'), i === 16)
+    assert.equal(logs.filter(text => text === 'ack\tall').length, 1)
+  }
+  studio.playServerSet('PlayerSelf', 'Gold', 160)
+  studio.playServerSet('AvatarSelf', 'Hp', 42)
+  const recording = studio.playSaveCase({ asserts: [
+    { kind: 'var', entityType: 'Player16', name: 'Gold', equals: 160 },
+    { kind: 'var', entityType: 'Avatar16', name: 'Hp', equals: 42 },
+    { kind: 'var', entityType: 'Player1', name: 'Gold', equals: 1 },
+    { kind: 'log', contains: 'gold\t160' },
+  ] })
   studio.playStop()
+  const replay = createStudio(studio.archiveData())
+  t.after(() => replay.playStop())
+  const report = replay.playRunCase(recording)
+  assert.equal(report.passed, true, JSON.stringify(report.results))
+  assert.throws(() => replay.playRunCase({ playerCount: 16, events: [{ kind: 'view', playerIndex: 17 }] }), /playerIndex/)
+  const queued = replay.playRunCase({ playerCount: 16, steps: [
+    { do: 'view', playerIndex: 16 },
+    { do: 'serverSet', entityType: 'PlayerSelf', name: 'Gold', value: 16 },
+    { assert: { kind: 'var', entityType: 'Player16', name: 'Gold', equals: 16 } },
+  ] })
+  assert.equal(queued.passed, true, JSON.stringify(queued.results))
 })
 
 test('replay of saved history plus JSON/lua asserts passes, and a failing assert keeps the snapshot', () => {

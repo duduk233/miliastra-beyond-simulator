@@ -81,6 +81,16 @@ qxqy_preview_open({ path: "workspace/flappy-fish/flappy-fish.save.json" })
 
 截图工具以标准 MCP image content 返回 PNG；`qxqy_studio_play_screenshot` 需要先启动试玩，截图本身不调用 step。MCP 默认使用手动时钟：等待下一次工具调用、读取状态和截图都不推进游戏时间。
 
+### 配置服务端逻辑
+
+先用 `qxqy_studio_get` 读取工程的 `version` 和 `serverLogic`，再调用 `qxqy_studio_patch`。例如只改默认人数和试玩槽位：
+
+```json
+{"handle":"project-1","op":{"op":"patchServerLogic","expectedRevision":3,"changes":{"playerCount":4,"variables":{"saveSlot":2}}}}
+```
+
+用实际 `version` 替换 `3`。未提交的分区保留，数组整组替换，详见[服务端增量配置](../server/README.md#增量配置)。执行 `qxqy_studio_play` 的 `start` 时省略人数即可检查工程默认值，完成后 `stop`。用 `qxqy_project_save` 显式写盘。要直接修改浏览器当前标签页，请用 [WebMCP](../web/README.md#webmcp)。
+
 <a id="试玩时钟035"></a>
 ### 试玩时钟
 

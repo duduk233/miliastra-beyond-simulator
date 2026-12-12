@@ -10,6 +10,10 @@ let clockMode = 'realtime'
 let audioMuted = false
 let fps = DEFAULT_PLAY_FPS
 let clockTimer = null
+// Host player-save collection is requested per session. Replays stay isolated:
+// they neither load host progress nor export their result back to the host.
+let collectSaves = false
+let replaySession = false
 
 // Web/DSH use a fixed-step wall clock. MCP defaults to manual: only explicit
 // step / case replay advances Lua, including between observation requests.
@@ -84,6 +88,17 @@ function respond(args = {}) {
     : studio.playGet(observeOptions(args))
 }
 
+function exportedSaves() {
+  if (!studio || !collectSaves || replaySession || typeof studio.playExportSaves !== 'function') return { saves: null }
+  try {
+    const saves = studio.playExportSaves()
+    if (!saves || typeof saves !== 'object' || Array.isArray(saves)) return { saves: null }
+    return { saves }
+  } catch (error) {
+    return { saves: null, warning: `局内存档导出失败：${error?.message || error}` }
+  }
+}
+
 function tickClock() {
   if (!studio || ticking || clockMode !== 'realtime') return
   if (lease.active) {
@@ -130,16 +145,24 @@ function run(action, args = {}) {
     clockMode = requestedMode
     fps = requestedFps
     audioMuted = args.muteAudio === true
+    collectSaves = args.collectSaves === true
+    replaySession = false
     lastTick = null
     accumulator = 0
     lease = args.driverId != null
       ? { owner: String(args.driverId), active: true, lastSeen: performance.now() }
       : { owner: null, active: false, lastSeen: 0 }
-    const value = studio.playStart(startOptions(args))
+    const value = studio.playStart({
+      ...startOptions(args),
+      ...(args.playerSaves && typeof args.playerSaves === 'object' && !Array.isArray(args.playerSaves)
+        ? { playerSaves: args.playerSaves }
+        : {}),
+    })
     lastTick = performance.now()
     scheduleClock()
     return value
   }
+  if (action === 'exportSaves') return exportedSaves()
   if (!studio) throw new Error('play session has not started')
   if (action === 'get') {
     // Observers between Worker ticks see the game at the current wall time.
@@ -227,21 +250,31 @@ function run(action, args = {}) {
     return studio.playSaveCase({ ...spec, dt: spec.dt ?? 1 / fps })
   }
   if (action === 'runCase') {
-    return studio.playRunCase(args.case || args, {
+    const value = studio.playRunCase(args.case || args, {
       canvasId: args.canvasId,
       playerCount: args.playerCount,
       viewPlayerIndex: args.viewPlayerIndex,
     })
+    // A replay replaces the live game and must not persist through this lease.
+    replaySession = true
+    return value
   }
   if (action === 'stop') {
+    const exported = exportedSaves()
     const value = studio.playStop()
     studio = null
     lastTick = null
     accumulator = 0
+    replaySession = false
+    collectSaves = false
     lease = { owner: null, active: false, lastSeen: 0 }
     clearInterval(clockTimer)
     clockTimer = null
-    return value
+    return {
+      ...value,
+      ...(exported.saves ? { saves: exported.saves } : {}),
+      ...(exported.warning ? { saveWarning: exported.warning } : {}),
+    }
   }
   throw new Error(`unknown play action: ${action}`)
 }

@@ -23,6 +23,7 @@ dsh-plugin/presets/
 frontend/
 
 # 本地工具状态、日志与编辑器缓存
+.qxqy/profiles/
 .kilo/
 .pnpm-store/
 *.log

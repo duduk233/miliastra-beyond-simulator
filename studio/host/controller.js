@@ -10,12 +10,15 @@ import { ScriptSync, contentHash, discoverScriptDirectories } from './script-syn
 import { sharedImageAssets } from './image-assets.js'
 import { ControlGuidSync } from './control-guid-sync.js'
 import { localFont } from './local-font.js'
+import { PlayerSaveStore, readPlayerSaveConfig } from './player-saves.js'
 import { DEFAULT_PLAY_FPS, validatePlayFps } from '../play/frame-rate.js'
 
 // Keep the interactive default short, but allow project replay runners to raise
 // it for control-heavy pixel-art scenes and long deterministic golden cases.
 const PLAY_TIMEOUT_MS = Math.max(1_000, Number(process.env.QXQY_PLAY_TIMEOUT_MS) || 8_000)
 const SCREENSHOT_TIMEOUT_MS = 8_000
+// Keep save export bounded so a hung Worker cannot block a restart.
+const SAVE_TIMEOUT_MS = 5_000
 
 function abortError() {
   const error = new Error('operation aborted')
@@ -51,6 +54,11 @@ export class SimulatorController {
     this.defaultClockMode = validateClockMode(clockMode)
     this.playClockMode = this.defaultClockMode
     this.playFps = DEFAULT_PLAY_FPS
+    this.playerSaves = new PlayerSaveStore()
+    // The project/slot a running game belongs to. Kept separate from the
+    // authoring project so importing or loading another archive cannot redirect
+    // a later stop's save into the newly opened project.
+    this.playSaveBinding = null
   }
 
   /** Serialize calls for one project handle, including worker operations. */
@@ -193,6 +201,46 @@ export class SimulatorController {
     return workspace?.bound && workspace.path ? String(workspace.path) : this.workspacePath
   }
 
+  // Bind the new play session to the save config of the project that is being
+  // started, and load the seats saved for that project/slot. Returning the
+  // config only here keeps replay-style starts from inheriting stale progress.
+  startPlaySave(variables) {
+    this.playSaveBinding = null
+    const config = readPlayerSaveConfig(variables)
+    if (!config) return {}
+    const workspacePath = this.activeWorkspacePath()
+    const loaded = this.playerSaves.load(workspacePath, config)
+    this.playSaveBinding = { ...config, workspacePath, revision: loaded.revision }
+    return {
+      collectSaves: true,
+      ...(loaded.seats && Object.keys(loaded.seats).length ? { playerSaves: loaded.seats } : {}),
+      ...(loaded.warning ? { saveWarning: loaded.warning } : {}),
+    }
+  }
+
+  // Persist one exported seat dictionary and return a warning when it was not
+  // written (revision conflict, unreadable file, lock held by another session).
+  commitPlaySaves(binding, saves) {
+    if (!binding || !saves) return ''
+    const result = this.playerSaves.save(binding.workspacePath, binding, saves, binding.revision)
+    if (result.written) binding.revision = result.revision
+    return result.warning || ''
+  }
+
+  // Ask the running Worker for the current session's saves without ending it.
+  // Used before a restart/device rebuild and on dispose. A Worker error or
+  // timeout simply loses this save attempt instead of blocking the transition.
+  async exportPlaySaves(timeoutMs = SAVE_TIMEOUT_MS) {
+    const binding = this.playSaveBinding
+    if (!this.worker || !binding) return ''
+    try {
+      const value = await this.request('exportSaves', {}, undefined, timeoutMs)
+      return value?.warning || this.commitPlaySaves(binding, value?.saves)
+    } catch (error) {
+      return `局内存档导出失败：${error.message}`
+    }
+  }
+
   createWorker() {
     const worker = new Worker(new URL('./worker.js', import.meta.url), {
       type: 'module',
@@ -264,55 +312,93 @@ export class SimulatorController {
     })
   }
 
+  // Start and device both replace the running game. Save the old session before
+  // its Worker is terminated, then resume the new one from the same project/slot.
+  async restartPlay(args, signal, { clockMode: fallbackClockMode, fps: fallbackFps, canvasId } = {}) {
+    const clockMode = validateClockMode(args.clockMode ?? fallbackClockMode)
+    const fps = validatePlayFps(args.fps ?? fallbackFps)
+    const exportWarning = await this.exportPlaySaves()
+    await this.terminateWorker()
+    this.playClockMode = clockMode
+    this.playFps = fps
+    const archive = this.studio.archiveData()
+    const { saveWarning: loadWarning, ...saveArgs } = this.startPlaySave(archive?.serverLogic?.variables)
+    // Host storage always wins over a caller-supplied seat dictionary.
+    const { playerSaves: _ignoredSaves, collectSaves: _ignoredCollect, ...callerArgs } = args
+    let value
+    try {
+      value = await this.request('start', {
+        ...callerArgs,
+        archive,
+        workspacePath: this.activeWorkspacePath(),
+        ...saveArgs,
+        ...(canvasId ? { canvasId } : {}),
+        clockMode,
+        fps,
+      }, signal)
+    } catch (error) {
+      this.playSaveBinding = null
+      throw error
+    }
+    const warning = [exportWarning, loadWarning].filter(Boolean).join('；')
+    return warning ? { ...value, saveWarning: warning } : value
+  }
+
+  // Inspect a fresh round without replacing the play window's Worker or binding
+  // a player-save store. The normal Worker timeout also applies to startup Lua.
+  async testServerLogic(expectedRevision, signal) {
+    if (expectedRevision !== this.get().version) throw new Error('revision conflict: reload before testing')
+    const workspacePath = this.activeWorkspacePath()
+    const probe = new SimulatorController(workspacePath, { imageAssets: this.imageAssets })
+    try {
+      const { playerCount, server, serverLogs, logs } = await probe.request('start', {
+        archive: this.studio.archiveData(), workspacePath, clockMode: 'manual', muteAudio: true,
+      }, signal)
+      return { version: expectedRevision, playerCount, server, serverLogs, logs }
+    } finally { await probe.dispose() }
+  }
+
   async play(action, args = {}, signal) {
     if ((action === 'start' || action === 'device') && !args.language) {
       const language = readClientLanguageType()
       if (language) args = { ...args, language }
     }
     if (action === 'start') {
-      const clockMode = validateClockMode(args.clockMode ?? this.defaultClockMode)
-      const fps = validatePlayFps(args.fps ?? DEFAULT_PLAY_FPS)
-      await this.terminateWorker()
-      this.playClockMode = clockMode
-      this.playFps = fps
-      return this.request('start', {
-        archive: this.studio.archiveData(),
-        workspacePath: this.activeWorkspacePath(),
-        ...args,
-        clockMode,
-        fps,
-      }, signal)
+      return this.restartPlay(args, signal, { clockMode: this.defaultClockMode, fps: DEFAULT_PLAY_FPS })
     }
     if (action === 'device') {
       const canvasId = String(args.canvasId || '').trim()
       if (!CANVAS_PRESETS[canvasId]) {
         throw new Error(`unknown canvas preset: ${canvasId || '(empty)'} (available: ${Object.keys(CANVAS_PRESETS).join(', ')})`)
       }
-      const clockMode = validateClockMode(args.clockMode ?? this.playClockMode)
-      const fps = validatePlayFps(args.fps ?? this.playFps)
-      await this.terminateWorker()
-      this.playClockMode = clockMode
-      this.playFps = fps
-      return this.request('start', {
-        archive: this.studio.archiveData(),
-        workspacePath: this.activeWorkspacePath(),
-        ...args,
-        canvasId,
-        clockMode,
-        fps,
-      }, signal)
+      return this.restartPlay(args, signal, { clockMode: this.playClockMode, fps: this.playFps, canvasId })
     }
     if (action === 'stop') {
-      if (!this.worker) return { running: false, tree: [], logs: [] }
+      if (!this.worker) {
+        this.playSaveBinding = null
+        return { running: false, tree: [], logs: [] }
+      }
       let value
       try {
         value = await this.request('stop', args, signal)
       } catch (error) {
+        // A Worker that failed to stop may still answer export; a timed-out one
+        // is already gone, so this stays a cheap best effort.
+        await this.exportPlaySaves()
         await this.terminateWorker()
+        this.playSaveBinding = null
         throw error
       }
-      // A page that already lost the game to a newer driver must not end it.
-      if (!value?.preempted) await this.terminateWorker()
+      // A page that already lost the game to a newer driver must not end it or
+      // write its saves. A replay exports nothing, so there is no write either.
+      if (!value?.preempted) {
+        const warning = this.commitPlaySaves(this.playSaveBinding, value?.saves) || value?.saveWarning || ''
+        await this.terminateWorker()
+        this.playSaveBinding = null
+        const { saves: _saves, saveWarning: _warning, ...result } = value || {}
+        if (warning) result.saveWarning = warning
+        return result
+      }
       return value
     }
     if (action === 'release' && !this.worker) return { running: false }
@@ -364,6 +450,9 @@ export class SimulatorController {
   }
 
   async dispose() {
+    // Closing the host is a normal end of play; keep the last session's saves.
+    await this.exportPlaySaves()
+    this.playSaveBinding = null
     await this.terminateWorker()
   }
 }

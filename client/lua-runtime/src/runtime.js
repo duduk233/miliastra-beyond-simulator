@@ -1,6 +1,6 @@
 import {
   lua, lauxlib, lualib, to_luastring, sl,
-  LUA_OK, LuaFloat, pushValue, toJs, attachHost, hostOf, hostFromLua,
+  LUA_OK, LuaFloat, customVariableValue, pushValue, toJs, attachHost, hostOf, hostFromLua,
   installSandbox, luaString, SCRIPT_HOST_KEY, retainLuaFunction, unrefLuaFunction, closeLuaState,
 } from './lua-bridge.js'
 import { Control, DEEP_DIRTY_FIELDS, luaFieldAccess, luaHasMethod, printTree, walk } from './scene.js'
@@ -507,7 +507,8 @@ export class LuaRuntime {
       GetGlobalCustomVariableValue: (LL) => {
         const et = enumName(toJs(LL, rt, 1))
         const name = luaString(LL, 2)
-        pushValue(LL, rt, rt.getVar(et, name))
+        const value = rt.getVar(et, name)
+        pushValue(LL, rt, customVariableValue(value, rt.serverBridge?.getVarSpec?.(et, name)))
         return 1
       },
       PauseLevelTime: (LL) => {

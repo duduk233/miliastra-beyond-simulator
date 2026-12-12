@@ -1,4 +1,4 @@
-import { luaValueFromJson, luaValueToJson } from 'qxqy-server'
+import { luaValueFromJson, luaValueToJson, normalizePlayerCount, normalizePlayerIndex } from 'qxqy-server'
 
 export const CASE_FORMAT = 'qxqy-autotest'
 export const CASE_VERSION = 1
@@ -52,8 +52,7 @@ function normalizeEvent(raw, index) {
     payload.target = String(payload.target || raw.target || 'PlayerSelf')
     if (!payload.name) throw new Error('serverSend requires signal name')
   } else if (kind === 'view') {
-    payload.playerIndex = Number(payload.playerIndex || payload.viewPlayerIndex || raw.playerIndex || raw.viewPlayerIndex || 0)
-    if (!Number.isInteger(payload.playerIndex) || payload.playerIndex < 1) throw new Error('view event requires playerIndex 1-8')
+    payload.playerIndex = normalizePlayerIndex(Number(payload.playerIndex ?? payload.viewPlayerIndex ?? raw.playerIndex ?? raw.viewPlayerIndex))
   }
   return {
     t: finiteNumber(raw.t ?? 0, 'event.t'),
@@ -128,6 +127,12 @@ function fromQueue(steps) {
   return { events, asserts, dt: DEFAULT_DT }
 }
 
+function caseSaves(raw) {
+  if (raw.initialPlayerSaves == null) return {}
+  if (typeof raw.initialPlayerSaves !== 'object' || Array.isArray(raw.initialPlayerSaves)) throw new Error('initialPlayerSaves must be an object')
+  return { initialPlayerSaves: cloneJson(raw.initialPlayerSaves) }
+}
+
 export function normalizeCase(raw) {
   if (Array.isArray(raw)) {
     const converted = fromQueue(raw)
@@ -147,6 +152,8 @@ export function normalizeCase(raw) {
       format: CASE_FORMAT,
       version: CASE_VERSION,
       name: String(raw.name || ''),
+      playerCount: normalizePlayerCount(raw.playerCount),
+      ...caseSaves(raw),
       dt: Number(raw.dt) > 0 ? Number(raw.dt) : converted.dt,
       events: converted.events,
       asserts: converted.asserts,
@@ -160,7 +167,8 @@ export function normalizeCase(raw) {
     version: CASE_VERSION,
     name: String(raw.name || ''),
     dt: Number(raw.dt) > 0 ? Number(raw.dt) : DEFAULT_DT,
-    playerCount: Number(raw.playerCount) > 0 ? Number(raw.playerCount) : 1,
+    playerCount: normalizePlayerCount(raw.playerCount),
+    ...caseSaves(raw),
     events,
     asserts,
   }
@@ -173,7 +181,8 @@ export function caseFromHistory(history, extras = {}) {
     version: CASE_VERSION,
     name: String(extras.name || ''),
     dt: Number(extras.dt) > 0 ? Number(extras.dt) : DEFAULT_DT,
-    playerCount: Number(extras.playerCount) > 0 ? Number(extras.playerCount) : 1,
+    playerCount: normalizePlayerCount(extras.playerCount),
+    ...caseSaves(extras),
     events,
     asserts: (extras.asserts || []).map((row, i) => normalizeAssert(row, i)),
   }

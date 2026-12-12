@@ -131,6 +131,53 @@ test('MCP script sync saves, previews and applies selected updates with backups 
   }
 })
 
+test('MCP configures server sections atomically and plays the saved project with its own player count', async t => {
+  const workspace = mkdtempSync(join(tmpdir(), 'qxqy-mcp-logic-'))
+  const server = startServer(workspace)
+  t.after(async () => { await stopServer(server); rmSync(workspace, { recursive: true, force: true }) })
+  const call = async (name, args = {}) => {
+    const { result } = await server.request('tools/call', { name, arguments: args })
+    if (result.isError) throw new Error(result.content[0].text)
+    return result.structuredContent
+  }
+  await server.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'logic', version: '1' } })
+  const { handle } = await call('qxqy_project_open')
+  const patch = (expectedRevision, changes) => call('qxqy_studio_patch', { handle, op: { op: 'patchServerLogic', expectedRevision, changes } })
+  const initial = await call('qxqy_studio_get', { handle })
+  const first = await patch(initial.version, {
+    variables: {
+      structs: [{ name: 'Round', fields: [{ name: 'Score', type: 'Int', default: 3 }] }],
+      defs: [{ entityType: 'Level', name: 'RoundState', type: 'Struct', struct: 'Round' },
+        { entityType: 'PlayerSelf', name: 'Bag', type: 'Dict', keyType: 'String', valueType: 'Int', default: { coin: 1 } }],
+      saveStructs: [{ name: 'Wallet', fields: [{ name: 'Gold', type: 'Int', default: 7 }] }],
+      saveTemplates: [{ index: 1, name: 'Progress', entries: [{ index: 1, struct: 'Wallet', maxRows: 2 }] }], activeTemplateIndex: 1,
+    },
+    signalSchemas: [{ name: 'Reward', params: [{ name: 'Amount', type: 'Int' }] }],
+    rules: [{ entityType: 'PlayerSelf', signalName: 'Reward', actions: [
+      { kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Bag', key: 'coin', value: { fromSignalParam: 'Amount' } },
+    ] }, { entityType: 'Player3', event: 'entityCreated', actions: [
+      { kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Joined', value: true },
+    ] }],
+  })
+  assert.ok(first.serverLogic.variables.projectId)
+  await assert.rejects(patch(initial.version, { playerCount: 4 }), /revision conflict/)
+  await assert.rejects(patch(first.version, { variables: { saveSlots: 2 } }), /saveSlots/)
+  await assert.rejects(patch(first.version, { playerCount: 5, variables: { saveSlot: 51 } }), /saveSlot/)
+  assert.deepEqual((await call('qxqy_studio_get', { handle })).serverLogic, first.serverLogic)
+  const next = await patch(first.version, { playerCount: 3, variables: { saveSlot: 2 } })
+  assert.deepEqual(next.serverLogic, { ...first.serverLogic, playerCount: 3, variables: { ...first.serverLogic.variables, saveSlot: 2 } })
+  const { path } = await call('qxqy_project_save', { handle, path: 'logic.save.json' })
+  const loaded = await call('qxqy_project_open', { path })
+  assert.deepEqual((await call('qxqy_studio_get', { handle: loaded.handle })).serverLogic, next.serverLogic)
+  const play = action => call('qxqy_studio_play', { handle: loaded.handle, action })
+  const snapshot = await play('start')
+  assert.equal(snapshot.playerCount, 3)
+  assert.equal(snapshot.server.vars.Player3.Joined.value, true)
+  assert.equal(snapshot.server.vars.Player3.Bag.value.coin, 1)
+  assert.deepEqual(snapshot.server.vars.Player3['1_chip_1'].value, [{ Gold: 7 }, { Gold: 7 }])
+  await play('stop')
+})
+
 test('MCP handshake exposes simulator tools and supports an edit/save round trip', async () => {
   const workspace = mkdtempSync(join(tmpdir(), 'qxqy-mcp-'))
   const server = startServer(workspace)

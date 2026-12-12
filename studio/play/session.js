@@ -245,6 +245,7 @@ export function startPlay(project, { templatesProject = null, scripts = [], scen
     playerCount: count,
     viewPlayerIndex: view,
     server,
+    initialPlayerSaves: server.initialPlayerSaves,
     compiled,
     mountError: runtimes.find((rt) => rt.mountErrors[0])?.mountErrors[0] || null,
     debugPaused: false,
@@ -1118,8 +1119,9 @@ export function injectPlayPointer(session, type, x, y, options = {}) {
 export function setPlayVar(session, entityType, name, value) {
   if (!session?.server) throw new Error('play session has no server')
   const decoded = luaValueFromJson(value)
+  const result = session.server.setVar(entityType, name, decoded, { playerIndex: session.viewPlayerIndex })
   remember(session, { kind: 'serverSet', payload: { entityType, name, value: decoded, playerIndex: session.viewPlayerIndex } })
-  return session.server.setVar(entityType, name, decoded, { playerIndex: session.viewPlayerIndex })
+  return result
 }
 
 export function getPlayVar(session, entityType, name) {

@@ -374,7 +374,7 @@ function registerTools(ctx, registry) {
   }))
   ctx.tools.register(defineTool({
     name: 'qxqy_studio_get',
-    description: '读取当前 DeepSeek Harness 会话的千星 UI 编辑器无损 JSON 快照。',
+    description: '读取当前 DeepSeek Harness 会话的千星 UI 编辑器无损 JSON 快照。返回 version、serverLogic（playerCount、variables、signalSchemas、rules）和 mountTargets；修改服务端配置前先读 serverLogic，避免整体替换时丢掉未读的变量或规则。',
     parameters: {},
     output: {
       schema: { type: 'json' },
@@ -472,9 +472,9 @@ function registerTools(ctx, registry) {
 
   ctx.tools.register(defineTool({
     name: 'qxqy_studio_patch',
-    description: '修改当前会话的千星 UI 工程。op 必须携带 expectedRevision。控件索引用 setControlGuid（id、guid），支持服务端客户端控件容器、客户端控件及模板；必须根据快照 controlGuidChanges 更新存档 Lua source 和相关源文件的索引引用并核对，完成后用 acknowledgeControlGuidChanges（changeIds）确认，禁止盲目替换全部同值数字。',
+    description: '修改当前会话的千星 UI/服务端工程。op 必须携带 expectedRevision。服务端配置用 op:\'setServerLogic\'（整体替换 logic）或 op:\'patchServerLogic\'（changes 中顶层字段和 variables 各分区按字段合并，传入数组整组替换，未传字段保留）。logic 可含 playerCount(1–16)、variables（defs 常规变量，支持标量/列表/Dict/Struct；structs 基础结构体；saveStructs 局内存档结构体；saveTemplates 局内存档模板与 activeTemplateIndex/saveSlot）、signalSchemas（name/params 声明信号参数）和 rules（entityType 挂载 Level/PlayerSelf/Player1–Player16；省略 event 为信号监听，也可用 entityCreated/customVariableChanged）。改前先 get 读 serverLogic。控件索引用 setControlGuid（id、guid），支持服务端客户端控件容器、客户端控件及模板；必须根据快照 controlGuidChanges 更新存档 Lua source 和相关源文件的索引引用并核对，完成后用 acknowledgeControlGuidChanges（changeIds）确认，禁止盲目替换全部同值数字。',
     parameters: {
-      op: { type: 'json', required: true, description: '编辑器 patch 对象。' },
+      op: { type: 'json', required: true, description: '编辑器 patch 对象，例如 {op:"setServerLogic", expectedRevision, logic} 或 {op:"patchServerLogic", expectedRevision, changes:{playerCount, variables:{saveSlot}}}。' },
     },
     output: {
       schema: { type: 'json' },
@@ -491,7 +491,7 @@ function registerTools(ctx, registry) {
 
   ctx.tools.register(defineTool({
     name: 'qxqy_studio_export',
-    description: '导出 GIA/JSON/Lua。list 列出客户端控件与 revision；preview 传 controlIds 预览子树；export 默认 gia-partial（部分组合）。父子同时选自动去重，子控件只在副本中提升为模板。includeScripts 默认 true（挂载脚本和未挂载模块）。支持原有 format/assetType；path 可选，写入工作区新文件，不覆盖；省略返回 base64。',
+    description: '导出 GIA/JSON/Lua。list 列出客户端控件与 revision；preview 传 controlIds 预览子树；export 默认 gia-partial（部分组合）。父子同时选自动去重，子控件只在副本中提升为模板。includeScripts 默认 true（挂载脚本和未挂载模块）。format:\'save\'（或 archive）导出完整存档 JSON，包含 serverLogic 的 playerCount/variables/signalSchemas/rules；GIA 不携带服务端配置。path 可选，写入工作区新文件，不覆盖；省略返回 base64。',
     parameters: {
       action: { type: 'string', enum: ['list', 'preview', 'export'], required: true },
       args: { type: 'json', description: 'controlIds（客户端控件 id 数组）、includeScripts、expectedRevision（list 返回的客户端 revision）、canvasId、format、assetType、path。' },
@@ -507,7 +507,7 @@ function registerTools(ctx, registry) {
 
   ctx.tools.register(defineTool({
     name: 'qxqy_studio_play',
-    description: '控制当前会话的千星 UI 试玩 Worker：启动、步进、输入、暂停、停止、多设备画布切换、多人视角、服务端变量/信号，以及录制回放用例。工具启动默认关闭浏览器音效；用户可在试玩页打开，或 start/device 传 muteAudio:false。',
+    description: '控制当前会话的千星 UI 试玩 Worker：启动、步进、输入、暂停、停止、多设备画布切换、多人视角、服务端变量/信号，以及录制回放用例。serverGet 省略参数列出全部变量；serverSet 可直接写常规变量、字典、结构体和局内存档变量（模板变量名形如 1_chip_1）；serverSend 向客户端脚本发信号并按 signalSchemas 校验，不会触发服务端监听规则。start 的 playerCount 覆盖工程默认人数；stop/重开按局内存档模板保留进度。setServerLogic/patchServerLogic 的改动在下次 start/device 生效，不热切换运行中的试玩。工具启动默认关闭浏览器音效；用户可在试玩页打开，或 start/device 传 muteAudio:false。',
     parameters: {
       action: {
         type: 'string',
@@ -517,7 +517,7 @@ function registerTools(ctx, registry) {
         ],
         required: true,
       },
-      args: { type: 'json', description: '动作参数；pointer 使用 type/x/y；step 使用 dt（秒），省略则推进当前帧率的一帧；start/device 可传 fps:30|60（start 默认30，device省略则保留），fps 动作用 fps:30|60 原地切换；get/start 可用 inspect:true 拉运行树；start/device 用 canvasId 切换设备画布（如 pc-16-9 / mobile-19.5-9）；start 可用 playerCount(1-8)；view 用 playerIndex 切换当前玩家视角；runCase 可带 canvasId/playerCount；serverSet 使用 entityType/name/value；runCase 使用 case。' },
+      args: { type: 'json', description: '动作参数；pointer 使用 type/x/y；step 使用 dt（秒），省略则推进当前帧率的一帧；start/device 可传 fps:30|60（start 默认30，device省略则保留），fps 动作用 fps:30|60 原地切换；get/start 可用 inspect:true 拉运行树；start/device 用 canvasId 切换设备画布（如 pc-16-9 / mobile-19.5-9）；start 可用 playerCount(1-16)；view 用 playerIndex 切换当前玩家视角；runCase 可带 canvasId/playerCount；serverGet 用 entityType/name 读单个变量；serverSet 使用 entityType/name/value（value 可为标量、列表、字典或结构体；局内存档变量名形如 1_chip_1）；serverSend 使用 name/params/target；runCase 使用 case。' },
     },
     output: {
       schema: { type: 'json' },
@@ -533,7 +533,7 @@ function registerTools(ctx, registry) {
 
   ctx.tools.register(defineTool({
     name: 'qxqy_studio_load',
-    description: '从当前会话工作区拉取千星模拟器存档。不传 path 时列出工作区内的 qxqy-simulator-save；传入相对路径则加载该存档。',
+    description: '从当前会话工作区加载千星模拟器存档。不传 path 时列出工作区内的 qxqy-simulator-save；传入相对路径则加载该存档。加载后返回 snapshot，其中 serverLogic（playerCount、variables、signalSchemas、rules）和 mountTargets 与文件一致，可直接核对或继续 patch；运行中的试玩需重新 start 才使用新配置。',
     parameters: {
       path: { type: 'string', description: '工作区内相对路径，例如 workspace/flappy-fish/flappy-fish.save.json。省略则只列出可拉取存档。' },
     },

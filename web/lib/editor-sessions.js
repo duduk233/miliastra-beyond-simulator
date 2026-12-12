@@ -4,7 +4,7 @@ import { createStudio } from 'qxqy-studio'
 import { SimulatorController } from 'qxqy-studio/host/controller'
 import { createQuickStartSource } from 'qxqy-studio/host/quick-start-source'
 
-const ACTIONS = new Set(['get', 'patch', 'import', 'export', 'export-list', 'export-preview', 'archives', 'load-archive', 'save', 'play', 'script-sync', 'script-sync-apply', 'image-refresh'])
+const ACTIONS = new Set(['get', 'patch', 'import', 'export', 'export-list', 'export-preview', 'archives', 'load-archive', 'save', 'play', 'test-logic', 'script-sync', 'script-sync-apply', 'image-refresh'])
 
 // One trusted operator, with independent editor tabs and their play windows.
 // These identifiers are not tenant authorization; network access is authenticated.
@@ -117,6 +117,7 @@ export class EditorSessions {
       if (action === 'export-preview') return controller.exportAction('preview', body)
       if (action === 'export') return controller.exportData(body.format, body.assetType, body)
       if (action === 'play') return controller.play(body.action, body.args || {}, signal)
+      if (action === 'test-logic') return controller.testServerLogic(body.expectedRevision, signal)
       if (action === 'load-archive' || action === 'import') {
         await controller.play('stop')
         if (action === 'load-archive') return this.load(row, body.path)

@@ -103,7 +103,7 @@
   </svg>
   <div class="app">
     <header class="bar">
-      <div class="brand"><img class="icon" alt="" draggable="false"><strong data-i18n="模拟器">模拟器</strong><select id="deviceSel" class="devsel hidden" aria-label="切换设备画布" data-i18n-aria-label="切换设备画布" title="切换设备画布：以新画布重建运行时，GetUICanvasSize 与预设像素一致" data-i18n-title="切换设备画布：以新画布重建运行时，GetUICanvasSize 与预设像素一致"></select><select id="playerCountSel" class="playersel hidden" aria-label="试玩人数" data-i18n-aria-label="试玩人数" title="试玩人数：最多 8 人，每人一份独立客户端" data-i18n-title="试玩人数：最多 8 人，每人一份独立客户端"></select><select id="playerViewSel" class="viewsel hidden" aria-label="当前玩家视角" data-i18n-aria-label="当前玩家视角" title="切换当前玩家视角：输入、画面和 PlayerSelf 都跟随该玩家" data-i18n-title="切换当前玩家视角：输入、画面和 PlayerSelf 都跟随该玩家"></select><span class="device"><span data-i18n="设备">设备 </span><b id="resolution" data-i18n="准备中…">准备中…</b></span></div>
+      <div class="brand"><img class="icon" alt="" draggable="false"><strong data-i18n="模拟器">模拟器</strong><select id="deviceSel" class="devsel hidden" aria-label="切换设备画布" data-i18n-aria-label="切换设备画布" title="切换设备画布：以新画布重建运行时，GetUICanvasSize 与预设像素一致" data-i18n-title="切换设备画布：以新画布重建运行时，GetUICanvasSize 与预设像素一致"></select><select id="playerCountSel" class="playersel hidden" aria-label="试玩人数" data-i18n-aria-label="试玩人数"></select><select id="playerViewSel" class="viewsel hidden" aria-label="当前玩家视角" data-i18n-aria-label="当前玩家视角" title="切换当前玩家视角：输入、画面和 PlayerSelf 都跟随该玩家" data-i18n-title="切换当前玩家视角：输入、画面和 PlayerSelf 都跟随该玩家"></select><span class="device"><span data-i18n="设备">设备 </span><b id="resolution" data-i18n="准备中…">准备中…</b></span></div>
       <div class="view-tabs" role="tablist" aria-label="试玩页面" data-i18n-aria-label="试玩页面"><button class="active" data-view="play" role="tab"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="试玩">试玩</span></button><button data-view="log" role="tab"><svg class="ico" aria-hidden="true"><use href="#i-terminal"/></svg><span data-i18n="日志">日志</span></button></div>
       <div class="actions"><button id="keyInput" data-key-input-toggle aria-pressed="true" title="转发官方键位的按下/抬起事件（含鼠标左右键）；关闭不影响画布点击" data-i18n-title="转发官方键位的按下/抬起事件（含鼠标左右键）；关闭不影响画布点击"><svg class="ico" aria-hidden="true"><use href="#i-keyboard"/></svg><span class="lbl opt" data-i18n="键位响应：开">键位响应：开</span></button><button id="audio" data-audio-toggle title="点击解锁浏览器音效" data-i18n-title="点击解锁浏览器音效"><svg class="ico i-off" aria-hidden="true"><use href="#i-mute"/></svg><svg class="ico i-on" aria-hidden="true"><use href="#i-sound"/></svg><span class="lbl opt" data-i18n="开启声音">开启声音</span></button><button class="primary" id="pause"><svg class="ico i-pause" aria-hidden="true"><use href="#i-pause"/></svg><svg class="ico i-play" aria-hidden="true"><use href="#i-play"/></svg><span class="lbl" id="pauseLabel" data-i18n="Ⅱ 暂停运行">Ⅱ 暂停运行</span></button><button id="step" disabled title="暂停后可单帧调试" data-i18n-title="暂停后可单帧调试"><svg class="ico" aria-hidden="true"><use href="#i-step"/></svg><span class="lbl" data-i18n="▷ 单帧调试">▷ 单帧调试</span></button><button class="stop" id="stop"><svg class="ico" aria-hidden="true"><use href="#i-stop"/></svg><span class="lbl" data-i18n="■ 结束试玩">■ 结束试玩</span></button><button class="primary hidden" id="restart"><svg class="ico" aria-hidden="true"><use href="#i-restart"/></svg><span class="lbl" data-i18n="↻ 重新开始">↻ 重新开始</span></button><button id="theme" title="切换亮暗主题" aria-label="切换亮暗主题" data-i18n-title="切换亮暗主题" data-i18n-aria-label="切换亮暗主题"><svg class="ico i-sun" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ico i-moon" aria-hidden="true"><use href="#i-moon"/></svg></button><button class="back" id="close"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg><span data-i18n="返回编辑">返回编辑</span></button></div>
     </header>
@@ -115,14 +115,14 @@
         <div class="log-stack"><main class="panel log-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-terminal"/></svg><span data-i18n="客户端脚本日志">客户端脚本日志 </span><small data-i18n="最近 100 条">最近 100 条</small></div><div class="log" id="log"></div></main><aside class="panel log-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-server"/></svg><span data-i18n="服务端日志">服务端日志 </span><small data-i18n="变量 / 信号">变量 / 信号</small></div><div class="log" id="serverLog"></div></aside><section class="panel case-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-flask"/></svg><span data-i18n="自动测用例">自动测用例 </span><small id="caseHint" data-i18n="先试玩，再保存回放">先试玩，再保存回放</small></div><div class="case-body"><textarea id="caseAsserts" spellcheck="false" placeholder='断言 JSON 数组，例如 [{"kind":"log","contains":"clicked"}]' data-i18n-placeholder="断言 JSON 数组，例如 [{&quot;kind&quot;:&quot;log&quot;,&quot;contains&quot;:&quot;clicked&quot;}]"></textarea><button id="saveCase" data-i18n="保存用例">保存用例</button><button id="runCase" data-i18n="回放用例">回放用例</button></div></section></div>
       </section>
     </div>
-    <footer class="status"><span class="live" id="state" data-i18n="● 正在启动">● 正在启动</span><span id="viewMode" data-i18n="页面：试玩">页面：试玩</span><span class="spacer"></span>
+    <footer class="status"><span class="live" id="state" data-i18n="● 正在启动">● 正在启动</span><span id="saveWarning" class="error hidden" role="alert"></span><span id="viewMode" data-i18n="页面：试玩">页面：试玩</span><span class="spacer"></span>
       <select id="fpsSel" class="playersel" aria-label="试玩帧率" data-i18n-aria-label="试玩帧率" title="切换目标帧率，游戏速度保持不变" data-i18n-title="切换目标帧率，游戏速度保持不变"><option value="30">30 FPS</option><option value="60">60 FPS</option></select>
       <select id="keyHintSel" class="devsel" aria-label="按键图标预览" data-i18n-aria-label="按键图标预览" title="切换按键图标并重新试玩" data-i18n-title="切换按键图标并重新试玩">
         <option value="auto" data-i18n="按键：跟随画布">按键：跟随画布</option><option value="keyboard" data-i18n="按键：键鼠">按键：键鼠</option><option value="controller" data-i18n="按键：手柄">按键：手柄</option>
       </select><span class="metric" id="frame">Frame 0</span><span class="metric" id="time">0.00s</span></footer>
   </div>
   <script type="module">
-    import { PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand } from '/qxqy-simulator/play-renderer.js'
+    import { MAX_PLAYERS, PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand } from '/qxqy-simulator/play-renderer.js'
 
     (() => {
       'use strict'
@@ -176,7 +176,14 @@
 
       function api(action, args = {}) {
         if (closing && action !== 'stop') return Promise.reject(new Error(t('试玩正在关闭')))
-        return embeddedApi ? embeddedApi(action, args) : request(action, args)
+        const result = embeddedApi ? embeddedApi(action, args) : request(action, args)
+        if (!['start', 'device', 'stop'].includes(action)) return result
+        return Promise.resolve(result).then(value => {
+          const warning = value?.saveWarning || ''
+          $('saveWarning').textContent = warning
+          $('saveWarning').classList.toggle('hidden', !warning)
+          return value
+        })
       }
       async function request(action, args) {
         const response = await fetch(API, {
@@ -289,9 +296,10 @@
       }
 
       function fillCountSelect(sel, count) {
-        const n = Math.max(1, Math.min(8, Number(count) || 1))
-        if (sel.options.length !== 8 || sel.dataset.locale !== getLocale()) {
-          sel.replaceChildren(...Array.from({ length: 8 }, (_, i) => {
+        const n = Math.max(1, Math.min(MAX_PLAYERS, Number(count) || 1))
+        if (sel.options.length !== MAX_PLAYERS || sel.dataset.locale !== getLocale()) {
+          sel.title = t('试玩人数：最多 {0} 人，每人一份独立客户端', MAX_PLAYERS)
+          sel.replaceChildren(...Array.from({ length: MAX_PLAYERS }, (_, i) => {
             const opt = document.createElement('option')
             opt.value = String(i + 1)
             opt.textContent = i === 0 ? t('1 人') : t('{0} 人', i + 1)
@@ -501,7 +509,8 @@
         }
         try {
           quiesce()
-          await api('stop', { driverId: play.driverId })
+          const result = await api('stop', { driverId: play.driverId })
+          if (result?.saveWarning) throw new Error(result.saveWarning)
           stopped = true
           window.close()
         } catch (error) {

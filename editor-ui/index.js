@@ -33,7 +33,7 @@ function suggestedArchivePath(snap) {
   return snap.storage?.path || snap.quickStart?.savePath || 'qxqy-simulator.save.json'
 }
 
-export function createEditor(React, { api, playUrl, saveToWorkspace = false, version = '', quickStart = null }) {
+export function createEditor(React, { api, playUrl, saveToWorkspace = false, version = '', quickStart = null, connectTools = null }) {
     const e = React.createElement
     const ScriptSyncPanel = createScriptSyncPanel(React)
     const ScriptPage = createScriptPage(React)
@@ -458,6 +458,8 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       const [selectedScriptId, setSelectedScriptId] = React.useState('')
       const [scriptDraft, setScriptDraft] = React.useState(null)
       const [logicDraft, setLogicDraft] = React.useState({ version: 1, rules: [], dirty: false })
+      const hasDraft = React.useRef(false)
+      React.useLayoutEffect(() => { hasDraft.current = Boolean(logicDraft.dirty || scriptDraft?.dirty) }, [logicDraft, scriptDraft])
       const comparison = useComparison(snap, hiddenCanvasIds, setHiddenCanvasIds, patch, setNotice)
       function accept(next, { replaceProject = false } = {}) {
         snapRef.current = next; setSnap(next)
@@ -475,6 +477,18 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       }
       const reload = React.useCallback(async () => { try { setError(''); accept(await callApi(sessionId, 'get')) } catch (reason) { setError(reason?.message || String(reason)) } }, [sessionId])
       React.useEffect(() => { void reload() }, [reload])
+      // Agent requests share the editor's queue, but keep the revision observed by
+      // the caller instead of rebasing the change onto a newer UI edit.
+      React.useEffect(() => connectTools?.(task => {
+        const run = () => task({
+          request: (action, body) => callApi(sessionId, action, body),
+          hasDraft: hasDraft.current,
+          accept,
+        })
+        const result = queueRef.current.then(run, run)
+        queueRef.current = result.catch(() => {})
+        return result
+      }), [sessionId])
       function patch(op, assetType = '') {
         const run = async () => {
           const current = snapRef.current
@@ -565,7 +579,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       }
       function updateLogicDraft(next) {
         const base = cloneServerLogic(snapRef.current.serverLogic)
-        setLogicDraft({ ...next, dirty: next.enabled !== base.enabled || JSON.stringify(next.rules) !== JSON.stringify(base.rules) })
+        setLogicDraft({ ...next, dirty: next.enabled !== base.enabled || next.playerCount !== base.playerCount || ['rules', 'variables', 'signalSchemas'].some(key => JSON.stringify(next[key]) !== JSON.stringify(base[key])) })
       }
       async function saveScriptDraft() {
         const draft = scriptDraft
@@ -584,7 +598,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
         }
         const next = await patch({ op: 'setServerLogic', logic: sanitizeLogic(draft) })
         setLogicDraft(prev => prev === draft ? cloneServerLogic(next.serverLogic) : prev)
-        setNotice(t('服务端逻辑已保存到当前存档'))
+        setNotice('服务端逻辑已保存到当前存档')
       }
       function saveLogicDraftSilently() {
         void saveLogicDraft({ silent: true }).catch(() => {})

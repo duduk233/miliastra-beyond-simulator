@@ -2,6 +2,7 @@
 
 import { SimulatorController } from './lib/controller.js'
 import { agentPlayArgs } from 'qxqy-studio/play/audio-policy'
+import { logicChangesSchema } from '../studio/logic-patch.js'
 import { listWorkspaceArchives, resolveWorkspaceRoot } from './lib/workspace.js'
 import { createPreviewClient } from './lib/preview.js'
 import manifest from './package.json' with { type: 'json' }
@@ -94,10 +95,11 @@ const tools = [
   },
   {
     name: 'qxqy_studio_patch',
-    description: '修改指定工程。op 必须包含 expectedRevision；冲突时先重新 get 再重算。控件索引用 setControlGuid（id、guid），支持服务端客户端控件容器、客户端控件及模板；修改后必须语义核对并更新 Lua 引用，完成后用 acknowledgeControlGuidChanges（changeIds）确认记录，禁止只改索引或盲目替换全部同值数字。',
+    description: '修改指定工程。op 必须包含 expectedRevision；冲突时先重新 get 再重算。服务端逻辑用 patchServerLogic 增量修改结构体、变量、存档、信号、实体规则和人数，setServerLogic 则整体替换。控件索引用 setControlGuid（id、guid），支持服务端客户端控件容器、客户端控件及模板；修改后必须语义核对并更新 Lua 引用，完成后用 acknowledgeControlGuidChanges（changeIds）确认记录，禁止只改索引或盲目替换全部同值数字。',
     inputSchema: objectSchema({
       ...handleProperty,
-      op: { type: 'object', description: 'studio.patch 操作对象，例如 {"op":"set","id":"...","key":"text","value":"...","expectedRevision":1}。', additionalProperties: true },
+      op: { type: 'object', description: '例如 {"op":"set","id":"...","key":"text","value":"...","expectedRevision":1} 或 {"op":"patchServerLogic","expectedRevision":1,"changes":{"playerCount":3}}。changes 仅用于 patchServerLogic，未传分区保留，数组整组替换。',
+        properties: { op: { type: 'string' }, expectedRevision: { type: 'integer' }, changes: logicChangesSchema }, additionalProperties: true },
     }, ['handle', 'op']),
   },
   {
@@ -109,7 +111,7 @@ const tools = [
         type: 'string',
         enum: ['start', 'device', 'fps', 'view', 'get', 'step', 'pointer', 'key', 'click', 'pause', 'resume', 'stop', 'serverGet', 'serverSet', 'serverSend', 'history', 'saveCase', 'runCase'],
       },
-      args: { type: 'object', description: '动作参数。pointer 使用 type/x/y；step 使用 dt（秒），省略时推进当前帧率的一帧；start/device 可传 fps:30|60（start 默认30，device省略则保留），fps 动作用 fps:30|60 原地切换；start/device 使用 canvasId 和可选 clockMode="manual"|"realtime"；device 省略模式时保留当前模式，start 省略时恢复 manual；pause/resume 不改变时钟模式；start/device 默认 muteAudio:true，传 false 才让浏览器出声；serverSet 使用 entityType/name/value。', additionalProperties: true },
+      args: { type: 'object', description: '动作参数。pointer 使用 type/x/y；step 使用 dt（秒），省略时推进当前帧率的一帧；start/device 可传 fps:30|60（start 默认30，device省略则保留），fps 动作用 fps:30|60 原地切换；start/device 使用 canvasId 和可选 clockMode="manual"|"realtime"；device 省略模式时保留当前模式，start 省略时恢复 manual；pause/resume 不改变时钟模式；start/device 默认 muteAudio:true，传 false 才让浏览器出声；start 可用 playerCount(1-16)，view 用 playerIndex 切换视角；serverSet 使用 entityType/name/value。', additionalProperties: true },
     }, ['handle', 'action']),
   },
   {

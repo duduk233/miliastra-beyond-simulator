@@ -99,6 +99,7 @@ test('built DSH play renderer exports every binding imported by the served play 
   const renderer = await import('../dist/play-renderer.js')
   const imports = html.match(/import\s*\{([^}]+)\}\s*from\s*['"]\/qxqy-simulator\/play-renderer\.js['"]/)[1]
   for (const name of imports.split(',').map(value => value.trim().split(/\s+as\s+/)[0])) {
-    assert.equal(typeof renderer[name], 'function', `missing play export: ${name}`)
+    if (name === 'MAX_PLAYERS') assert.equal(renderer[name], 16)
+    else assert.equal(typeof renderer[name], 'function', `missing play export: ${name}`)
   }
 })

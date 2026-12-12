@@ -17,7 +17,7 @@ The **[complete user guide (Chinese)](docs/user-guide.md)** covers [Harness setu
 | **Visual UI editing** | Create 11 client control types and adjust hierarchy, location, size, anchors, and properties. |
 | **Lua execution** | Manage multiple scripts, attach them to client controls or Client Control Templates, and debug input and animations. |
 | **Standalone playtests** | Use mouse, touch, or keyboard input; pause, step through execution, and inspect logs. |
-| **Device and multiplayer simulation** | Choose from five PC/mobile canvases and simulate 1–8 local players with perspective switching. |
+| **Device and multiplayer simulation** | Choose from five PC/mobile canvases and simulate 1–16 local players with perspective switching. |
 | **AI automated tests** | Edit projects, send input, capture screenshots, and record and replay test cases. |
 | **Seven-step workflow** | Progress through design, an HTML demo, TDD, art, Lua implementation, testing, and in-game validation. Design starts with a game card that aligns the intended feel, art, and writing style with you; a subagent reviews or blind-plays key outputs before you see them. |
 | **Saves and asset exchange** | Save complete JSON projects and import/export UI, Lua, and supported GIA content. |
@@ -112,6 +112,8 @@ A save contains **Server UI, Client Control Templates, and Lua scripts**. Start 
 4. Click **Playtest ↗**. Pause, step through execution, and check **Logs** to debug, or adjust the player count and switch perspectives. Hosts that block new windows use an embedded playtest; return with **Back to Editor**, **Close Playtest**, or Escape.
 
 ### 3. Let AI help you test
+
+With [WebMCP](web/README.md#webmcp), an agent can edit server logic in the current editor tab. For example: “Keep the existing rules, set the player count to four, and check Player 4’s starting variables.”
 
 After connecting through MCP or Harness, describe the actions and expected results:
 

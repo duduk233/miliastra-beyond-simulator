@@ -53,7 +53,7 @@ qxqy_studio_play { "action": "device", "args": { "canvasId": "pc-21-9" } }      
 
 用户也可以点击顶栏「试玩」。编辑器会先提交脚本草稿，优先打开独立试玩窗口；无法打开时在编辑器内试玩。试玩页顶栏可切换设备画布、人数和视角。工具启动的试玩默认关闭浏览器音效；用户可在试玩页打开，不要为了听声音反复 start。
 
-多人试玩（最多 8 人，每位玩家一份独立客户端；Lua `PlayerSelf` 相对当前客户端）：
+多人试玩（最多 16 人，每位玩家一份独立客户端；Lua `PlayerSelf` 相对当前客户端）：
 
 ```
 qxqy_studio_play { "action": "start", "args": { "playerCount": 2 } }     ← 指定人数启动
@@ -139,15 +139,25 @@ qxqy_studio_play { "action": "serverGet", "args": { "entityType": "PlayerSelf", 
 qxqy_studio_play { "action": "serverSend", "args": { "target": "PlayerSelf", "name": "Battle_OnReward", "params": [1] } }
 ```
 
-`entityType` 可以是 Lua 的 `Level` / `PlayerSelf` / `AvatarSelf`，或模拟器座位 `Player1`–`Player8` / `Avatar1`–`Avatar8`。未定义变量的 Lua Get 返回 `nil`（模拟器策略）。`serverSend.target` 可以是 `PlayerSelf`（当前视角玩家）、`Player1`–`Player8` 或 `AllPlayers`。
+`entityType` 可以是 Lua 的 `Level` / `PlayerSelf` / `AvatarSelf`，或模拟器座位 `Player1`–`Player16` / `Avatar1`–`Avatar16`。未定义变量的 Lua Get 返回 `nil`（模拟器策略）。`serverSend.target` 可以是 `PlayerSelf`（当前视角玩家）、`Player1`–`Player16` 或 `AllPlayers`。
 
-要定义实体创建时初始化或随客户端信号自动执行的服务端逻辑，可让用户在编辑器“服务端逻辑”页配置，或用 `qxqy_studio_patch` 的 `setServerLogic`。它是模拟器存档格式，不是官方节点图；完整契约见 `server/README.md`。信号规则按信号名监听，顺序执行设置变量和向玩家发客户端脚本信号：
+配置服务端逻辑时先 `qxqy_studio_get`，读取 `version` 和 `serverLogic`。优先用 `qxqy_studio_patch`，例如 `{"op":{"op":"patchServerLogic","expectedRevision":3,"changes":{"playerCount":4,"variables":{"saveSlot":2}}}}`。传实际版本，冲突后重新读取。`changes` 只改指定字段，`variables` 里也可只传要改的分区；数组整组替换，追加时保留原有条目，改名时同步提交相关引用。`projectId` 由工程管理。`setServerLogic` 则整体替换 `logic`。配置后回读、开局检查、显式保存。完整契约见 `server/README.md`。
+
+「高级数据管理」把基础结构体放到 `variables.structs`，局内存档结构体放到 `variables.saveStructs`。自定义变量组件的 `variables.defs` 用 `entityType: "Level"` 或 `"PlayerSelf"`，结构体按名字引用。「局内存档管理」示例：`{"saveStructs":[{"name":"Wallet","fields":[{"name":"Gold","type":"Int","default":0}]}],"activeTemplateIndex":1,"saveSlot":1,"saveTemplates":[{"index":1,"name":"进度","entries":[{"index":1,"struct":"Wallet","maxRows":1}]}]}`。首次启用时由 Studio 分配 `projectId`，生成玩家结构体列表 `1_chip_1`。`maxRows` 和列表字段 `maxLength` 范围均为 1–1000。
+
+「信号定义」用 `serverLogic.signalSchemas` 声明 `[{"name":"SetGold","params":[{"name":"Amount","type":"Int"}]}]`，在节点图下拉选择信号名，动作使用 `{"fromSignalParam":"Amount"}`。Lua 收发仍按参数顺序，所有启用的同名监听均响应。挂载实体 `entityType` 为 `Level`（一次）、`PlayerSelf`（每位参局玩家各一次）或 `PlayerN`（指定座位参局时一次）。`serverLogic.playerCount` 设置默认试玩人数 1–16。字典变量的 `setCustomVariable` 和 `fromVariable` 可指定 `key` 操作单项。
+
+「服务端节点图」用 `{"kind":"modifyStruct","entityType":"PlayerSelf","name":"1_chip_1","index":0,"field":"Gold","value":{"fromSignalParam":0}}` 改首项金币，不触发变化事件。`setCustomVariable` 默认触发变化事件，可用 `notify:false` 关闭。`customVariableChanged` 事件监听指定实体和变量名；值来源 `{"fromVariable":{"entityType":"PlayerSelf","name":"1_chip_1","index":0,"field":"Gold"}}` 可读首项。正常停止时按工程、试玩槽和玩家座位保存；重开先读档，再执行创建规则。不要用创建规则覆盖进度。
+
+要拼装并替换首行，可用 `{"kind":"setCustomVariable","entityType":"PlayerSelf","name":"1_chip_1","index":0,"value":{"makeStruct":{"Gold":{"fromSignalParam":0}}}}`，未接入的成员使用结构体默认值。列表序号和信号参数序号从 0 开始，Lua 列表从 1 开始。
+
+信号规则按信号名监听，顺序执行设置变量和向玩家发客户端脚本信号：
 
 ```json
 {
-  "op": "setServerLogic",
+  "op": "patchServerLogic",
   "expectedRevision": 1,
-  "logic": {
+  "changes": {
     "rules": [{
       "id": "earn-gold",
       "signalName": "EarnGold",
@@ -161,9 +171,9 @@ qxqy_studio_play { "action": "serverSend", "args": { "target": "PlayerSelf", "na
 }
 ```
 
-`{ "fromSignalParam": 0 }` 引用监听信号的第一个参数（从 0 开始）；用在回传参数时会保留原信号参数类型。动作可写 `Level` / `PlayerSelf` / `Player1`–`Player8`；`sendClientScriptSignal.target` 为 `PlayerSelf`（发信号者）、`Player1`–`Player8` 或 `AllPlayers`。Lua 侧 `PlayerSelf` 始终相对当前客户端。
+`{ "fromSignalParam": 0 }` 引用监听信号的第一个参数（从 0 开始）；用在回传参数时会保留原信号参数类型。动作可写 `Level` / `PlayerSelf` / `Player1`–`Player16`；`sendClientScriptSignal.target` 为 `PlayerSelf`（监听所属玩家，关卡监听时是信号来源玩家）、`Player1`–`Player16` 或 `AllPlayers`。Lua 侧 `PlayerSelf` 始终相对当前客户端。
 
-初始化规则使用 `{ "event": "entityCreated", "entityType": "PlayerSelf", "actions": [{ "kind": "setCustomVariable", "entityType": "PlayerSelf", "name": "Gold", "value": 10 }] }`，无需信号名。创建实体可选 `Level` / `PlayerSelf` / `Player1`–`Player8`，仅支持字面量设置变量；`PlayerSelf` 对每位参与玩家分别初始化，`Level` 一次。初始化发生在客户端 Lua 启动前，每次重建试玩重新执行，切换视角不重复。
+初始化规则使用 `{ "event": "entityCreated", "entityType": "PlayerSelf", "actions": [{ "kind": "setCustomVariable", "entityType": "PlayerSelf", "name": "Gold", "value": 10 }] }`，无需信号名。挂载实体可选 `Level` / `PlayerSelf` / `Player1`–`Player16`，值可取字面量或读取已声明变量；`PlayerSelf` 对每位参与玩家分别初始化，`Level` 一次。初始化发生在客户端 Lua 启动前，每次重建试玩重新执行，切换视角不重复。
 
 `logic.enabled: false` 可停用整份自动逻辑，`rules[].enabled: false` 可停用单条规则；默认均启用。配置保留并随 JSON 存档保存，下次试玩生效，不影响工具手动读写变量和发送信号。开关契约见 `server/README.md`「使用与停用」。
 
@@ -181,7 +191,7 @@ qxqy_studio_play { "action": "serverSend", "args": { "target": "PlayerSelf", "na
 | `qxqy_studio_load` | 从会话工作区列出/拉取存档 | 不传 `path` 列出；传相对路径加载 |
 | `qxqy_studio_play` | 试玩控制，参数 `{ "action": "...", "args": {} }` | 见下 |
 
-play 动作：`start`（重建运行时；可带 `canvasId` 指定设备画布、`playerCount` 指定 1–8 人）、`device`（按 `args.canvasId` 切换设备画布并重建运行时）、`view`（按 `args.playerIndex` 切换当前玩家视角，不重建运行时）、`get`、`step`（`dt` 秒）、`pointer`（`type` = move/down/up/click，click = down+up；`x`/`y` 为当前画布像素）、`key`（按脚本注册监听的键名）、`click`（按控件名直接触发）、`pause`/`resume`、`stop`、`serverGet`/`serverSet`/`serverSend`、`history`/`saveCase`/`runCase`（可带 `canvasId` 钉住用例设备，可带 `playerCount`）。未 start 时 `pointer` / `key` / `click` 都会报 `play session has not started`。
+play 动作：`start`（重建运行时；可带 `canvasId` 指定设备画布、`playerCount` 指定 1–16 人）、`device`（按 `args.canvasId` 切换设备画布并重建运行时）、`view`（按 `args.playerIndex` 切换当前玩家视角，不重建运行时）、`get`、`step`（`dt` 秒）、`pointer`（`type` = move/down/up/click，click = down+up；`x`/`y` 为当前画布像素）、`key`（按脚本注册监听的键名）、`click`（按控件名直接触发）、`pause`/`resume`、`stop`、`serverGet`/`serverSet`/`serverSend`、`history`/`saveCase`/`runCase`（可带 `canvasId` 钉住用例设备，可带 `playerCount`）。未 start 时 `pointer` / `key` / `click` 都会报 `play session has not started`。
 
 常用 patch op：`select`（id）、`pick`（x/y 命中）、`setCanvas`（canvasId）、`addScript` / `updateScript` / `removeScript`（脚本由存档统一管理；服务端容器会被拒绝）、`setServerLogic`（规则定义）、`newAsset`（assetType）、`addTemplate`、`add`（parentId/kind/name）、`reparent`、`moveSibling`（direction=up/down）、`remove`、`set`（id/key/value）、`setControlGuid`（id/guid，改当前资产的控件索引，含服务端容器）、`acknowledgeControlGuidChanges`（changeIds，核验 Lua 同步后清理指定变更记录）、`replace`（project）。数据写操作必须带 `expectedRevision`。
 

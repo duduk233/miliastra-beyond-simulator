@@ -1,6 +1,6 @@
 # simulator/server
 
-单进程薄服务端：关卡、最多 8 个玩家座位及其角色的自定义变量，以及客户端↔服务端信号队列。支持存档内的轻量 `serverLogic` 规则：实体创建时初始化变量，或监听客户端信号后设置变量、向当前玩家 / 指定座位 / 全部玩家发送客户端脚本信号。**不执行官方节点图。**
+单进程薄服务端：关卡、最多 16 个玩家座位及其角色的自定义变量，以及客户端↔服务端信号队列。编辑器的服务端节点图将事件、取值和执行节点保存为 `serverLogic`。运行范围为下文列出的变量、结构体和信号操作，不导入或执行官方节点图文件。
 
 ```sh
 cd simulator/server
@@ -10,10 +10,10 @@ npm test
 ## 已文档契约
 
 - Lua `Enum.CustomVariableEntityType` 仍只有 `Level` / `PlayerSelf` / `AvatarSelf`。`PlayerSelf` / `AvatarSelf` 相对**发出 Get/Set/信号的那位客户端**。
-- 模拟器额外提供固定座位 `Player1`–`Player8` 与 `Avatar1`–`Avatar8`，供工具、服务端逻辑和快照区分玩家。
+- 模拟器额外提供固定座位 `Player1`–`Player16` 与 `Avatar1`–`Avatar16`，供工具、服务端逻辑和快照区分玩家。
 - 变量按名索引，同一实体槽上不可重名。
 - `设置自定义变量` 即使新值等于旧值也会触发变化事件；`是否触发事件=否` 时不通知。
-- 整数合法范围 `-2147483647 ~ 2147483647`；越界保留上一次合法值。
+- 运行时整数合法范围 `-2147483648 ~ 2147483647`。模拟器对声明变量做合法性校验，拒绝非法写入。
 - 客户端 `ServerSignal:SendSignal` 参数按添加顺序入队；`RegisterServerSignalHandler` 收到的 `params` 是值数组。
 - 联机下服务器发信号最低延迟 100ms（官方）。配置里出现非信号/变量节点时加载失败。
 
@@ -25,7 +25,7 @@ npm test
 | 单人信号延迟 | 默认 0；`onlineLatencyMs > 0` 时服务端→客户端按该毫秒延迟投递 | 官方只写了联机 100ms |
 | 容器从 Lua Get | 每次推一张新表（值拷贝） | 节点图引用语义未在 Lua API 证实 |
 | 未声明类型的 `setVar` | 按值推断并允许动态创建 | 节点图允许 `设置自定义变量` 动态建变量 |
-| 试玩人数 | `playerCount` 1–8；每位玩家一份独立 Lua Runtime | 官方是多客户端连同一关卡；模拟器在同一进程内并列 |
+| 试玩人数 | `playerCount` 1–16；每位玩家一份独立 Lua Runtime | 官方是多客户端连同一关卡；模拟器在同一进程内并列 |
 | `PlayerSelf` | 绑定到发信号/读变量的那位玩家座位 | 与官方「玩家自身」一致，不是全局单槽 |
 
 试玩层通过 `attachRuntime(runtime, { playerIndex })` 或 `attachRuntimes(list)` 接到 `lua-runtime`，不要在本目录实现 Lua 绑定。服务端日志只存在 `server.snapshot().logs` / 试玩快照的 `serverLogs`，不会写入客户端脚本 `print`/`printerr` 通道。
@@ -36,17 +36,111 @@ npm test
 
 全局自定义变量 `Int` 按组件自身的范围校验。信号里的大整数超出该范围时，写入保留上一次合法值。Studio 的 `test/autotest.test.mjs` 覆盖信号转发、超限写入、快照和回放，属于模拟器观测。
 
+## 增量配置
+
+MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRevision":3,"changes":{"playerCount":4,"variables":{"saveSlot":2}}}`。先用 `qxqy_studio_get` 读取当前 `version` 和 `serverLogic`，把 `version` 传给 `expectedRevision`。Web 编辑器的 [WebMCP](../web/README.md#webmcp) 接受相同的 `expectedRevision` 和 `changes`。
+
+- `changes` 可包含 `enabled`、`playerCount`、`signalSchemas`、`rules` 和 `variables`。`variables` 内可单独修改 `structs`、`saveStructs`、`defs`、`saveTemplates`、`activeTemplateIndex` 或 `saveSlot`。`projectId` 由工程管理。局内存档变量根据模板生成，不填入 `defs`。
+- 未传字段保留。数组整组替换，例如添加监听规则时，先把新规则追加到已有 `rules`，再提交完整数组。改名或调序时，同一次提交相关定义和引用。各分区合并后统一校验，失败时整次不生效。冲突后重新读取并计算修改。
+- `setServerLogic` 仍用于整体替换。两种操作都修改当前工程，显式保存完整 JSON 后才写入磁盘。试玩中的 `serverSet` 仅修改本局变量值。
+
+## 信号定义
+
+在「服务端逻辑 → 信号定义」创建信号，按顺序添加参数名和类型。在「服务端节点图」的「监听信号」和「发送客户端脚本信号」节点中，从下拉框选择信号名，节点会显示对应参数。下面的配置让关卡监听 `Pay`，按名称取金额并向来源玩家回传 `Paid`：
+
+```json
+{
+  "playerCount": 3,
+  "signalSchemas": [
+    { "name": "Pay", "params": [{ "name": "Amount", "type": "Int" }] },
+    { "name": "Paid", "params": [{ "name": "Total", "type": "Int" }] }
+  ],
+  "rules": [{ "entityType": "Level", "signalName": "Pay", "actions": [
+    { "kind": "sendClientScriptSignal", "target": "PlayerSelf", "signalName": "Paid",
+      "params": [{ "fromSignalParam": "Amount" }] }
+  ] }]
+}
+```
+
+- `serverLogic.signalSchemas` 支持客户端 `Enum.ParamType` 的九种单值及对应列表。按名称匹配定义，先校验参数数量、类型和值。无效入站信号只记错误，不触发动作；无效出站信号不会投递。旧工程未声明的信号仍可按从 0 开始的参数序号取值。
+- 编辑器内改名会同步更新节点引用，移动参数时同步重排发送节点。Lua 收发按参数顺序，修改信号时也要核对 Lua 源码。
+- [千星沙箱《信号》](https://act.mihoyo.com/ys/ugc/tutorial/detail/mhlaj0r9bldi)说明发送和接收都是全局的。模拟器将 Lua `ServerSignal:SendSignal()` 记为一次入站，按规则顺序触发所有启用的同名监听，不按发信座位过滤。
+- `entityType` 是监听节点的挂载实体。`Level` 执行一次，动作中的 `PlayerSelf` 指信号来源玩家，旧工程未填挂载实体也按此处理。`PlayerSelf` 挂载在每位参局玩家上，按座位号各执行一次；`PlayerN` 只在该座位参局时执行一次。后两者的动作中 `PlayerSelf` 指该监听所属玩家。
+- `serverLogic.playerCount` 是工程默认试玩人数（1–16，未配置为 1）。显式试玩人数和回放用例人数优先；减员保留高座位的规则和存档。
+
+## 自定义变量和局内存档
+
+「高级数据管理」定义基础结构体和局内存档结构体；「自定义变量组件」定义关卡与玩家的常规变量；「局内存档管理」为每条存档数据选择结构体和长度。启用模板后，「自定义变量组件 → 玩家实体」左栏先显示局内存档变量，再显示常规变量。「服务端节点图」使用这些变量。以上配置与工具操作共用同一份工程数据。
+
+以下是可直接作为 `logic` 提交的完整示例。`setServerLogic` 整体替换配置，修改已有工程时先读取原来的规则和变量。
+
+```json
+{
+  "variables": {
+    "version": 1,
+    "structs": [{ "name": "RoundInfo", "fields": [{ "name": "Number", "type": "Int", "default": 1 }] }],
+    "defs": [
+      { "entityType": "Level", "name": "Round", "type": "Int", "default": 1 },
+      { "entityType": "Level", "name": "Details", "type": "Struct", "struct": "RoundInfo" },
+      { "entityType": "PlayerSelf", "name": "Ready", "type": "Bool", "default": false }
+    ],
+    "saveStructs": [{
+      "name": "Wallet",
+      "fields": [
+        { "name": "Gold", "type": "Int", "default": 0 },
+        { "name": "Items", "type": "IntList", "default": [], "maxLength": 20 }
+      ]
+    }],
+    "activeTemplateIndex": 1,
+    "saveSlot": 1,
+    "saveTemplates": [{
+      "index": 1, "name": "玩家进度",
+      "entries": [{ "index": 1, "struct": "Wallet", "maxRows": 2 }]
+    }]
+  },
+  "rules": [{
+    "signalName": "SetGold",
+    "actions": [{
+      "kind": "modifyStruct", "entityType": "PlayerSelf", "name": "1_chip_1",
+      "index": 0, "field": "Gold", "value": { "fromSignalParam": 0 }
+    }]
+  }]
+}
+```
+
+玩家发出 `SetGold(42)` 后，只有该玩家第 1 行的 `Gold` 变成 42。节点图的列表序号 `index` 和信号参数序号都从 0 开始。Lua 读取：`game.GetGlobalCustomVariableValue(Enum.CustomVariableEntityType.PlayerSelf, "1_chip_1")[1].Gold`。不要在「实体创建时」无条件重写已恢复的进度。
+
+### 声明校验
+
+- `Level` 全局一份；`PlayerSelf` 为各参与座位独立创建。不同作用域可同名，同一实体最多 500 个变量。普通变量每局重置；未声明名称仍支持旧版动态写入。
+- 10 个单值类型 `Int`、`Float`、`Bool`、`String`、`Vector3`、`Entity`、`Guid`、`PrefabId`、`ConfigId`、`Faction`，各自的 `List`，以及 `Struct`、`StructList`、`Dict`。`Int` 按有符号 32 位校验，`Float` 检查有限值和单精度范围，保留输入精度。字符串按 UTF-8 最多 1000 字节，列表最多 1000 项。
+- `structs` 和 `saveStructs` 分别管理基础结构体、局内存档结构体，两类合计最多 999 个，名称全局唯一，每个 1–50 个成员。变量、嵌套成员和字典的结构体值通过 `struct` 引用基础结构体；存档条目只引用局内存档结构体。多个引用共享声明，运行值互相独立。旧写法的内联 `fields` 仍可导入。缺失字段补声明默认值，运行时写入未知字段会报错。
+- 字典例：`{"entityType":"Level","name":"Rates","type":"Dict","keyType":"Int","valueType":"Float","default":{"7":1}}`。Lua 按声明读取整数键和浮点值，容器按值拷贝。节点图可用 `{"fromVariable":{"entityType":"Level","name":"Rates","key":"7"}}` 读一个值，用 `{"kind":"setCustomVariable","entityType":"Level","name":"Rates","key":"7","value":1.5}` 增改一项。省略 `key` 表示整张字典。字典仅用于常规变量和基础结构体，值不得嵌套字典。
+- 编辑时校验声明和常量；执行时校验信号参数和手动写入。失败保留旧值，不派发变化事件。信号触发的错误见服务端日志。类型表、字段校验和空间估算见 [variables.js](variables.js)。
+
+### 试玩读写
+
+- 可配置 10 个模板，`activeTemplateIndex` 为 0 时关闭。第 1 个模板第 2 项的固定变量名为 `1_chip_2`。每项是局内存档结构体列表。长度 `maxRows` 是配置行数（1–1000），成员数量是每行字段数（1–50），数据量是整条列表的满载估算字节数。字段只接受上述单值及列表中的 18 类（排除 `Entity`、`EntityList`），列表字段的 `maxLength` 为 1–1000。
+- 首次无档按 `maxRows` 填满独立默认行。正常停止或重开时，按条目 `maxRows` 和成员 `maxLength` 分别保留前 N 项，已保存的空列表和短列表按原长度恢复。每关 10000 字节采用模拟器估算：按字段宽度、实际列表长度和 UTF-8 字符串计算，配置时校验初值，运行时校验截断后的数据。满载估算只供参考。
+- 关卡工程 v4 只保存定义、规则和首次启用时分配的 `projectId`。同一 `projectId`、试玩槽 `saveSlot`（1–50）和座位复用进度；复制含相同 ID 的工程也会共享试玩进度。不同座位互不覆盖。宿主写入工作区 `.qxqy/profiles/<projectId>/<saveSlot>/player-saves.json`；直接使用 `createStudio` 时进度仅保存在该实例内。
+- 「对比模板」选择原模板后，按条目序号检查当前模板。模拟器读档也按条目序号匹配：切换到兼容模板时生成新的变量名并保留已有值，新增条目或成员补默认值。删除旧条目或成员、改结构体名或类型、缩短容量等不兼容变更会记录警告并回到默认进度。改结构前可切换试玩槽。比较及截断规则见 [player-saves.js](player-saves.js)。
+- 录制的回放用例可携带 `initialPlayerSaves`，在实体创建规则之前恢复。无此字段的回放以默认进度开始，回放结果不写回试玩档。
+
 ## 可执行服务端逻辑
 
 `serverLogic` 是模拟器存档格式，不是官方节点图格式。每条规则按触发事件顺序执行 `actions`：
 
-- **监听客户端信号**：以 `signalName` 监听；省略 `event` 或设为 `"signal"` 均表示信号规则，旧存档无需迁移。
-- **实体创建时**：设置 `event: "entityCreated"` 和 `entityType`，不需要 `signalName`。实体可选 `Level`、`PlayerSelf` 或 `Player1`–`Player8`；仅支持用字面量执行 `setCustomVariable`，不支持引用信号参数或发送客户端脚本信号。
+- **监听信号**：以 `signalName` 监听，`entityType` 指定挂载实体。省略 `event` 或设为 `"signal"` 均表示信号规则，见[信号定义](#信号定义)。
+- **实体创建时**：设置 `event: "entityCreated"` 和 `entityType`。实体可选 `Level`、`PlayerSelf` 或 `Player1`–`Player16`。可使用字面量或读取已有变量，不引用信号参数或发送客户端脚本信号。
+- **自定义变量变化时**：`{"event":"customVariableChanged","entityType":"PlayerSelf","name":"Score","actions":[...]}`。只匹配变量所属实体。标量可以用 `{"fromEvent":"before"}` 和 `{"fromEvent":"after"}` 读取变化前后的值；容器要重新查询变量。
 
-两种动作：
+动作与输入连线：
 
-- `setCustomVariable`：可写 `Level`、`PlayerSelf`（发信号或刚创建的玩家）或固定座位 `Player1`–`Player8`。
-- `sendClientScriptSignal`：`target` 为 `PlayerSelf`（发信号者）、`Player1`–`Player8` 或 `AllPlayers`（本局全部试玩玩家）。
+- `setCustomVariable`：写入整个变量，默认触发变化事件；`notify: false` 关闭通知。兼容旧版单字段写入 `row: 1, field: "Gold"`，其中 `row` 从 1 开始，编辑器显示为序号 0。
+- `makeStruct`：「拼装结构体」按写入目标的结构体类型接收各成员的值，未连接的成员取声明默认值。例如 `{"kind":"setCustomVariable","entityType":"PlayerSelf","name":"1_chip_1","index":0,"value":{"makeStruct":{"Gold":{"fromSignalParam":0}}}}` 替换首行，`Items` 会恢复默认值。写单个结构体变量时省略 `index`。只想改金币并保留背包时用下面的「修改结构体」。
+- `modifyStruct`：直接修改结构体成员，不触发变量变化事件。目标为结构体列表时指定 `index`，直接修改单个结构体时省略 `index`。
+- `{"fromVariable":{"entityType":"PlayerSelf","name":"1_chip_1","index":0,"field":"Gold"}}` 用于值或信号参数，对应「获取自定义变量 → 获取列表对应值 → 拆分结构体」。省略 `index`、`field` 可读整个变量。
+- `sendClientScriptSignal`：`target` 为 `PlayerSelf`（当前玩家，关卡监听时为信号来源玩家）、`Player1`–`Player16` 或 `AllPlayers`（本局全部试玩玩家）。
 
 动作的 `value` 或 `params` 中，`{ "fromSignalParam": 0 }` 表示引用监听信号的第一个参数（从 0 开始）；用于转发时会保留原始参数类型。
 
@@ -60,7 +154,7 @@ npm test
 
 ### 实体创建时初始化（模拟器策略）
 
-在编辑器「服务端逻辑」点击「＋ 实体创建时」，选择创建实体，再添加变量名和值。也可用 `setServerLogic` 写入：
+在编辑器「服务端逻辑 → 服务端节点图」点击「＋ 实体创建时」，选择挂载实体，再添加变量名和值。也可用 `setServerLogic` 写入：
 
 ```json
 {

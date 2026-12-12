@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { normalizeScriptSync } from './script-sync-config.js'
+import { mergeLogicChanges } from './logic-patch.js'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { applyPatch, createProject, snapshotProject } from './ui/project.js'
@@ -213,6 +214,15 @@ function resolveWorkspaceFile(relOrAbs, cwd = process.cwd()) {
   throw new Error('script file not found: ' + relOrAbs)
 }
 
+function projectLogic(raw, previous) {
+  const logic = normalizeServerLogic(raw)
+  const vars = logic.variables
+  if (vars && !vars.projectId && (vars.activeTemplateIndex || previous?.variables?.projectId)) {
+    vars.projectId = previous?.variables?.projectId || randomUUID()
+  }
+  return logic
+}
+
 export function createStudio(seed, options = {}) {
   if (seed?.format === SAVE_FORMAT) assertSaveVersion(seed.version)
   let migrationWarnings = []
@@ -267,11 +277,13 @@ export function createStudio(seed, options = {}) {
     return { ...entry, guid, id: String(guid) }
   }
   absorbScripts(seedScriptList(seed))
-  let serverLogic = normalizeServerLogic(seed?.serverLogic)
+  let serverLogic = projectLogic(seed?.serverLogic)
   let play = null
+  const localSaves = new Map()
   // 试玩侧设备画布：显式指定后粘性生效（隐式重启沿用），playStop 后回到跟随编辑器画布。
   let playCanvasId = ''
-  let playPlayerCount = 1
+  // 试玩人数同理：试玩页临时改人数或回放显式指定后粘性生效，否则跟随工程设定。
+  let playPlayerCount = null
   let playViewPlayerIndex = 1
 
   function normalizePlayCanvasId(raw) {
@@ -467,7 +479,7 @@ export function createStudio(seed, options = {}) {
     snap.save = saveDescriptor()
     snap.scripts = describeScripts()
     snap.mountTargets = mountTargetRows()
-    snap.serverLogic = serverLogic
+    snap.serverLogic = toJson(serverLogic)
     snap.migrationWarnings = [...migrationWarnings]
     snap.controlGuidChanges = toJson(controlGuidChanges)
     if (activeAssetType === CLIENT_ASSET) {
@@ -630,9 +642,11 @@ export function createStudio(seed, options = {}) {
     }
     if (op.op === 'setControlGuid') return setControlGuid(op)
     if (op.op === 'acknowledgeControlGuidChanges') return acknowledgeControlGuidChanges(op)
-    if (op.op === 'setServerLogic') {
+    if (op.op === 'setServerLogic' || op.op === 'patchServerLogic') {
+      const partial = op.op === 'patchServerLogic'
+      if (partial && !Number.isInteger(op.expectedRevision)) throw new Error('expectedRevision is required')
       const project = checkRevision(op)
-      serverLogic = normalizeServerLogic(op.logic)
+      serverLogic = projectLogic(partial ? mergeLogicChanges(serverLogic, op.changes) : op.logic, serverLogic)
       project.version += 1
       return get()
     }
@@ -1016,17 +1030,34 @@ export function createStudio(seed, options = {}) {
     return source
   }
 
+  function playExportSaves() {
+    return play?.saveKey ? play.server.exportSaves() : null
+  }
+
+  function finishPlay() {
+    if (!play) return
+    const saves = playExportSaves()
+    if (saves) localSaves.set(play.saveKey, { ...localSaves.get(play.saveKey), ...saves })
+    stopPlay(play)
+    play = null
+  }
+
   function playStart(options = {}) {
     const requested = normalizePlayCanvasId(options.canvasId)
     if (requested) playCanvasId = requested
     if (options.playerCount !== undefined && options.playerCount !== null && options.playerCount !== '') {
       playPlayerCount = normalizePlayerCount(options.playerCount)
-      if (playViewPlayerIndex > playPlayerCount) playViewPlayerIndex = 1
     }
+    // 无显式人数（试玩页临时改人数/回放）时用工程设定；未配置仍按 1 人兼容。
+    const playerCount = playPlayerCount ?? normalizePlayerCount(serverLogic.playerCount)
+    if (playViewPlayerIndex > playerCount) playViewPlayerIndex = 1
     if (options.viewPlayerIndex !== undefined && options.viewPlayerIndex !== null && options.viewPlayerIndex !== '') {
-      playViewPlayerIndex = normalizePlayerIndex(options.viewPlayerIndex, playPlayerCount)
+      playViewPlayerIndex = normalizePlayerIndex(options.viewPlayerIndex, playerCount)
     }
-    if (play) stopPlay(play)
+    finishPlay()
+    const vars = serverLogic.variables
+    const saveKey = !options.replay && vars?.activeTemplateIndex ? `${vars.projectId}:${vars.saveSlot}` : ''
+    const playerSaves = options.playerSaves ?? localSaves.get(saveKey)
     const resolvedScripts = scripts.map((script) => {
       try {
         return {
@@ -1051,13 +1082,14 @@ export function createStudio(seed, options = {}) {
       scripts: resolvedScripts,
       sceneScripts: byAsset('server'),
       templateScripts: byAsset('client'),
-      serverConfig: { logic: serverLogic },
+      serverConfig: { logic: serverLogic, playerSaves },
       canvasId: playCanvasId,
-      playerCount: playPlayerCount,
+      playerCount,
       viewPlayerIndex: playViewPlayerIndex,
       language: options.language || '',
       keyHintDevice: options.keyHintDevice ?? projects.server.keyHintDevice ?? 'auto',
     })
+    play.saveKey = saveKey
     return playGet(options)
   }
 
@@ -1103,10 +1135,9 @@ export function createStudio(seed, options = {}) {
   }
 
   function playStop() {
-    if (play) stopPlay(play)
-    play = null
+    finishPlay()
     playCanvasId = ''
-    playPlayerCount = 1
+    playPlayerCount = null
     playViewPlayerIndex = 1
     return toJson({ running: false, tree: [], logs: [], serverLogs: [], serverVars: [] })
   }
@@ -1181,7 +1212,7 @@ export function createStudio(seed, options = {}) {
     const snap = playGet()
     return toJson({
       events: snap.history || [],
-      case: caseFromHistory(snap.history || [], { playerCount: snap.playerCount || 1 }),
+      case: caseFromHistory(snap.history || [], { playerCount: snap.playerCount || 1, initialPlayerSaves: play?.initialPlayerSaves }),
     })
   }
 
@@ -1191,6 +1222,7 @@ export function createStudio(seed, options = {}) {
       name: raw.name || '',
       dt: raw.dt,
       playerCount: raw.playerCount || snap.playerCount || 1,
+      initialPlayerSaves: raw.initialPlayerSaves ?? play?.initialPlayerSaves,
       events: raw.events || snap.history || [],
       asserts: raw.asserts || [],
     })
@@ -1199,7 +1231,7 @@ export function createStudio(seed, options = {}) {
 
   function playRunCase(rawCase, options = {}) {
     const spec = normalizeCase(rawCase)
-    playStart({ ...options, playerCount: options.playerCount || spec.playerCount || 1 })
+    playStart({ ...options, playerCount: options.playerCount || spec.playerCount || 1, replay: true, playerSaves: spec.initialPlayerSaves })
     const session = requirePlay()
     session.recording = false
     try {
@@ -1242,6 +1274,7 @@ export function createStudio(seed, options = {}) {
     playStep,
     playRun,
     playStop,
+    playExportSaves,
     playKey,
     playClick,
     playPointer,

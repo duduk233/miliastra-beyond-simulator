@@ -41,13 +41,26 @@ beyond-simulator-web --workspace /absolute/path/to/workspace --open
 
 浏览器拒绝试玩新标签页时自动回退到全屏内嵌试玩。仅 `/editor/play` 允许同源嵌入，其他页面禁止被 frame 嵌入。关闭与焦点处理见 [共用编辑器](../editor-ui/README.md#试玩窗口与内嵌兜底)。
 
-`/editor` 与 Harness 共用编辑界面，包括控件树、属性、五档设备画布、Lua 脚本、服务端变量/信号、导入导出和试玩。点击顶栏「保存」，输入工作区内相对路径，将三类资产写为完整存档 JSON。试玩或普通编辑不会自动写盘。
+`/editor` 与 Harness 共用编辑界面，包括控件树、属性、五档设备画布、Lua 脚本、服务端变量/信号、导入导出和试玩。点击顶栏「保存」，输入工作区内相对路径，将三类资产和服务端逻辑写为完整存档 JSON。试玩和普通编辑不会自动改写工程文件。启用[局内存档](../server/README.md#试玩读写)后，正常停止或重开试玩会将玩家进度另存到工作区的 `.qxqy/profiles/`。
 
 会话 ID 保存在浏览器标签页的 `sessionStorage`；刷新会保留进程内编辑与 Worker 状态。不同 ID 的会话相互独立；浏览器“复制标签页”可能复制 sessionStorage，从而共享会话。
 
 宿主默认保留 8 个热会话，超出后将最近最少使用的闲置工程压缩保留在内存，再次请求时恢复。未保存内容、revision、选中项、文件哈希与待确认的同步计划一起保留；教学副本也参与回收。进行中的请求与试玩 Worker 不被挤掉，可暂时超出热会话预算。连续 15 分钟无请求的 Worker 会被停止（每分钟检查），工程仍保留；试玩页的帧请求会续期；页面隐藏时停止发帧、改由 Worker 在后台推进，同时每分钟发一次心跳续期，避免后台试玩被闲置清理。宿主参数 `maxSessions`、`sessionIdleMs` 分别调整热会话预算和闲置超时。
 
 服务重启会丢失未保存编辑。保存按钮先提交脚本与逻辑草稿，再按[共享保存契约](../studio/README.md#存档保存与导入)检查版本与磁盘冲突；冲突时重新加载或另存。成功导入解除旧文件关联，下次保存需填写新路径；普通保存与脚本同步保存可混用。
+
+## WebMCP
+
+支持 [WebMCP](https://developer.chrome.com/docs/ai/webmcp) 的浏览器和 AI 连接器可以直接配置 `/editor` 当前标签页。在本机使用 `localhost` 或 `127.0.0.1`；远程使用 HTTPS。浏览器需提供 `document.modelContext` 或兼容的 `navigator.modelContext`。只读预览 `/` 不注册编辑工具。
+
+| 工具 | 参数与结果 |
+|---|---|
+| `qxqy_server_logic_get` | `{}`，读取已提交的 `serverLogic`、`version`、`storage` 和 `hasDraft`。 |
+| `qxqy_server_logic_patch` | 例如 `{"expectedRevision":3,"changes":{"playerCount":4}}`。传实际版本，返回更新后的配置与版本，页面同步刷新。可改分区见[增量配置](../server/README.md#增量配置)。 |
+| `qxqy_server_logic_test` | `{"expectedRevision":4}`，默认进度独立开局，返回人数、服务端变量、信号与日志。不读写玩家进度，不替换当前试玩。 |
+| `qxqy_project_save` | `{"expectedRevision":4,"path":"game.save.json"}`，保存本页完整工程。省略路径写回原文件，新工程需要工作区相对路径。 |
+
+若 `hasDraft` 为真，先在页面提交 Lua 或服务端逻辑草稿。工具返回 `error` 时先处理错误；版本冲突时重新读取。WebMCP 只访问本页会话，无需 MCP 工程句柄。独立 [MCP](../mcp/README.md#配置服务端逻辑) 保存后，要在编辑页重新载入磁盘存档才能看到变化。
 
 <a id="快速入门"></a>
 ## 快速上手

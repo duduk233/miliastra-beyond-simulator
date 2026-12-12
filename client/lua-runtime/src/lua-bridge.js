@@ -36,6 +36,25 @@ export class LuaFloat {
   }
 }
 
+// Project JSON uses string object keys and has no integer/float distinction.
+// Restore those types only for data with an explicit server declaration.
+export function customVariableValue(value, spec, type = spec?.type) {
+  if (value == null || !type) return value
+  if (type === 'Float') return new LuaFloat(value)
+  if (type.endsWith('List')) return value.map(item => customVariableValue(item, spec, type.slice(0, -4)))
+  if (type === 'Dict') {
+    const entries = Object.entries(value).map(([key, item]) => [
+      spec.keyType === 'String' ? key : Number(key), customVariableValue(item, spec, spec.valueType),
+    ])
+    return { [LUA_TABLE_ENTRIES]: entries }
+  }
+  if (type === 'Struct') {
+    return { [LUA_TABLE_ENTRIES]: spec.fields.map(field => [field.name, customVariableValue(value[field.name], field)]) }
+  }
+  if (type === 'Vector3') return { x: new LuaFloat(value.x), y: new LuaFloat(value.y), z: new LuaFloat(value.z) }
+  return value
+}
+
 export function pushValue(L, runtime, value) {
   if (value instanceof LuaFloat) {
     lua.lua_pushnumber(L, value.value)
