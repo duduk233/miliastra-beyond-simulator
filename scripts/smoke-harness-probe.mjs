@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot'
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import * as simulator from 'dsh-plugin-beyond-simulator'
+import { executeTool, toolSchemas } from './smoke-tool-api.mjs'
 
 export const inject = ['webServer', 'tools', 'agentPresets', 'skills', 'sessions', 'agents', 'sessionPersistence', 'systemPrompt', 'workspaceController', 'sessionController', 'llm', 'settings']
 export function apply(ctx, config) {
@@ -22,9 +23,7 @@ export function apply(ctx, config) {
     const call = async (name, args = {}) => {
       const id = `smoke-${++callId}`
       const signal = AbortSignal.timeout(10_000)
-      const result = typeof ctx.tools.setExecutor === 'function'
-        ? (await ctx.tools.execute({ calls: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }], agent, signal })).results[0].result
-        : await ctx.tools.execute({ callId: id, name, arguments: args, agent, signal })
+      const result = await executeTool(ctx.tools, agent, id, name, args, signal)
       assert.equal(result.isError, false, JSON.stringify(result))
       return result
     }
@@ -47,10 +46,10 @@ export function apply(ctx, config) {
       assert.deepEqual(await editorCall('locale', {}, { 'x-forwarded-for': '192.0.2.1' }), { language: '', source: 'browser' })
       const require = createRequire(import.meta.url)
       const manifest = JSON.parse(await readFile(require.resolve('dsh-plugin-beyond-simulator/package.json'), 'utf8'))
-      for (const version of ['0.1.0-rc.6', '0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.2-rc.1']) {
+      for (const version of ['0.1.0-rc.6', '0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.2-rc.1', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0']) {
         assert.equal(evaluatePluginCompatibility(manifest, {}, version), undefined, version)
       }
-      assert.ok(evaluatePluginCompatibility(manifest, {}, '0.3.0-rc.1'), 'Do not silently admit a future minor API')
+      assert.ok(evaluatePluginCompatibility(manifest, {}, '0.4.0-rc.1'), 'Do not silently admit a future minor API')
       const preset = await ctx.agentPresets.resolve(presetId)
       assert.equal(preset.broken, undefined, JSON.stringify(preset))
       const lease = await ctx.agentPresets.acquireScope(preset.id)
@@ -69,8 +68,9 @@ export function apply(ctx, config) {
         assert.match(skill.content, /PREFLIGHT/)
         assert.equal(skill.resourceBase.kind, 'directory')
         assert.match(await readFile(join(skill.resourceBase.path, 'references/workflow.md'), 'utf8'), /PREFLIGHT/)
+        const schemas = toolSchemas(ctx.tools, lease.key)
         for (const name of ['list_agents', 'send_message', 'subagent', 'qxqy_studio_get']) {
-          assert.equal(ctx.tools.schemas(lease.key).filter(tool => tool.name === name).length, 1, `${name} is available exactly once in the preset`)
+          assert.equal(schemas.filter(tool => tool.name === name).length, 1, `${name} is available exactly once in the preset`)
         }
       } finally { await lease[Symbol.asyncDispose]() }
       let modelSelection = false
@@ -108,10 +108,10 @@ export function apply(ctx, config) {
       assert.equal(created.agentPreset, presetId)
       assert.equal(ctx.agentPresets.composedPreset(ctx.agents.get(created.sessionId).ctx), presetId)
       assert.ok(await ctx.skills.get('qxqy-simulator'))
-      assert.equal(ctx.tools.schemas().filter(tool => tool.name.startsWith('qxqy_')).length, 8)
+      assert.equal(toolSchemas(ctx.tools, agent).filter(tool => tool.name.startsWith('qxqy_')).length, 8)
       const before = (await call('qxqy_studio_get')).value
       assert.equal(before.workspace.path, config.workspace)
-      await call('qxqy_studio_patch', { op: { op: 'set', id: 'n2', key: 'text', value: 'Harness 0.2', expectedRevision: before.version } })
+      await call('qxqy_studio_patch', { op: { op: 'set', id: 'n2', key: 'text', value: 'Harness smoke', expectedRevision: before.version } })
       assert.ok((await call('qxqy_studio_ui_screenshot')).content.some(block => block.type === 'image'))
       assert.equal((await call('qxqy_studio_play', { action: 'start' })).value.running, true)
       assert.ok((await call('qxqy_studio_play_screenshot')).content.some(block => block.type === 'image'))
@@ -125,6 +125,29 @@ export function apply(ctx, config) {
       assert.deepEqual((await call('qxqy_studio_get')).value, lesson, 'real AI tools follow the lesson opened from HTTP')
       assert.deepEqual(await editorCall('quick-start-back'), snapshot, 'return restores the original project')
       assert.deepEqual((await call('qxqy_studio_get')).value, snapshot)
+      const ptc = typeof ctx.tools.setRoot === 'function'
+      if (ptc) {
+        // The PTC root only exposes run_code. Exercise its nested bindings in
+        // the stock preset, including the Worker and its session identity.
+        const program = await ctx.agents.create({ sessionId: 'harness-ptc', agentOptions,
+          meta: { cwd: config.workspace, agentPreset: 'ptc' },
+          setup: async agentCtx => { await ctx.agentPresets.mount(agentCtx, 'ptc') },
+        })
+        try {
+          assert.deepEqual(toolSchemas(ctx.tools, program.agent).map(row => row.name), ['run_code'])
+          const result = await executeTool(ctx.tools, program.agent, 'ptc-play', 'run_code', {
+            description: 'Check simulator play',
+            code: `await tools.qxqy_studio_patch({ op: { op: 'renameSave', name: 'PTC fixture' } });
+              const started = await tools.qxqy_studio_play({ action: 'start' });
+              const stopped = await tools.qxqy_studio_play({ action: 'stop' });
+              inspect('play=' + started.running + ',stop=' + stopped.running);`,
+          }, AbortSignal.timeout(15_000))
+          assert.equal(result.isError, false, JSON.stringify(result))
+          assert.ok(result.content.some(block => block.type === 'text' && block.text.includes('play=true,stop=false')), JSON.stringify(result))
+          assert.equal((await editorCall('get', { sessionId: program.agent.id })).save.name, 'PTC fixture')
+          assert.deepEqual(await editorCall('get'), snapshot, 'PTC must not replace the native session project')
+        } finally { await program.dispose() }
+      }
       const runtime = ctx.registry.get(simulator)
       assert.ok(runtime, 'The installed simulator must be loaded by Harness')
       const owners = [...runtime.fibers]
@@ -135,7 +158,7 @@ export function apply(ctx, config) {
         await call('qxqy_studio_play', { action: 'start' })
         await owners[0].restart()
         assert.deepEqual(await editorCall('locale', {}), language, 'locale route survives plugin restart')
-        assert.equal(ctx.tools.schemas().filter(tool => tool.name.startsWith('qxqy_')).length, 8)
+        assert.equal(toolSchemas(ctx.tools, agent).filter(tool => tool.name.startsWith('qxqy_')).length, 8)
         const beforeRestartEdit = (await call('qxqy_studio_get')).value
         await call('qxqy_studio_patch', { op: { op: 'renameSave', name: `restart-${cycle}`, expectedRevision: beforeRestartEdit.version } })
         const reloaded = await editorCall('get')
@@ -155,7 +178,7 @@ export function apply(ctx, config) {
         await editorCall('patch', { sessionId: created.sessionId,
           op: { op: 'addScript', path: 'language-smoke.lua', source: '-- language fixture' } })
       }
-      response.end(JSON.stringify({ ok: true, language, modelSelection }))
+      response.end(JSON.stringify({ ok: true, language, modelSelection, ptc }))
     } catch (error) {
       response.statusCode = 500
       response.end(JSON.stringify({ ok: false, error: error.stack || String(error) }))

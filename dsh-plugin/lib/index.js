@@ -284,10 +284,24 @@ function loadPlayRenderer() {
 let playRendererCache = null
 
 function registerRoute(ctx, route) {
+  // Harness 0.3 supplies an authenticated Peer on required routes. Older
+  // hosts invoke the handler with just request and response. A shared-session
+  // viewer has no grant to read or write the owner's local project.
+  const guarded = {
+    ...route,
+    auth: 'required',
+    handler(request, response, peer) {
+      if (peer !== undefined && peer?.principal?.kind !== 'owner') {
+        sendJson(response, 403, { ok: false, value: null, error: 'Simulator requires the Harness owner' })
+        return
+      }
+      return route.handler(request, response)
+    },
+  }
   // Unlike tools.register(), webServer.register() returns a plain disposer.
   // Own it in this activation so restart, dependency reload and failed startup
   // all remove the old handler before registering a new session registry.
-  return ctx.effect(() => ctx.webServer.register(route), `qxqy-simulator: ${route.kind} ${route.path}`)
+  return ctx.effect(() => ctx.webServer.register(guarded), `qxqy-simulator: ${route.kind} ${route.path}`)
 }
 
 function registerPlayPage(ctx) {

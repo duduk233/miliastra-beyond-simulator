@@ -16,7 +16,9 @@ import { createStudio } from '../studio/index.js'
 const temporary = await mkdtemp(join(tmpdir(), 'qxqy-harness-smoke-'))
 const home = join(temporary, 'home')
 const profile = join(home, 'profiles/web')
-const env = { ...process.env, DSH_HOME: home, DSH_AGENTS_HOME: join(temporary, 'agents') }
+// The PTC program plays the in-memory fixture. It needs no workspace write
+// grant, which can require changing ACLs on Windows CI runners.
+const env = { ...process.env, DSH_HOME: home, DSH_AGENTS_HOME: join(temporary, 'agents'), DSH_PERMISSION_MODE: 'read-only' }
 delete env.DSH_BUNDLED_SKILL_DIR
 let child
 let source
@@ -32,14 +34,15 @@ try {
   await writeFile(join(temporary, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
   let cli = process.argv[2] && resolve(process.argv[2])
   if (!cli) {
-    npm(['install', '--no-audit', '--no-fund', '--no-package-lock', '@deepseek-ai/dsh@0.2.2-rc.1'], {
+    npm(['install', '--no-audit', '--no-fund', '--no-package-lock', '@deepseek-ai/dsh@0.3.0-rc.1'], {
       cwd: temporary, stdio: 'inherit', timeout: 300_000,
     })
     cli = join(temporary, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
   }
   const harness = JSON.parse(await readFile(join(dirname(cli), '../package.json'), 'utf8'))
-  assert.match(harness.version, /^0\.2\./, 'test:harness expects a 0.2 CLI')
-  const modelSelection = Number(harness.version.split('.')[2].split('-')[0]) >= 2
+  assert.match(harness.version, /^0\.[23]\./, 'test:harness expects a 0.2 or 0.3 CLI')
+  const [, minor, patch] = harness.version.split('-')[0].split('.').map(Number)
+  const modelSelection = minor >= 3 || patch >= 2
   const { artifacts } = JSON.parse(await readFile(join(root, 'release/manifest.json'), 'utf8'))
   const artifact = artifacts.find(entry => entry.product === 'dsh-plugin')
   execFileSync(process.execPath, [cli, 'plugin', '--profile', 'web', 'add', join(root, 'release', artifact.filename)], {
@@ -47,6 +50,7 @@ try {
   })
   await copyFile(join(root, 'scripts/smoke-harness-probe.mjs'), join(profile, 'smoke-probe.mjs'))
   await copyFile(join(root, 'scripts/smoke-harness-models.mjs'), join(profile, 'smoke-models.mjs'))
+  await copyFile(join(root, 'scripts/smoke-tool-api.mjs'), join(profile, 'smoke-tool-api.mjs'))
   await mkdir(join(temporary, 'game'))
   await writeFile(join(profile, 'smoke.patch.yml'), [
     '- id: workspace-controller', '  config:', `    documentsDirectory: ${JSON.stringify(join(temporary, 'documents'))}`,
@@ -72,6 +76,14 @@ try {
     await delay(100)
   }
   assert.ok(launchUrl, 'Harness did not become ready within 60 seconds')
+  if (minor >= 3) {
+    const anonymous = await fetch(new URL('/qxqy-simulator/api/get', launchUrl), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'harness-smoke' }),
+      redirect: 'manual', signal: AbortSignal.timeout(5_000),
+    })
+    await anonymous.body?.cancel()
+    assert.equal(anonymous.status, 401, 'A session ID alone must not grant access to the editor')
+  }
   const probeUrl = new URL('/qxqy-smoke', launchUrl)
   const probe = headers => fetch(probeUrl, { headers, redirect: 'error', signal: AbortSignal.timeout(30_000) })
   let response = await probe()
@@ -89,9 +101,11 @@ try {
   const report = await response.json()
   assert.equal(report.ok, true, JSON.stringify(report))
   assert.equal(report.modelSelection, modelSelection, '#24 smoke runs on supported hosts')
+  if (minor >= 3) assert.equal(report.ptc, true, 'Harness 0.3 must exercise its PTC registry')
   assert.deepEqual(report.language, await systemLanguage(), 'installed DSH reads the actual host UI language')
   console.log(`PASS Harness ${harness.version}: CLI tarball admission, full Web boot, preset/Skill discovery, persisted preset session recovery, real tool calls, attachments, HTTP play, native locale ${JSON.stringify(report.language)} and plugin restart lifecycle`)
   if (modelSelection) console.log('PASS #24: preset route fields, model discovery and Host allowlist/effort enforcement after preset switch')
+  if (report.ptc) console.log('PASS Harness PTC: run_code starts and stops the simulator Worker in its own session')
   if (process.env.QXQY_BROWSER) {
     const { smokeHarnessLanguage } = await import('./smoke-harness-language.mjs')
     await smokeHarnessLanguage(launchUrl, temporary, report.language)

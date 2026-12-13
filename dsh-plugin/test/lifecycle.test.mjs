@@ -16,7 +16,7 @@ const routeKeys = [
   'prefix /qxqy-font',
 ]
 
-async function host(t) {
+async function host(t, peer) {
   const ctx = new Context()
   const routes = new Map()
   // Harness 0.2 register() returns a plain disposer, not a Cordis effect.
@@ -38,7 +38,7 @@ async function host(t) {
       .filter(row => row.kind === 'prefix' && (path === row.path || path.startsWith(row.path + '/')))
       .sort((a, b) => b.path.length - a.path.length)[0]
     if (!route) { response.statusCode = 404; response.end(); return }
-    Promise.resolve(route.handler(request, response)).catch(error => {
+    Promise.resolve(route.handler(request, response, peer)).catch(error => {
       response.statusCode = 500; response.end(error.message)
     })
   })
@@ -74,6 +74,22 @@ async function host(t) {
     },
   }
 }
+
+test('shared viewers cannot read or change the owner project with its session id', async t => {
+  const app = await host(t, { principal: { kind: 'viewer' } })
+  await app.ctx.plugin(plugin)
+  const before = await app.call('qxqy_studio_get')
+  for (const action of ['get', 'patch', 'save']) {
+    const response = await fetch(`${app.url}/qxqy-simulator/api/${action}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'lifecycle-session', op: { op: 'renameSave', name: 'guest' },
+        path: 'guest.save.json', expectedRevision: before.version }),
+    })
+    assert.equal(response.status, 403, action)
+    assert.equal((await response.json()).value, null)
+  }
+  assert.deepEqual(await app.call('qxqy_studio_get'), before)
+})
 
 test('one plugin can restart repeatedly without leaking routes or splitting HTTP/tool state', async t => {
   const app = await host(t)

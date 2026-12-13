@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import * as plugin from 'dsh-plugin-beyond-simulator'
+import { executeTool, toolSchemas } from './smoke-tool-api.mjs'
 
 export async function smokeDshTools(workspace) {
   const ctx = new Context()
@@ -24,8 +25,10 @@ export async function smokeDshTools(workspace) {
     },
   })
   const tools = new ToolRuntime(ctx)
-  const batchApi = typeof tools.setExecutor === 'function'
-  if (batchApi) {
+  if (typeof tools.setRoot === 'function') {
+    const { NativeToolRegistry } = await import('@deepseek-ai/dsh-tool-registry-native')
+    tools.setRoot(new NativeToolRegistry())
+  } else if (typeof tools.setExecutor === 'function') {
     const { NativeToolExecutor } = await import('@deepseek-ai/dsh-tool-executor-native')
     tools.setExecutor(new NativeToolExecutor(ctx))
   }
@@ -38,9 +41,7 @@ export async function smokeDshTools(workspace) {
   const execute = async (name, args, caller, timeoutMs = 15_000) => {
     const id = `smoke-${++callId}`
     const signal = AbortSignal.timeout(timeoutMs)
-    return batchApi
-      ? (await tools.execute({ calls: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }], agent: caller, signal })).results[0].result
-      : tools.execute({ callId: id, name, arguments: args, agent: caller, signal })
+    return executeTool(tools, caller, id, name, args, signal)
   }
   const call = async (name, args = {}, caller = agent) => {
     const result = await execute(name, args, caller)
@@ -48,7 +49,7 @@ export async function smokeDshTools(workspace) {
     return result
   }
   try {
-    assert.equal(tools.schemas().filter(tool => tool.name.startsWith('qxqy_')).length, 8)
+    assert.equal(toolSchemas(tools).filter(tool => tool.name.startsWith('qxqy_')).length, 8)
     const before = (await call('qxqy_studio_get')).value
     assert.equal(before.workspace.path, workspace)
     await call('qxqy_studio_patch', { op: { op: 'renameSave', name: 'Tool pipeline', expectedRevision: before.version } })
@@ -76,13 +77,13 @@ export async function smokeDshTools(workspace) {
     for (let cycle = 0; cycle < 2; cycle++) {
       await owner.restart()
       assert.equal(routes.size, registeredRouteCount)
-      assert.equal(tools.schemas().filter(tool => tool.name.startsWith('qxqy_')).length, 8)
+      assert.equal(toolSchemas(tools).filter(tool => tool.name.startsWith('qxqy_')).length, 8)
       assert.equal((await call('qxqy_studio_get')).value.save.name, '未命名存档')
     }
   } finally {
     await owner.dispose()
   }
   assert.equal(routes.size, 0)
-  assert.equal(tools.schemas().filter(tool => tool.name.startsWith('qxqy_')).length, 0)
+  assert.equal(toolSchemas(tools).filter(tool => tool.name.startsWith('qxqy_')).length, 0)
   console.log('PASS installed DSH tool pipeline: registration, session isolation, JSON args, revisions, Worker, image content and restart cleanup')
 }

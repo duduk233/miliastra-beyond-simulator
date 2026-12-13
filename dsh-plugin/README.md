@@ -4,12 +4,12 @@
 
 ## 安装与更新
 
-插件需要Node.js22+，Harness 0.2.2宿主要求Node.js24.9+；GitHub源码安装另需Git。以下为CLI Web安装示例，Desktop内置命令与profile操作见[恢复指引](docs/session-recovery.md#用户恢复步骤)。任选一种：
+插件需要 Node.js 22+。CLI 还要满足宿主要求，Harness 0.2.2 需要 Node.js 24.9+，[0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1) 要求 `^24.22.3 || >=26.13.1`。GitHub 源码安装另需 Git。以下为 CLI Web 安装示例，Desktop 内置命令与 profile 操作见[恢复指引](docs/session-recovery.md#用户恢复步骤)。任选一种：
 
 ```powershell
 dsh plugin --profile web add dsh-plugin-beyond-simulator
 dsh plugin --profile web add github:duduk233/miliastra-beyond-simulator
-dsh plugin --profile web add ./release/dsh-plugin-beyond-simulator-2.3.1.tgz
+dsh plugin --profile web add ./release/dsh-plugin-beyond-simulator-2.4.2.tgz
 ```
 
 更新也用`add`，之后重启Harness；`dsh --profile web --dump-config`检查加载，`dsh web`启动。tarball文件名以当次`release/manifest.json`为准，在其他目录安装时使用绝对路径。
@@ -43,6 +43,8 @@ Host Tools为`qxqy_script_sync`、`qxqy_studio_get/patch/export/play/load`、`qx
 ## 宿主兼容契约
 
 - 宿主准入与 npm peer 的预发布匹配规则不同；兼容范围以根 `package.json` 为准，不用忽略 peer 代替适配。依据：[插件兼容](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.0-rc.2/packages/boot/plugin-manager/README.md#version-compatibility-and-exemptions)。
+- 0.3 的 [Native / PTC 根注册表](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/docs/upgrade-guide/v0.2.3-alpha.2/tool-registry-roots/guide.zh.md) 由宿主选择。插件通过 `ctx.tools.register(defineTool(...))` 注册 8 个工具。Native 模式可直接调用，PTC 模式经 `run_code` 调用，后者的根列表只显示 `run_code`。检查预设工具时应使用实际会话作用域。
+- 0.3 的 [Web 路由](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/host/webserver/README.md) 需要宿主认证。模拟器只向所有者连接开放本地工程、试玩和资源，分享会话的访客没有这些权限。旧版由宿主处理登录。模拟器绑定本机的原始工程目录，进入其他工作树或使用 SSH 时，请核对编辑器显示的工程路径。
 - 新版默认使用声明式预设；构建从主维护源生成注册项与旧目录副本，更新旧 `.agent-presets` 不一定生效。Persona 变量与用户副本处理见[预设说明](../agent/wonderland-lua-builder/README.md#persona-工作目录变量兼容性)，`list-agents` 入口及持久化接口见[会话恢复](docs/session-recovery.md)。
 - 嵌入预设的 `baseUrl` 可能来自合成 profile，Skill 须按安装包定位；旧目录预设才使用相邻 `skills/`。`test:harness` 验证正文及 `references/workflow.md` 可读，不能只检查菜单可见。
 - 子智能体选模使用官方 `modelSelection/modelDiscovery` 能力声明；白名单由 Host 管理，设置何时生效取决于宿主版本，见[预设模型选择](../agent/wonderland-lua-builder/README.md#子智能体模型选择)。
@@ -59,7 +61,7 @@ Desktop 拒绝页面子窗口时，编辑器先将代码和逻辑草稿提交到
 
 [#28](https://github.com/duduk233/miliastra-beyond-simulator/issues/28)：若宿主以 `node --input-type=module --eval ...` 启动，2.3.3 的试玩 Worker 会继承 `--input-type=module`。该参数只适用于字符串输入；Worker 的入口是文件 `worker.js`，因此 `qxqy_studio_play` 在 `start` 时即报 `ERR_INPUT_TYPE_NOT_ALLOWED`。共享 Controller 通过 `execArgv: []` 隔离宿主启动参数。安装含修复的 DSH 插件构建后，重启 Harness 生效。
 
-[回归用例](test/plugin.test.mjs) 在 Windows / Node.js 24.15.0 和 22.23.2 下按上述方式加载插件构建并调用注册工具：默认工程修复前同错，修复后可以开始、停止试玩（`observed / simulator / not_required`）。验证范围是插件和 Worker，未运行反馈者的完整 Harness PTC 会话。
+[回归用例](test/plugin.test.mjs) 验证带有 `--input-type=module` 的进程可以启动和停止试玩。`pnpm test:harness` 在 0.3 的官方 PTC 预设中用 `run_code` 编辑内存工程、启动和停止试玩，再从 HTTP 读取同一会话，核对它与普通会话各自的工程内容。测试使用只读文件沙箱。
 
 ### Desktop protobuf 导入失败
 
@@ -72,8 +74,8 @@ Desktop 拒绝页面子窗口时，编辑器先将代码和逻辑草稿提交到
 
 ## 验证入口与边界
 
-构建/安装检查统一见[分发验收](../DISTRIBUTION.md#验收入口与证据范围)。`test:packages` 覆盖 dsh-tools 0.1.0-rc.6、0.2.0-rc.2、0.2.1-rc.2、0.2.2-rc.1；`test:harness` 默认 0.2.2-rc.1，也可传入已安装版本的 `lib/bin.js` 路径。请按所测 CLI 的 `engines.node` 选择 Node（Desktop 使用自带运行时）；Web/MCP 查各自清单。浏览器语言验收另设 `QXQY_BROWSER`。
+构建和安装检查见[分发验收](../DISTRIBUTION.md#验收入口与证据范围)。`test:packages` 覆盖 dsh-tools 0.1.0-rc.6、0.2.0-rc.2、0.2.1-rc.2、0.2.2-rc.1、0.3.0-rc.1。`pnpm test:harness` 默认安装 0.3.0-rc.1，也可传入已安装 0.2 或 0.3 CLI 的 `lib/bin.js` 路径。请按所测 CLI 的 `engines.node` 选择 Node（Desktop 使用自带运行时）。浏览器语言验收另设 `QXQY_BROWSER`。
 
 `test/plugin.test.mjs` 与 `test/lifecycle.test.mjs` 只维护宿主协议、注册工具、会话隔离和 Worker 生命周期；共享编辑、存档、GIA 与 PNG 的功能回归归 Studio，安装包与真实 Harness 检查继续验证交付边界。
 
-Windows 真实 Web 宿主已验证预设恢复、工具、附件、试玩和重启：Node 24.21.0 / Harness 0.2.1-rc.2，以及 Node 24.22.3 / Harness 0.2.2-rc.1、0.2.2-rc.5、0.2.3-alpha.2（`observed / simulator / not_required`）。不涵盖真实模型/Agent Team、完整签名 Desktop、Linux/macOS、SSH 或子路径 public-url 部署。Windows 隔离 Git 安装可用 `npm_config_package_import_method=copy` 避免已加载 Canvas DLL 的 unlink/EPERM 冲突；文件占用与构建审批拒绝应分别处理。
+Windows 真实 Web 宿主已验证预设恢复、工具、附件、试玩和重启，覆盖 Node 24.21.0 / Harness 0.2.1-rc.2，以及 Node 24.22.3 / Harness 0.2.2-rc.1、0.2.2-rc.5、0.2.3-alpha.2、0.3.0-rc.1（`observed / simulator / not_required`）。0.3.0-rc.1 另用 Edge 验证模拟器标签、语言切换、脚本草稿、示例工程切换和独立试玩页。访客权限使用模拟身份测试。未覆盖真实模型、Agent Team、完整签名 Desktop、Linux/macOS、SSH 或子路径 public-url 部署。Windows 隔离 Git 安装可用 `npm_config_package_import_method=copy` 避免已加载 Canvas DLL 的 unlink/EPERM 冲突。

@@ -24,7 +24,7 @@ jobs:
           version: 10.15.0
       - uses: actions/setup-node@v6
         with:
-          node-version: 24.21.0
+          node-version: 24.22.3
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - name: Use npm with trusted publishing support
@@ -44,7 +44,7 @@ jobs:
         run: pnpm pack:release
       - name: Verify release tarballs
         run: pnpm test:packages
-      - name: Verify Harness 0.2 host integration
+      - name: Verify Harness 0.3 host integration
         run: pnpm test:harness
       - name: Publish changed versions
         if: github.event_name == 'push'

@@ -2,6 +2,7 @@
 // The adapter provides only synthetic catalog metadata; no model is requested.
 import assert from 'node:assert/strict'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import { executeTool, toolSchemas } from './smoke-tool-api.mjs'
 
 export async function smokeSubagentModels(ctx, { presetId, workspace }) {
   const provider = 'qxqy-smoke-models'
@@ -23,7 +24,7 @@ export async function smokeSubagentModels(ctx, { presetId, workspace }) {
   const mount = async agentCtx => { await ctx.agentPresets.mount(agentCtx, presetId) }
   const selectFields = ['provider', 'model', 'reasoning_effort']
   const checkTools = agent => {
-    const schemas = ctx.tools.schemas(agent)
+    const schemas = toolSchemas(ctx.tools, agent)
     for (const name of ['subagent', 'subagent_fork', 'list_subagent_models']) {
       assert.equal(schemas.filter(row => row.name === name).length, 1, `${presetId}: ${name} registered once`)
     }
@@ -36,8 +37,7 @@ export async function smokeSubagentModels(ctx, { presetId, workspace }) {
   let callId = 0
   const execute = async (agent, name, args) => {
     const id = `model-smoke-${++callId}`
-    return (await ctx.tools.execute({ calls: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }],
-      agent, signal: AbortSignal.timeout(5_000) })).results[0].result
+    return executeTool(ctx.tools, agent, id, name, args, AbortSignal.timeout(5_000))
   }
   const discover = async (agent, args) => {
     const result = await execute(agent, 'list_subagent_models', args)

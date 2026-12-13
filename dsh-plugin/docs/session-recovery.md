@@ -89,5 +89,5 @@ Get-ChildItem (Join-Path $dshHome 'sessions') -Recurse -File -Filter 'session*.j
   - [持久化布局与不删除日志的边界](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.1/packages/session/session-persistence-jsonl/README.md)、[历史导出](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.1/packages/session-query/session-log-export/README.zh.md)。
   - [Desktop 内置命令与插件管理](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.1/apps/desktop/README.zh.md#bundled-command-runtime)。
   - [0.2.2-rc.1 发布说明](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.1)：Node.js 24.9+、旧子代理描述修复、Markdown 导出与工具执行接口变化。
-- **回归入口**：`pnpm test:harness`（旧宿主可传 CLI 路径）。`scripts/smoke-harness-probe.mjs` 验证预设挂载、工具唯一性、卸载后原 ID/消息恢复、冷历史工作区与新会话；`scripts/smoke-dsh-tools.mjs` 覆盖旧单调用和0.2.2批处理接口。
+- **回归入口** `pnpm test:harness` 支持传入旧宿主 CLI 路径。`scripts/smoke-harness-probe.mjs` 验证预设挂载、工具唯一性、卸载后原 ID 和消息恢复、冷历史工作区与新会话。`scripts/smoke-dsh-tools.mjs` 覆盖旧单调用、0.2.2 批处理执行器和 0.3 Native 根注册表。
 - **观察边界**：Windows / Node24.21.0 / 隔离 Harness0.2.1-rc.2、0.2.2-rc.1 Web 的合成会话，`observed / simulator / not_required`。未请求模型，不代表反馈者原始会话逐一恢复，也不涵盖损坏日志修复。
