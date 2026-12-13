@@ -8,6 +8,8 @@ import { listWorkspaceArchives, resolveWorkspaceFile, resolveWorkspaceOutput, re
 import { readClientLanguageType } from './client-language.js'
 import { ScriptSync, contentHash, discoverScriptDirectories } from './script-sync.js'
 import { sharedImageAssets } from './image-assets.js'
+import { sharedCatalogs } from './asset-catalogs.js'
+import { catalogNeeds, resolveImageBoxes } from '../assets/catalog-sync.js'
 import { ControlGuidSync } from './control-guid-sync.js'
 import { localFont } from './local-font.js'
 import { PlayerSaveStore, readPlayerSaveConfig } from './player-saves.js'
@@ -32,7 +34,7 @@ function validateClockMode(value) {
 }
 
 export class SimulatorController {
-  constructor(workspacePath = '', { imageAssets = sharedImageAssets(), clockMode = 'realtime' } = {}) {
+  constructor(workspacePath = '', { imageAssets = sharedImageAssets(), catalogs = sharedCatalogs(), clockMode = 'realtime' } = {}) {
     localFont()
     // The DSH adapter can begin before its host exposes a workspace.  Keep the
     // controller usable in that state instead of silently binding it to the
@@ -51,6 +53,7 @@ export class SimulatorController {
     this.scriptSync = new ScriptSync(this)
     this.controlGuidSync = new ControlGuidSync(this)
     this.imageAssets = imageAssets
+    this.catalogs = catalogs
     this.defaultClockMode = validateClockMode(clockMode)
     this.playClockMode = this.defaultClockMode
     this.playFps = DEFAULT_PLAY_FPS
@@ -76,6 +79,11 @@ export class SimulatorController {
 
   get() {
     return { ...this.studio.get(), storage: this.storageStatus() }
+  }
+
+  resolveCatalogs({ needs, force }) {
+    if (!this.catalogs) return { additions: {}, failed: [], disabled: true }
+    return this.catalogs.resolve({ needs, force: force === true })
   }
 
   storageStatus() {
@@ -242,6 +250,8 @@ export class SimulatorController {
   }
 
   createWorker() {
+    this.workerCatalogRevision = 0
+    this.liveCatalogs = {}
     const worker = new Worker(new URL('./worker.js', import.meta.url), {
       type: 'module',
       // The Worker loads a file; a PTC host's --input-type applies only to string input.
@@ -279,7 +289,31 @@ export class SimulatorController {
     if (worker) await worker.terminate().catch(() => {})
   }
 
-  request(action, args, signal, timeoutMs = PLAY_TIMEOUT_MS) {
+  async request(action, args, signal, timeoutMs = PLAY_TIMEOUT_MS) {
+    let result = await this.requestWorker(action, args, signal, timeoutMs)
+    const catalogs = this.catalogs
+    if (!catalogs || !result?.running || !result.audio || action === 'runCase') return result
+    const needs = catalogNeeds(result, args.driverId != null ? this.liveCatalogs : null)
+    if (args.driverId != null) {
+      catalogs.discover(needs)
+      if (catalogs.revision && args.catalogRevision !== catalogs.revision) {
+        result.catalogs = catalogs.since(args.catalogRevision)
+        result.catalogRevision = catalogs.revision
+      }
+    } else if (Object.keys(needs).length || this.workerCatalogRevision !== catalogs.revision) {
+      const worker = this.worker
+      // Tools and PNG captures need a complete first observation. Reproject
+      // the scene without repeating the input or restarting any scripts.
+      await catalogs.resolve({ needs })
+      if (worker === this.worker && this.workerCatalogRevision !== catalogs.revision) {
+        const { view, paint, inspect, compact, sceneRev, sceneSessionId } = args
+        result = await this.requestWorker('get', { view, paint, inspect, compact, sceneRev, sceneSessionId }, signal, timeoutMs)
+      }
+    }
+    return result
+  }
+
+  requestWorker(action, args, signal, timeoutMs) {
     const worker = this.worker || this.createWorker()
     const id = this.sequence++
     return new Promise((resolve, reject) => {
@@ -308,7 +342,11 @@ export class SimulatorController {
       })
       if (signal?.aborted) return onAbort()
       signal?.addEventListener('abort', onAbort, { once: true })
-      worker.postMessage({ id, action, args })
+      const catalogs = this.catalogs
+      if (catalogs && this.workerCatalogRevision !== catalogs.revision) {
+        worker.postMessage({ id, action, args, catalogs: catalogs.since(this.workerCatalogRevision) })
+        this.workerCatalogRevision = catalogs.revision
+      } else worker.postMessage({ id, action, args })
     })
   }
 
@@ -349,7 +387,7 @@ export class SimulatorController {
   async testServerLogic(expectedRevision, signal) {
     if (expectedRevision !== this.get().version) throw new Error('revision conflict: reload before testing')
     const workspacePath = this.activeWorkspacePath()
-    const probe = new SimulatorController(workspacePath, { imageAssets: this.imageAssets })
+    const probe = new SimulatorController(workspacePath, { imageAssets: this.imageAssets, catalogs: null })
     try {
       const { playerCount, server, serverLogs, logs } = await probe.request('start', {
         archive: this.studio.archiveData(), workspacePath, clockMode: 'manual', muteAudio: true,
@@ -435,6 +473,13 @@ export class SimulatorController {
 
   async uiScreenshot(signal) {
     const snapshot = this.studio.get()
+    if (this.catalogs) {
+      const needs = catalogNeeds(snapshot)
+      if (needs.images || needs.prefabs) {
+        await this.catalogs.resolve({ needs: { images: needs.images, prefabs: needs.prefabs } })
+        snapshot.boxes = resolveImageBoxes(snapshot.boxes)
+      }
+    }
     const assets = await this.imageAssets.prepare(snapshot.boxes, signal)
     const image = renderEditorPng(snapshot, assets)
     return {

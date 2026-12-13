@@ -635,7 +635,7 @@ export class LuaRuntime {
     } else if (!this.audioWarnings.has(audioId)) {
       if (this.audioWarnings.size >= 128) this.audioWarnings.delete(this.audioWarnings.values().next().value)
       this.audioWarnings.add(audioId)
-      this.log('warn', `音效 ${audioId} 未列入模拟器音频白名单`)
+      this.log('warn', `当前素材目录中未找到音效 ${audioId}`)
     }
     return instanceId
   }
@@ -644,6 +644,21 @@ export class LuaRuntime {
     const row = this.audios.get(instanceId) || this.audioHistory.find(row => row.instanceId === instanceId)
     if (row && !row.stopped) { row.alive = false; row.stopped = true; this.audioRevision++ }
     this.audios.delete(instanceId)
+  }
+
+  // A directory lookup can complete after PlayAudio2D. Keep the original
+  // instance and logical clock, and never revive explicitly stopped sounds.
+  refreshAudioDurations() {
+    for (const row of this.audioHistory) {
+      if (row.duration || row.stopped) continue
+      const duration = this.audioDuration(row.audioId)
+      if (!Number.isFinite(duration) || duration <= 0) continue
+      row.duration = duration
+      this.audioRevision++
+      if (this.clock.time + 1e-9 >= row.startedAt + duration || this.audios.size >= 128) continue
+      row.alive = true
+      this.audios.set(row.instanceId, row)
+    }
   }
 
   audioSnapshot() {

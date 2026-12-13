@@ -2,7 +2,7 @@ import { DiskAssetStore, defaultAssetCacheDir } from './asset-cache.js'
 import { createHash } from 'node:crypto'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { IMAGE_ASSET_PREFIX, IMAGE_CACHE_VERSION, IMAGE_SOURCE, isRemoteImage, imageAssetKey, imageSourceName } from '../assets/catalog.js'
-import { PREFAB_SOURCE, PREFAB_CACHE_VERSION, prefabImageSize } from '../assets/prefab-catalog.js'
+import { PREFAB_SOURCE, PREFAB_CACHE_VERSION, prefabDimensions } from '../assets/prefab-catalog.js'
 import { restoreSprite } from '../assets/raster.js'
 import { ImageMetadataStore } from './image-metadata.js'
 
@@ -84,8 +84,8 @@ export class ImageAssetStore extends DiskAssetStore {
     if (this.imageSource === 'Prefab') {
       const png = await this.download(`sprite/${id}.png`, MAX_BYTES, signal, refresh)
       validatePng(png)
-      const size = prefabImageSize(id)
-      if (png.readUInt32BE(16) !== size || png.readUInt32BE(20) !== size) throw new Error('Prefab PNG does not match catalog dimensions')
+      const { width, height } = prefabDimensions(id)
+      if (png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) throw new Error('Prefab PNG does not match catalog dimensions')
       return png
     }
     const [png, metadata] = await Promise.all([
@@ -101,7 +101,7 @@ export class ImageAssetStore extends DiskAssetStore {
 
   async prepare(items, signal) {
     const images = new Map(), imageMetadata = new Map(), warnings = []
-    const assets = [...new Map((items || []).filter(item => item.kind === 'image' && item.visible !== false && isRemoteImage(item.imageId, item.imageSource))
+    const assets = [...new Map((items || []).filter(item => item.kind === 'image' && item.visible !== false && item.visibleInHierarchy !== false && isRemoteImage(item.imageId, item.imageSource))
       .map(item => [imageAssetKey(item.imageId, item.imageSource), { imageId: item.imageId, imageSource: imageSourceName(item.imageSource) }])).entries()]
     signal?.throwIfAborted()
     const deadline = AbortSignal.timeout(45_000)

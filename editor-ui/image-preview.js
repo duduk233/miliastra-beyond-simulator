@@ -15,6 +15,7 @@ export function createImagePreview(React) {
   const e = React.createElement
   return function ImagePreview({ item }) {
     const key = imageAssetKey(item.imageId, item.imageSource)
+    const available = isRemoteImage(item.imageId, item.imageSource)
     const ref = React.useRef(null)
     const [state, setState] = React.useState({ image: null, meta: null, error: '' })
     const [revision, setRevision] = React.useState(0)
@@ -26,7 +27,7 @@ export function createImagePreview(React) {
         if (active) setState({ image: null, error: error.message })
       })
       return () => { active = false }
-    }, [key, revision])
+    }, [key, revision, available])
     React.useEffect(() => {
       const el = ref.current
       if (!state.image || !el) return
@@ -49,6 +50,7 @@ export function createImageTypeField(React) {
   const e = React.createElement
   return function ImageTypeField({ imageId, imageSource, value, commit }) {
     const key = imageAssetKey(imageId, imageSource)
+    const canChoose = imageSourceName(imageSource) === 'StaticReference' && isRemoteImage(imageId, imageSource)
     const [state, setState] = React.useState({ key: '', meta: undefined, error: '' })
     const [revision, setRevision] = React.useState(0)
     React.useEffect(() => subscribeImageRefresh(changed => { if (changed === key) setRevision(v => v + 1) }), [key])
@@ -59,9 +61,8 @@ export function createImageTypeField(React) {
         if (active) setState({ key, meta: undefined, error: error.message })
       })
       return () => { active = false }
-    }, [key, revision])
+    }, [key, revision, canChoose])
     const ready = state.key === key && state.meta !== undefined
-    const canChoose = imageSourceName(imageSource) === 'StaticReference' && isRemoteImage(imageId, imageSource)
     const autoLabel = !ready
       ? t(state.error ? '元数据加载失败' : '读取素材边界…')
       : resolveImageType(state.meta, null) === 'Stretch' ? t('自动（拉伸）') : t('自动（基础）')

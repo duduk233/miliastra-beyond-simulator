@@ -52,9 +52,9 @@ function playSummary(previous, value, action) {
 }
 
 export class WebSession {
-  constructor({ workspace, initialPath = '', watchIntervalMs = 700, discoveryIntervalMs = 5000, imageAssets } = {}) {
+  constructor({ workspace, initialPath = '', watchIntervalMs = 700, discoveryIntervalMs = 5000, imageAssets, catalogs } = {}) {
     this.workspace = resolveWorkspaceRoot(workspace)
-    this.controller = new SimulatorController(this.workspace, { imageAssets })
+    this.controller = new SimulatorController(this.workspace, { imageAssets, catalogs })
     this.initialPath = normalizePath(initialPath)
     this.watchIntervalMs = Math.max(100, Number(watchIntervalMs) || 700)
     this.activePath = ''

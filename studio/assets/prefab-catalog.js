@@ -14,8 +14,19 @@ const RANGES = [
   [30007001, 30007014], [30008001, 30008015],
 ]
 
+const extraIcons = new Map()
+export function installPrefabRows(rows) {
+  for (const row of rows) extraIcons.set(row.id, row)
+}
+
 export function prefabImageSize(id) {
+  if (extraIcons.has(id)) return extraIcons.get(id).width
   if (!Number.isSafeInteger(id) || !RANGES.some(([min, max]) => id >= min && id <= max)) return null
   // The supplied PNGs are complete square icons, not trimmed atlas regions.
   return id === 10003004 || id === 10008001 ? 128 : 256
+}
+
+export function prefabDimensions(id) {
+  const size = prefabImageSize(id)
+  return extraIcons.get(id) ?? (size && { width: size, height: size })
 }

@@ -3,7 +3,12 @@ import { PREFAB_CACHE_VERSION, prefabImageSize } from './prefab-catalog.js'
 // Pinned from https://oss.070077.xyz/images/data.json (2026-11-21).
 // 1,543 non-empty entries; all paths verified as sprite/<id>.png and
 // border/<id>.json. Empty/missing entries are deliberately not admitted.
-// Refreshing image bytes does not expand this allowlist.
+// Keep the built-in range separate from downloadable additions: a new sprite
+// is not evidence for changing the Lua imageType access policy.
+const extraImages = new Set()
+export function installImageRows(rows) {
+  for (const { id } of rows) extraImages.add(id)
+}
 export const IMAGE_SOURCE = 'https://oss.070077.xyz/images/'
 export const IMAGE_CACHE_VERSION = 'sprite-v1'
 export const IMAGE_ASSET_PREFIX = '/qxqy-assets/'
@@ -40,7 +45,7 @@ export function imageTypeAccess(id, source, fromTemplate) {
 export function isRemoteImage(id, source) {
   const name = imageSourceName(source)
   if (name === 'Prefab') return prefabImageSize(id) !== null
-  return name === 'StaticReference' && isStaticImage(id) && id > 100006
+  return name === 'StaticReference' && id > 100006 && (isStaticImage(id) || extraImages.has(id))
 }
 
 export function imageAssetUrl(id, revision = 0, source) {

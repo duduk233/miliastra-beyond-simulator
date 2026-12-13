@@ -1,4 +1,5 @@
 import { BrowserAudioPlayer } from './audio-player.js'
+import { installCatalogs } from '../assets/catalog-sync.js'
 import { browserAudioMutedByDefault } from './audio-policy.js'
 import { createBrowserInput, PLAY_MOVE_THROTTLE_MS, stagePoint } from './browser-input.js'
 import { DEFAULT_PLAY_FPS, validatePlayFps } from './frame-rate.js'
@@ -60,6 +61,7 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
   let heartbeat = null
   let fps = preferredFps()
   let sceneRev = 0
+  let catalogRevision = 0
   let switchingView = false
   let viewSeq = 0
 
@@ -97,6 +99,10 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
 
   async function applyScene(next, { freshAudio = false } = {}) {
     const current = generation
+    if (next?.catalogs) {
+      installCatalogs(next.catalogs)
+      catalogRevision = next.catalogRevision
+    }
     snapshot = next
     running = next?.running !== false
     syncFps(next?.fps)
@@ -116,6 +122,7 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
 
   function sceneArgs(args = {}) {
     return withDriver({ ...args, view: true, sceneRev, compact: true,
+      ...(catalogRevision ? { catalogRevision } : {}),
       ...(snapshot?.audio?.sessionId ? { sceneSessionId: snapshot.audio.sessionId } : {}) })
   }
 

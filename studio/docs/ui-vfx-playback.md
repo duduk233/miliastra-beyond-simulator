@@ -13,11 +13,15 @@
 
 ## 资源与故障隔离
 
-- `assets/ui-vfx-data.json` 固定 **196 条素材（159 界面、37 全屏）和439个媒体**的名称、尺寸、时长、字节数、SHA-256；运行时不下载目录 JSON，离线启动和编辑无需等待 OSS。
+- `assets/ui-vfx-data.json` 固定 **196 条素材（159 界面、37 全屏）和439个媒体**的名称、尺寸、时长、字节数、SHA-256，作为离线基线；内置条目始终优先，运行时不会被上游目录覆盖。
 - 默认源为 `https://oss.070077.xyz/uivfx/`。浏览器仅访问同源 `/qxqy-vfx/ct-v1/{video,icon,audio}/...`；Web 和 DSH 共用 `host/ui-vfx-assets.js`，不依赖源站 CORS。
-- 按需下载、同资源并发去重、每类4路下载、跨进程磁盘锁、原子落盘。读取缓存和下载均核对固定大小/SHA-256；损坏磁盘缓存会重新获取。GET / HEAD / ETag / 单字节区间 Range 均支持。
-- 缓存目录可用 `QXQY_UI_VFX_CACHE_DIR` 指定；默认位于宿主用户缓存的 `beyond-simulator/ui-vfx`。`QXQY_UI_VFX_SOURCE` 可替换同结构资源源地址，内容仍须符合固定清单。
-- 上游404、连接/下载超时、磁盘错误、内容不匹配通过当前请求的404/502返回；错误响应 `no-store`，不会停止宿主、Worker 或场景轮询。自动请求失败冷却60秒，单次远端下载限12秒、8 MiB，跨进程锁等待上限30秒。
+- 场景或 Lua 出现内置目录没有的索引时，宿主通过通用目录缓存查询 `https://oss.070077.xyz/uivfx/data.json`，只取目录本身，不预下载任何视频、图标或声音。`host/ui-vfx-assets.js` 的 `parseVfxCatalog` 统一校验数值 ID、`ui|screen`、正整数尺寸、布尔循环标记、固定 `/video/<id>.webm`、`/icon/<id>.png`、`/audio/<id>.mp3` 路径和音频归属，并把路径规范为前缀内相对形式。
+- 解析出的新增行由 `assets/ui-vfx-catalog.js` 的 `installVfxRows` 合入内存，主机、Worker 和浏览器使用同一份行数据；`uiVfxAsset`、`uiVfxMedia`、`UI_VFX_CATALOG` 立即可查。新增行带 `dynamic` 标记，不写入存档或 GIA，内置同 ID 行和媒体哈希保持不变。
+- 按需下载、同资源并发去重、每类4路下载、跨进程磁盘锁、原子落盘。内置媒体读取缓存和下载仍核对固定字节数/SHA-256，校验没有放宽。
+- 上游没有提供新增动效的字节数、SHA-256 和时长。首次下载时检查 WebM 的 EBML/`webm`、PNG 签名与 IHDR、MP3 帧结构，视频和声音上限为 8 MiB，图标为 4 MiB。校验通过后将字节数和 SHA-256 存在同目录的 `<id>.<ext>.json`。读取缓存时复核，校验文件缺失或内容不匹配时重新下载。浏览器解码时还会核对视频尺寸（素材宽度两倍）。
+- 动态视频的时长在浏览器 `loadeddata` 时由 `video.duration` 实测并记录：单次素材到达实测终点后释放，循环素材按实测后半段投影。尚未取得元数据时不猜测结束时间。动态声音没有上游时长，直接交给 Web Audio 解码后的真实长度，而不是因缺少固定时长被丢弃。
+- 缓存目录可用 `QXQY_UI_VFX_CACHE_DIR` 指定；默认位于宿主用户缓存的 `beyond-simulator/ui-vfx`。`QXQY_UI_VFX_SOURCE` 可替换同结构资源源地址，内置内容仍须符合固定清单。
+- 上游404、连接/下载超时、磁盘错误、内容不匹配通过当前请求的404/502返回；错误响应 `no-store`，不会停止宿主、Worker 或场景轮询。自动请求失败冷却60秒，单次远端下载限12秒，视频/声音上限8 MiB，跨进程锁等待上限30秒。
 - 浏览器加载限30秒；无法解码、尺寸错误、合成不受支持等只隐藏该实例，并在画布角落汇总提示。失败代次不逐帧重载，显式重播会释放旧解码器、重新加载，并绕过该资源之前的失败冷却；正常缓存仍可复用。未知/跨 scope 索引保留配置并显示缺失状态，空索引不报错。
 - 动效图层 `pointer-events:none`，失败不拦截编辑/试玩输入。停止、删除、切玩家、重开、离开试玩、页面销毁释放对应视频、监听器、定时器和 Canvas；旧下载完成不会复活已停止的实例。
 
@@ -45,7 +49,7 @@ out.rgb = C + background.rgb * T
 |---|---|
 | 开始 | 配置了有效索引的实例创建时自动开始；普通 `PlayAnimation()` 或修改索引增加 generation 并从当前逻辑时间重播 |
 | 停止 | `StopAnimation()` 清除该实例画面、停止配套声音；再次 Play 从头开始 |
-| 循环 | 标记为 loop 的素材先播完整片段，随后循环后半段（当前目录为0–10秒后循环5–10秒）；单次素材到逻辑时长后释放 |
+| 循环 | 标记为 loop 的素材先播完整片段，随后循环后半段（内置目录为0–10秒后循环5–10秒；动态行按实测时长计算）；单次素材到逻辑时长后释放 |
 | 暂停/单步 | 暂停视频并 seek 到逻辑帧；重复 get / 截图不推进时间。实时播放自然解码，按 Runtime 时间校正漂移 |
 | 显隐 | 不可见或祖先未激活的实例不建立浏览器解码器；逻辑时间继续，恢复可见时投影到已过去的时间 |
 | 音频候选 | 每个 control ID / generation 确定一条候选，写入非消费式 effects 快照；同素材不同实例独立播放 |
@@ -70,13 +74,14 @@ PC 7.2.0 导出的 `界面动效.gia` 是一个容器模板，两个子控件都
 素材由 @xiaomol444 提供，参考 `ugc-tool` 提交 `7bdf307`。名称/分类源为 `https://oss.xiaomol444.xyz/ugc-tool-data/Public/UIVfx/data.json` 与相邻 `i18n/{zh-cn,en-us}.json`；`data.hash.json` 使用 TextMap hash，不能直接配合 `uiEffect.title.*` 翻译。
 
 - 媒体格式为 VP9 Profile1、8-bit yuv444p、30fps，无音轨；编码宽度为素材宽度两倍，左右为 C/T。声音使用独立 MP3。部分视频编码宽度超过4096，不能假定所有设备都能解码；颜色转换未证明与游戏一致。
-- 发布先上传媒体，再更新目录；内容变更须同步 `assets/ui-vfx-data.json` 的字节数/SHA-256及缓存版本。路径为前缀内相对路径，去掉开头 `/` 再拼接，避免丢失 `uivfx/`。
-- 更新后核对公开内容、MIME、Range 和实际 Cache-Control；源站/CDN 可能覆盖上传设置，必要时使用版本路径。宿主按固定清单验证，浏览器同源缓存不依赖 OSS CORS。
+- 发布先上传媒体，再更新目录；新 ID 会在下一轮目录查询后按需生效。内置条目的内容变更仍须同步 `assets/ui-vfx-data.json` 的字节数/SHA-256及缓存版本。路径为前缀内相对路径，去掉开头 `/` 再拼接，避免丢失 `uivfx/`。
+- 新增动效的本机哈希用于发现缓存损坏，无法验证首次下载与发布方原件是否一致。上游在同一路径替换内容后，可清除相应媒体缓存或提升缓存版本。
+- 更新后核对公开内容、MIME、Range 和实际 Cache-Control；源站/CDN 可能覆盖上传设置，必要时使用版本路径。浏览器同源缓存不依赖 OSS CORS。
 
 ## 验证与来源
 
 - API：2026-10-24 本地官网对齐稿的[客户端控件API](https://act.mihoyo.com/ys/ugc/tutorial/detail/mhtakr07vej4)、[界面动效](https://act.mihoyo.com/ys/ugc/tutorial/detail/mh2iyk9fa4gy)、[全屏动效](https://act.mihoyo.com/ys/ugc/tutorial/detail/mhbn4i09l5ns)。字段、签名和全屏下层规则为 `documented / official_document`。
-- 回归：`studio/test/ui-vfx.test.mjs`（目录、Lua生命周期、JSON、非消费式快照、PNG边界）；`studio/test/audio-player.test.mjs`（声音代次、静音/解锁、暂停、失败/重试、冷加载取消）；`web/test/ui-vfx.test.mjs`（HTTP缓存及真实浏览器）。
+- 回归：`studio/test/ui-vfx-catalog.test.mjs`（上游目录解析、内置优先、动态媒体按需校验/离线复用、实测时长）；`studio/test/ui-vfx.test.mjs`（目录、Lua生命周期、JSON、非消费式快照、PNG边界）；`studio/test/audio-player.test.mjs`（声音代次、静音/解锁、暂停、失败/重试、冷加载取消）；`web/test/ui-vfx.test.mjs`（HTTP缓存及真实浏览器）。
 - 浏览器用例使用自包含的合成 VP9 Profile1 / yuv444p 视频，独立已知的 C/T/B 颜色断言，不依赖 OSS 或仓库外素材。覆盖彩色T、羽化、重叠实例顺序及后层蒙版异步完成、Above/Below、全屏cover、手动定帧、循环、预算、损坏/缺失媒体、编辑器搜索/重试、页面切换与解码器清理。
 - 模拟器回归结果标为 `observed / simulator / not_required`；千星游戏时序、精确尺寸/色彩及未覆盖的浏览器/手机/操作系统仍保持 `device_status=pending`，不能把 Chromium 测试作为真机通过。
 

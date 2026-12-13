@@ -28,6 +28,18 @@ function harness(t) {
   return { player, ctx, starts, sources, requests: () => requests }
 }
 
+test('a pending catalog sound plays once when resolved and explicit stop still cancels it', async t => {
+  const { player, starts } = harness(t)
+  player.unlock()
+  const pending = { duration: 0, alive: false }
+  player.sync(snap([row(1, pending), row(2, pending)]), { fresh: true })
+  const resolved = snap([row(1), row(2, { stopped: true, alive: false })])
+  player.sync(resolved)
+  player.sync(resolved)
+  await flush()
+  assert.equal(starts.length, 1)
+})
+
 test('each audio instance plays once, same asset overlaps and shares decoded buffer', async t => {
   const { player, starts, requests } = harness(t)
   player.unlock()

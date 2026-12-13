@@ -7,7 +7,7 @@ import { SimulatorController } from '../host/controller.js'
 import { UI_VFX_CATALOG, uiVfxAsset, uiVfxTime, uiVfxMedia, uiVfxUrl } from '../assets/ui-vfx-catalog.js'
 
 test('effect catalog is scope-safe and references a closed media inventory; loop uses second half', () => {
-  for (const item of UI_VFX_CATALOG) {
+  for (const item of UI_VFX_CATALOG.filter(item => !item.dynamic)) {
     for (const path of [item.video, item.icon, ...item.audio]) {
       assert.ok(uiVfxMedia(path)?.bytes > 0)
       assert.match(uiVfxMedia(path).sha256, /^[a-f0-9]{64}$/)

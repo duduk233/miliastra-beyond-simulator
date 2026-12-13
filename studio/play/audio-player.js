@@ -12,6 +12,7 @@ export class BrowserAudioPlayer {
     this.output = null
     this.buffers = new Map()
     this.voices = new Map()
+    this.pendingCatalog = new Set()
     this.key = ''
     this.sequence = 0
     this.paused = false
@@ -203,13 +204,19 @@ export class BrowserAudioPlayer {
     // New events play once from the start even if cold download exceeds their
     // logical lifetime; explicit StopAudio still cancels delayed playback.
     const rows = first && !fresh ? audio.active : audio.recent
+    const pending = new Set()
     for (const row of rows) {
-      if ((!first && row.instanceId <= this.sequence) || row.stopped || audioDuration(row.audioId) === null || row.duration <= 0) continue
+      if (row.stopped || (!first && row.instanceId <= this.sequence && !this.pendingCatalog.has(row.instanceId))) continue
+      if (row.duration <= 0 || audioDuration(row.audioId) === null) {
+        pending.add(row.instanceId)
+        continue
+      }
       if (this.voices.size >= 64) this.removeVoice(this.voices.keys().next().value)
       const voice = { row, offset: first && !fresh ? Math.max(0, snapshot.time - row.startedAt) : 0,
         source: null, buffer: null, loading: false, done: false }
       this.voices.set(row.instanceId, voice)
     }
+    this.pendingCatalog = pending
     this.sequence = audio.sequence
     this.syncEffects(snapshot, wasPaused)
     for (const voice of this.voices.values()) this.playVoice(voice)
@@ -221,9 +228,12 @@ export class BrowserAudioPlayer {
     for (const effect of snapshot.effects || []) {
       const asset = uiVfxAsset(effect.animationId, effect.kind)
       const path = effect.audioPath
-      const duration = asset?.audio.includes(path) ? uiVfxMedia(path)?.duration : 0
+      const media = asset?.audio.includes(path) ? uiVfxMedia(path) : null
+      const duration = media?.duration
       const offset = Math.max(0, snapshot.time - effect.startedAt)
-      if (!effect.playSoundEffect || !duration || offset >= duration) continue
+      // Dynamic OSS rows have no provider duration. Start the decoded voice and
+      // let Web Audio report its real end instead of silently dropping it.
+      if (!effect.playSoundEffect || !media || duration === 0 || (duration > 0 && offset >= duration)) continue
       const id = `vfx:${effect.id}:${effect.generation}`
       keep.add(id)
       let voice = this.voices.get(id)
@@ -242,6 +252,7 @@ export class BrowserAudioPlayer {
   }
 
   reset() {
+    this.pendingCatalog.clear()
     for (const id of this.voices.keys()) this.removeVoice(id)
     this.key = ''; this.sequence = 0; this.revision = -1; this.paused = false
     this.publish()

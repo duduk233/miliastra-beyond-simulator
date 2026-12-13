@@ -602,6 +602,7 @@ function registerApi(ctx, registry, checkUpdates) {
         const controller = registry.get(body.sessionId, workspacePath)
         let value
         if (action === 'updates') value = await checkUpdates()
+        else if (action === 'asset-catalogs') value = await controller.resolveCatalogs(body)
         else if (action === 'get') value = controller.get()
         else if (action === 'patch') value = controller.patch(body.op)
         else if (action === 'export-list') value = controller.exportAction('list', body)

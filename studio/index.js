@@ -1110,6 +1110,12 @@ export function createStudio(seed, options = {}) {
     return snap
   }
 
+  function playRefreshAssets({ images, prefabs, audio }) {
+    if (!play) return
+    if (images || prefabs) for (const view of play.views) view.viewCache = null
+    if (audio) for (const runtime of play.runtimes) runtime.refreshAudioDurations()
+  }
+
   function playStep(dt, options = {}) {
     if (!play) playStart()
     stepPlay(play, dt)
@@ -1270,6 +1276,7 @@ export function createStudio(seed, options = {}) {
     playSetCanvas,
     playSetView,
     playGet,
+    playRefreshAssets,
     playStatus,
     playStep,
     playRun,

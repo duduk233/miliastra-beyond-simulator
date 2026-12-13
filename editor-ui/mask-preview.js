@@ -1,7 +1,7 @@
 import { groupMaskedPaint, isHardRectMask, paintMaskCanvas } from '../studio/play/image-mask.js'
 import { hasPlaneArea } from '../studio/ui/layout.js'
 import { loadBrowserImageAsset, subscribeImageRefresh } from '../studio/assets/browser.js'
-import { imageAssetKey } from '../studio/assets/catalog.js'
+import { imageAssetKey, isRemoteImage } from '../studio/assets/catalog.js'
 
 // Groups stay in stage coordinates, so existing DOM controls retain their full
 // world transforms. The mask image alone maps local image coordinates to stage.
@@ -21,7 +21,7 @@ export function createMaskedControls(React) {
         asset => { if (active) setLoaded({ key, revision, asset }) },
         () => { /* The image preview reports the load failure; coverage stays empty. */ })
       return () => { active = false }
-    }, [key, revision, mask.primitive])
+    }, [key, revision, mask.primitive, isRemoteImage(mask.imageId, mask.imageSource)])
     const asset = loaded?.key === key && loaded.revision === revision ? loaded.asset : null
     const hard = isHardRectMask(mask)
     const empty = !(width > 0 && height > 0) || !hasPlaneArea(m) || (hard && mask.reverseMaskArea)

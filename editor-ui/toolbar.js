@@ -37,7 +37,7 @@ export function createToolbar(React) {
         e('strong', { className: 'qxsim-workspace-file' }, file || t('工作区存档')),
         directory ? e('small', { className: 'qxsim-workspace-dir', title: path }, directory.slice(0, -1)) : null))
   }
-  return function Toolbar({ snap, page, onPage, onWorkspace, onImport, onExport, onPartial, onSave, onPlay, opening, onReload, onFont }) {
+  return function Toolbar({ snap, page, onPage, onWorkspace, onImport, onExport, onPartial, onSave, onPlay, opening, onReload, onFont, onCatalogs, refreshingCatalogs }) {
     const workspace = snap.workspace?.bound ? snap.workspace.name : t('工作区未绑定')
     const name = snap.save?.name || snap.meta?.name || t('未命名存档')
     const path = snap.storage?.path || ''
@@ -55,6 +55,7 @@ export function createToolbar(React) {
       e('div', { className: 'qxsim-actions' },
         e(Dropdown, { compact: true, name: 'settings', label: t('设置'), trigger: icon(Settings) },
           e('button', { onClick: onReload, 'aria-label': t('重新载入') }, icon(RotateCw), t('重新载入')),
+          e('button', { onClick: onCatalogs, disabled: refreshingCatalogs }, icon(Blocks), t('刷新素材目录')),
           e('button', { onClick: onFont, 'aria-label': t('字体设置') }, icon(Type), t('字体设置')),
           e('select', { className: 'qxsim-control qxsim-language', 'aria-label': t('界面语言'), title: t('界面语言'), value: getLanguagePreference(), onChange: event => setLanguagePreference(event.target.value) },
             e('option', { value: 'auto' }, `${t('自动（系统语言）')} ${getSystemLanguage().language}`), e('option', { value: 'zh' }, '简体中文'), e('option', { value: 'en' }, 'English'))),

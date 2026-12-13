@@ -6,13 +6,14 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { createWebServer } from '../server.js'
 import { ImageAssetStore } from '../../studio/host/image-assets.js'
+import { AssetCatalogs } from '../../studio/host/asset-catalogs.js'
 import { imageAssetUrl } from '../../studio/assets/catalog.js'
 import { createStudio } from '../../studio/index.js'
 import { startTestBrowser } from './browser-helper.mjs'
 
 const { createCanvas } = createRequire(new URL('../../studio/package.json', import.meta.url))('@napi-rs/canvas')
 
-async function setup(t) {
+async function setup(t, { imageId = 101001, catalogFetch } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'qxqy-image-web-'))
   const canvas = createCanvas(2, 2), ctx = canvas.getContext('2d')
   ctx.fillStyle = '#80c840'; ctx.fillRect(0, 0, 2, 2)
@@ -27,11 +28,12 @@ async function setup(t) {
     return String(url).endsWith('.png') ? new Response(png) : Response.json(metadata)
   } })
   const studio = createStudio()
-  studio.patch({ op: 'set', id: 'n9', key: 'imageId', value: 101001 })
+  studio.patch({ op: 'set', id: 'n9', key: 'imageId', value: imageId })
   studio.patch({ op: 'set', id: 'n9', key: 'imageColor', value: 0xffff80ff })
   studio.patch({ op: 'select', id: 'n9' })
   await writeFile(join(directory, 'images.save.json'), JSON.stringify(studio.archiveData()))
-  const app = await createWebServer({ workspace: directory, port: 0, initialPath: 'images.save.json', imageAssets: store })
+  const catalogs = catalogFetch && new AssetCatalogs({ cacheDir: directory, fetch: catalogFetch })
+  const app = await createWebServer({ workspace: directory, port: 0, initialPath: 'images.save.json', imageAssets: store, catalogs })
   const handler = app.server.listeners('request')[0]
   app.server.removeListener('request', handler)
   app.server.on('request', (request, response) => {
@@ -64,6 +66,50 @@ test('image route supports HTTP cache/ETag, rejects unknown IDs and shares cache
   assert.equal(requests.length, 4)
   assert.equal((await fetch(app.url + imageAssetUrl(101019))).status, 200)
   assert.deepEqual(requests.slice(4).map(url => new URL(url).pathname).sort(), ['/images/border/101019.json', '/images/sprite/101019.png'])
+})
+
+test('editor retries an unknown sprite after manual catalog refresh, including after a page reload', {
+  skip: !process.env.QXQY_BROWSER, timeout: 60_000,
+}, async t => {
+  const checks = []
+  const env = await setup(t, { imageId: 113301, catalogFetch: async url => {
+    const path = new URL(url).pathname
+    checks.push(path)
+    if (path !== '/images/data.json') return new Response('offline', { status: 503 })
+    const id = checks.length === 1 ? 101001 : 113301
+    return Response.json({ imageData: { [id]: { id, img: `sprite/${id}.png`, border: `border/${id}.json` } } })
+  } })
+  assert.deepEqual(checks, [])
+  const browser = env.browser = await startTestBrowser(env.directory)
+  const { evaluate, wait } = browser
+  await browser.navigate(env.app.url + '/editor')
+  await wait(`performance.getEntriesByType('resource').some(r => r.name.endsWith('/api/asset-catalogs'))`)
+  assert.deepEqual(checks, ['/images/data.json'])
+  assert.deepEqual(env.requests, [])
+  await evaluate(`document.querySelector('[aria-label="设置"]').click()`)
+  await wait(`Array.from(document.querySelectorAll('button')).some(b => b.textContent === '刷新素材目录')`)
+  await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent === '刷新素材目录').click()`)
+  const loaded = `document.querySelector('canvas[data-image-id="113301"]')?.width === 10`
+  await wait(loaded)
+  assert.equal(checks.length, 5)
+  await browser.navigate(env.app.url + '/editor')
+  await wait(loaded)
+  assert.equal(checks.length, 5, 'a new browser document can reuse additions already known by the server')
+  // The Pixi bundle has its own copy of the catalog module. The editor's
+  // successful download alone is insufficient for this texture to render.
+  await evaluate(`(async () => {
+    const { PixiPlayRenderer, createPlaySession } = await import('/play-renderer.js')
+    const renderer = window.dynamicRenderer = new PixiPlayRenderer(document.createElement('canvas'))
+    const sessionId = sessionStorage.getItem('qxqy-editor-session')
+    const api = async (action, args) => (await (await fetch('/editor/api/play', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({sessionId, action, args})
+    })).json()).value
+    const play = window.dynamicPlay = createPlaySession({ renderer, api })
+    await play.start()
+  })()`)
+  await wait(`!!dynamicRenderer.imageTextures.get('StaticReference:113301')?.texture`)
+  await evaluate(`dynamicPlay.stop().then(() => dynamicRenderer.destroy())`)
+  assert.equal(env.requests.length, 2)
 })
 
 test('real browser: DOM tint, HTTP cache, Pixi static completion, stale-ID races, shared textures and refresh', {

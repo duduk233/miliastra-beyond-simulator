@@ -6,6 +6,18 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 const hash = data => createHash('sha256').update(data).digest('hex')
 
+export async function readAssetBytes(response, limit) {
+  if (Number(response.headers.get('content-length')) > limit) throw new Error('Asset response too large')
+  const chunks = []
+  let size = 0
+  for await (const chunk of response.body) {
+    size += chunk.length
+    if (size > limit) throw new Error('Asset response too large')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
+}
+
 export function defaultAssetCacheDir(kind) {
   return join(process.platform === 'win32' ? (process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'))
     : process.platform === 'darwin' ? join(homedir(), 'Library', 'Caches')
@@ -37,15 +49,7 @@ export class DiskAssetStore {
   async download(path, limit, signal, refresh) {
     const response = await this.fetcher(new URL(path, this.source), { signal, redirect: 'error', cache: refresh ? 'no-cache' : 'default' })
     if (!response.ok) throw Object.assign(new Error(`Asset source returned HTTP ${response.status}`), { status: response.status })
-    if (Number(response.headers.get('content-length')) > limit) throw new Error('Asset response too large')
-    const chunks = []
-    let size = 0
-    for await (const chunk of response.body) {
-      size += chunk.length
-      if (size > limit) throw new Error('Asset response too large')
-      chunks.push(chunk)
-    }
-    return Buffer.concat(chunks)
+    return readAssetBytes(response, limit)
   }
 
   async cached(path) {

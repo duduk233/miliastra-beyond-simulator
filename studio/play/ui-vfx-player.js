@@ -1,4 +1,4 @@
-import { uiVfxAsset, uiVfxTime, uiVfxUrl } from '../assets/ui-vfx-catalog.js'
+import { recordVfxDuration, uiVfxAsset, uiVfxTime, uiVfxUrl } from '../assets/ui-vfx-catalog.js'
 import { applyMatrix, invertMatrix } from '../ui/layout.js'
 import { createMaskSampler } from './image-mask.js'
 import { loadBrowserImageAsset, subscribeImageRefresh } from '../assets/browser.js'
@@ -130,6 +130,9 @@ export class BrowserUIVfxPlayer {
       if (this.disposed || entry.failed || this.entries.get(id) !== entry) return
       try {
         if (video.videoWidth !== asset.width * 2 || video.videoHeight !== asset.height) throw new Error('Unexpected packed C/T dimensions')
+        // Dynamic rows arrive without duration. The decoded video is the
+        // authoritative length; record it before culling or loop projection.
+        recordVfxDuration(asset.id, video.duration)
         entry.ready = true
         clearTimeout(entry.timer)
         this.advance(entry)

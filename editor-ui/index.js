@@ -22,6 +22,7 @@ import { createMaskedControls } from './mask-preview.js'
 import { GUID_MIN, GUID_MAX, isValidGuid } from '../studio/gia/guid.js'
 import { isRemoteImage, imageAssetKey } from '../studio/assets/catalog.js'
 import { refreshBrowserImage } from '../studio/assets/browser.js'
+import { catalogNeeds, installCatalogs, resolveImageBoxes } from '../studio/assets/catalog-sync.js'
 import { loadBrowserFont } from '../studio/play/browser-font.js'
 import { createFontSettings } from './font-settings.js'
 import { createFooter } from './footer.js'
@@ -443,6 +444,8 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       const [savePath, setSavePath] = React.useState(null)
       const [saving, setSaving] = React.useState(false)
       const [refreshingImage, setRefreshingImage] = React.useState(false)
+      const [refreshingCatalogs, setRefreshingCatalogs] = React.useState(false)
+      const catalogChecks = React.useRef(new Map())
       const [notice, setNotice] = React.useState(''); const fileInputRef = React.useRef(null)
       const [exportWarnings, setExportWarnings] = React.useState([])
       const [exportMode, setExportMode] = React.useState('')
@@ -461,6 +464,8 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       const hasDraft = React.useRef(false)
       React.useLayoutEffect(() => { hasDraft.current = Boolean(logicDraft.dirty || scriptDraft?.dirty) }, [logicDraft, scriptDraft])
       const comparison = useComparison(snap, hiddenCanvasIds, setHiddenCanvasIds, patch, setNotice)
+      const visible = React.useMemo(() => snap && visibleControls(snap.boxes, snap.tree, hiddenCanvasIds),
+        [snap?.boxes, snap?.tree, hiddenCanvasIds])
       function accept(next, { replaceProject = false } = {}) {
         snapRef.current = next; setSnap(next)
         if (replaceProject) {
@@ -477,6 +482,35 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       }
       const reload = React.useCallback(async () => { try { setError(''); accept(await callApi(sessionId, 'get')) } catch (reason) { setError(reason?.message || String(reason)) } }, [sessionId])
       React.useEffect(() => { void reload() }, [reload])
+      React.useEffect(() => {
+        if (page !== 'ui' || !visible) return
+        const needs = catalogNeeds({ boxes: visible.boxes })
+        for (const kind of Object.keys(needs)) {
+          if (catalogChecks.current.get(kind) > Date.now()) delete needs[kind]
+          else catalogChecks.current.set(kind, Date.now() + 60_000)
+        }
+        if (Object.keys(needs).length) void syncCatalogs(needs)
+      }, [page, visible])
+
+      async function syncCatalogs(needs, force = false) {
+        if (force) { setRefreshingCatalogs(true); setError(''); setNotice(t('正在刷新素材目录…')) }
+        try {
+          const { additions, failed, disabled } = await callApi(sessionId, 'asset-catalogs', { needs, force })
+          installCatalogs(additions)
+          const current = snapRef.current
+          if (current && Object.keys(additions).length) {
+            snapRef.current = { ...current, boxes: resolveImageBoxes(current.boxes) }
+            setSnap(snapRef.current)
+          }
+          if (force) {
+            if (disabled) setNotice(t('当前仅使用内置素材目录'))
+            else if (failed.length) { setNotice(''); setError(`${t('素材目录刷新失败，已保留原目录')} (${failed.join(', ')})`) }
+            else setNotice(t('素材目录已刷新'))
+          }
+        } catch (error) {
+          if (force) { setNotice(''); setError(error.message) }
+        } finally { if (force) setRefreshingCatalogs(false) }
+      }
       // Agent requests share the editor's queue, but keep the revision observed by
       // the caller instead of rebasing the change onto a newer UI edit.
       React.useEffect(() => connectTools?.(task => {
@@ -786,7 +820,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       const clientTemplates = snap.asset?.type === 'client-control-template'
       const canInspectorScript = Boolean(snap.inspector && snap.inspector.kind !== 'server-container')
       const canEditControlGuid = Boolean(snap.inspector && (snap.inspector.kind !== 'server-container' || snap.asset?.type === 'server-control-template'))
-      const { excluded: canvasHiddenIds, boxes: renderBoxes } = visibleControls(snap.boxes, snap.tree, hiddenCanvasIds)
+      const { excluded: canvasHiddenIds, boxes: renderBoxes } = visible
       const selectionBox = renderBoxes.find(box => box.id === snap.selectedId)
       function renderStage(boxes, scale, handlers, label) {
         const ghost = handlers && comparison.mode && comparison.ghost
@@ -843,7 +877,8 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
         e('input', { ref: fileInputRef, hidden: true, type: 'file', accept: '.json,.gia,.lua,application/json,application/octet-stream,text/plain', onChange: event => void importFile(event.target.files?.[0]) }),
         e(Toolbar, { snap, page, onPage: leavePage, onWorkspace: () => setPicker('open'), onImport: () => fileInputRef.current?.click(),
           onExport: exportFile, onPartial: openPartialExport, onSave: showSave ? openSave : null, onPlay: startPlay,
-          opening: playLauncher.opening, onReload: reload, onFont: () => setFontSettingsOpen(true) }),
+          opening: playLauncher.opening, onReload: reload, onFont: () => setFontSettingsOpen(true),
+          refreshingCatalogs, onCatalogs: () => syncCatalogs({}, true) }),
         tutorial.guide,
         e('div', { className: 'qxsim-editor-body' },
         e(ControlGuidSyncPanel, { snap, patch, prepare: saveScriptDraft, copy: copyGuidChanges,

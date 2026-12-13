@@ -1,5 +1,6 @@
 import { parentPort } from 'node:worker_threads'
 import { createStudio } from '../index.js'
+import { installCatalogs } from '../assets/catalog-sync.js'
 import { DEFAULT_PLAY_FPS, validatePlayFps } from '../play/frame-rate.js'
 
 let studio = null
@@ -282,6 +283,10 @@ function run(action, args = {}) {
 parentPort.on('message', (message) => {
   const { id, action, args = {} } = message || {}
   try {
+    if (message.catalogs) {
+      installCatalogs(message.catalogs)
+      studio?.playRefreshAssets(message.catalogs)
+    }
     if (!leaseAllows(action, args)) {
       parentPort.postMessage({ id, ok: true, value: { preempted: true }, error: null })
       return

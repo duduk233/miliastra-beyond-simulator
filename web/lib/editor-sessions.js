@@ -17,7 +17,7 @@ export class EditorSessions {
     this.maxSessions = Math.max(1, Math.floor(Number(maxSessions) || 8))
     this.sequence = 0
     this.sessions = new Map()
-    this.imageAssets = imageAssets
+    this.controllerOptions = { imageAssets, catalogs: options.catalogs }
     this.quickStart = createQuickStartSource(options)
     this.quickStartPending = new Map()
     this.idleMs = options.sessionIdleMs ?? 15 * 60_000
@@ -29,7 +29,7 @@ export class EditorSessions {
   getSession(id) {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw new Error('Invalid editor sessionId')
     if (!this.sessions.has(id)) {
-      const controller = new SimulatorController(this.workspace, { imageAssets: this.imageAssets })
+      const controller = new SimulatorController(this.workspace, this.controllerOptions)
       const row = { controller, inFlight: 0 }
       if (this.initialPath) this.load(row, this.initialPath)
       this.sessions.set(id, row)
@@ -37,7 +37,7 @@ export class EditorSessions {
     const row = this.sessions.get(id)
     if (!row.controller) {
       const state = JSON.parse(inflateSync(row.parked).toString('utf8'))
-      const controller = new SimulatorController(this.workspace, { imageAssets: this.imageAssets })
+      const controller = new SimulatorController(this.workspace, this.controllerOptions)
       controller.studio = createStudio(state.archive, { workspacePath: this.workspace, restoreSession: true })
       Object.assign(controller, state.storage)
       Object.assign(controller.scriptSync, state.scriptSync)
@@ -96,6 +96,7 @@ export class EditorSessions {
   async call(action, body, signal) {
     if (action === 'quick-start-info') return this.quickStart.info
     if (action === 'quick-start-open') return this.openQuickStart(body.sessionId, signal)
+    if (action === 'asset-catalogs') return this.getSession(body.sessionId).controller.resolveCatalogs(body)
     if (!ACTIONS.has(action)) throw new Error('Unknown editor action')
     const row = this.getSession(body.sessionId)
     const controller = row.controller
@@ -145,7 +146,7 @@ export class EditorSessions {
     const pending = (async () => {
       const data = await this.quickStart.load(signal)
       if (this.sessions.has(id)) throw new Error('教学会话已用于其他工程，请先保存并重新打开编辑页')
-      const controller = new SimulatorController(this.workspace, { imageAssets: this.imageAssets })
+      const controller = new SimulatorController(this.workspace, this.controllerOptions)
       try {
         controller.importData('json', data, 'flappy-fish.save.json')
         const row = { controller, inFlight: 0, used: ++this.sequence, touched: this.now(), quickStart: {

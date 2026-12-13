@@ -35,7 +35,7 @@ end
 https://oss.070077.xyz/audio/50888.mp3
 ```
 
-`studio/assets/audio-catalog.js` 固定该快照的白名单及毫秒时长；以 base36 字符串按 ID 顺序存储，解析后换算为秒。更新目录时需同时核对 ID 与时长，清单存在不等于所有音频均可下载。
+`studio/assets/audio-catalog.js` 内置该快照的白名单及毫秒时长，以 base36 字符串按 ID 顺序存储，解析后换算为秒。试玩首次遇到未知音效时[按需查音频目录](image-assets.md#按需更新素材目录)，校验 ID、MP3 路径和秒数。清单存在不等于所有音频均可下载。
 
 缓存与图片复用 `studio/host/asset-cache.js`：
 
@@ -81,10 +81,10 @@ https://oss.070077.xyz/audio/50888.mp3
 官方文档明确三接口的签名与用途；以下不是新增真机证据：
 
 - `IsAudioAlive` 按素材清单时长和 Runtime `clock.time` 确定，到时自然结束；不由浏览器下载/解码或设备音频时钟反向控制 Lua。`PauseLevelTime` 不暂停这条时钟；调试暂停不推进它，手动 step 可以推进。
-- 未知 ID 返回一个不同的实例 ID，存活为 false，并记录去重警告；停止未知或已经结束的实例为 no-op。
+- 未知 ID 返回独立实例 ID，目录返回前 `IsAudioAlive` 为 false。查到时长后按实例原始开始时间计算剩余寿命，已经停止的实例不会恢复。需在 Lua 首次调用时就读到新音效时长，可先在设置中刷新目录再开局。
 - 每个 Runtime 最多保留 128 个活跃实例、最近 128 条播放记录；浏览器最多 64 个声音，超过上限回收最早项。
 - 参数严格要求整数数值；整值浮点可用，字符串/小数拒绝。
-- Runtime 单独使用时需注入 `audioDuration(id)`，Studio 统一注入固定目录。不在 Runtime 内访问网络或存储素材。
+- Runtime 单独使用时需注入 `audioDuration(id)`，Studio 统一注入目录查询函数。Runtime 不访问网络或存储素材。
 - 上述Lua API不提供循环、音量控制、空间音效或按钮`clickAudioId`自动播放；界面动效的独立声音策略见[动效播放](ui-vfx-playback.md#时钟与声音策略)。
 
 ## 验证

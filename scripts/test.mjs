@@ -25,7 +25,8 @@ for (const directory of PACKAGES) {
   // Each browser fixture starts a separate SwiftShader process. Run those
   // serially so CPU/GPU contention cannot turn CDP deadlines into failures.
   const browserArgs = directory === 'web' && (process.env.QXQY_BROWSER || process.env.QXQY_ELECTRON) ? ['--test-concurrency=1'] : []
-  const result = spawnSync(process.execPath, ['--test', ...browserArgs, ...files], { cwd: join(root, directory), stdio: 'inherit', windowsHide: true })
+  const result = spawnSync(process.execPath, ['--test', ...browserArgs, ...files], { cwd: join(root, directory), stdio: 'inherit', windowsHide: true,
+    env: { ...process.env, QXQY_ASSET_CATALOG: 'builtin' } })
   if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status || 1)
 }
