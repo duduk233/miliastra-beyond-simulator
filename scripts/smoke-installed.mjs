@@ -30,7 +30,10 @@ for (const name of ['dsh-plugin-beyond-simulator', 'beyond-simulator-mcp', 'beyo
   manifests.set(name, manifest)
   assert.equal(manifest.devDependencies, undefined)
   for (const script of ['prepare', 'preinstall', 'install', 'postinstall', 'prepack']) assert.equal(manifest.scripts?.[script], undefined)
-  assert.ok(!JSON.stringify(manifest.dependencies).match(/workspace:|file:|link:/))
+  assert.ok(!JSON.stringify(manifest.dependencies).match(/workspace:|file:|link:|https?:|git[+:]|github:/))
+  const dist = join(process.cwd(), 'node_modules', name, name === 'dsh-plugin-beyond-simulator' ? 'dsh-plugin/dist' : 'dist')
+  assert.ok(WebAssembly.validate(await readFile(join(dist, 'lua53.wasm'))))
+  assert.match(await readFile(join(dist, 'LUA-NOTICE.txt'), 'utf8'), /Lua\.org/)
 }
 
 const controller = new SimulatorController(workspace)

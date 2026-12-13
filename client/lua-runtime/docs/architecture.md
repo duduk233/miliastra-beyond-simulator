@@ -1,7 +1,7 @@
 # Lua 运行时架构
 
 包路径：`simulator/client/lua-runtime`（npm name：`qxqy-lua-runtime`）  
-语言：LuaNode-VM（Lua 5.3，有符号 64 位整数）+ 自写宿主。
+语言层使用 [Lua.org 发布的 Lua 5.3.6](https://www.lua.org/ftp/) 编译为 WebAssembly，保留有符号 64 位整数和双精度浮点。JavaScript 宿主实现千星客户端 API。
 不负责 UI JSON / GIA / 编辑器 / DSH 插件壳。
 
 ## 分层
@@ -31,6 +31,16 @@ Runtime 管理逻辑状态；宿主提供画布、输入与素材能力。像素
 | 布局平台与视口 | [Studio 布局](../../../studio/README.md#json-画布布局与-gia-平台槽) |
 | Worker 手动/实时时钟与帧率 | [试玩时钟](../../../mcp/README.md#试玩时钟) |
 
+## Lua WASM
+
+`wasm/index.js` 在首次创建 Runtime 时从同目录读取 `lua53.wasm`，每个 Node 线程只编译一次。每个玩家的 Runtime 各自实例化一份内存，各脚本在其中申请独立的 `lua_State`。宿主的挂载、步进和输入仍为同步调用。前端只接收场景和音效等数据。
+
+- Lua 的 `i64` 经 WebAssembly 边界传递为 `BigInt`，仅在安全范围内转为 `Number`。字符串按字节长度复制。脚本持有的控件引用和临时函数通过 `userdata` 绑定，Lua 回收时释放对应的 JS 引用。
+- 脚本在事件回调或 `Invoke` 中销毁自身时，先撤销对外注册。`withLuaStack` 等最外层调用取完返回值、清理栈后再执行 `lua_close`。失效脚本的旧引用不能调用后来在同一地址分配的脚本。
+- `pcall` 捕获的脚本错误沿用 Lua 的异常处理。WASM 异常跳转只恢复匹配的保护帧。若运行时出现 WebAssembly trap，重启试玩可获得新的实例。WASI 不开放目录，模块由宿主加载，脚本入口只接受文本。
+
+分发入口见[分发设计](../../../DISTRIBUTION.md)。`test/wasm.test.mjs` 验证在回调中销毁脚本、跨脚本返回、异常恢复、内存增长及引用回收。
+
 ## 模块值与环境实现
 
 每个挂载脚本拥有一台 Lua VM；其 require 模块在同一 VM 中用独立 `_ENV` 执行。模块环境从挂载代码执行前的沙箱/宿主全局表复制，`_G` 指向模块自身，`script` 是该模块的独立身份。模块导出值直接放入所属 VM 的 registry，路径别名及嵌套 require 共用缓存；不得经 `toJs` / `pushValue` 往返，否则循环表、metatable 与函数 upvalue 会损坏。卸载挂载脚本时一起释放缓存和环境。跨脚本 VM 的身份限制见[生命周期与字段读回](observed-contract.md#tween-缓动生命周期边界与字段读回)。
@@ -46,6 +56,8 @@ Runtime 管理逻辑状态；宿主提供画布、输入与素材能力。像素
 |---|---|
 | `src/runtime.js` | 会话、game/script、require、生命周期 |
 | `src/lua-bridge.js` | Lua 与 JavaScript 值转换、沙箱 |
+| `wasm/index.js` | 同步加载、Lua C API、状态及宿主引用管理 |
+| `src/stdlib.js` | 本地时间和回放用随机序列 |
 | `src/scene.js` | 控件树 |
 | `src/tween.js` | Tween / Sequence |
 | `src/color.js` | 打包色 |

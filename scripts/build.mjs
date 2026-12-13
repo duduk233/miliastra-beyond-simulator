@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { root, products, cleanGenerated } from './paths.mjs'
 import { distributable } from './distribution-filter.mjs'
 
-const external = ['@deepseek-ai/*', '@napi-rs/canvas', 'luanode-vm', 'protobufjs']
+const external = ['@deepseek-ai/*', '@napi-rs/canvas', 'protobufjs']
 // The GIA codec parses its schema during import. Keep the full protobuf
 // implementation inside DSH bundles rather than relying on a host process's
 // mutable CommonJS module cache or dependency interop for protobuf.parse.
@@ -25,6 +25,10 @@ export async function buildProduct(product) {
   const output = join(root, product, 'dist')
   await cleanGenerated(output, join(root, product))
   await mkdir(output, { recursive: true })
+  // Both the bundled Node entry and its Worker resolve the same sibling WASM.
+  const luaDir = join(root, 'client/lua-runtime/wasm')
+  await copyFile(join(luaDir, 'lua53.wasm'), join(output, 'lua53.wasm'))
+  await copyFile(join(luaDir, 'NOTICE.txt'), join(output, 'LUA-NOTICE.txt'))
   if (product === 'dsh-plugin') {
     const presetRoot = join(root, 'agent/wonderland-lua-builder')
     const presetMeta = await readFile(join(presetRoot, 'preset.yml'), 'utf8')

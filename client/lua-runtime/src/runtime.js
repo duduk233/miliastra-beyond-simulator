@@ -1,7 +1,8 @@
 import {
-  lua, lauxlib, lualib, to_luastring, sl,
+  lua, lauxlib, lualib, to_luastring, sl, checkStack, withLuaStack,
   LUA_OK, LuaFloat, customVariableValue, pushValue, toJs, attachHost, hostOf, hostFromLua,
   installSandbox, luaString, SCRIPT_HOST_KEY, retainLuaFunction, unrefLuaFunction, closeLuaState,
+  setHostGlobal, pushGlobalCall,
 } from './lua-bridge.js'
 import { Control, DEEP_DIRTY_FIELDS, luaFieldAccess, luaHasMethod, printTree, walk } from './scene.js'
 import { Tween, TweenSequence } from './tween.js'
@@ -147,6 +148,7 @@ export class LuaRuntime {
     try {
       return fn(...args)
     } catch (err) {
+      if (err instanceof WebAssembly.RuntimeError) throw err
       this.log('lua-error', err && err.message ? err.message : String(err))
     }
   }
@@ -212,6 +214,7 @@ export class LuaRuntime {
               scriptMappingId: script.scriptMappingId,
             })
           } catch (err) {
+            if (err instanceof WebAssembly.RuntimeError) throw err
             const message = err && err.message ? err.message : String(err)
             this.mountErrors.push(message)
             this.log('lua-error', message)
@@ -738,8 +741,9 @@ export class LuaRuntime {
   bindScriptEnv(script) {
     const L = script.env
     if (!L) return null
+    if (L.vm.failed) throw new Error('Lua VM failed, restart play')
     this.pushScript(L, script)
-    lua.lua_setglobal(L, sl('script'))
+    setHostGlobal(L, 'script')
     return L
   }
 
@@ -751,7 +755,7 @@ export class LuaRuntime {
     script.lifecyclePhase = 'OnDisable'
     this.bindScriptEnv(script)
     this.callGlobal(script.env, 'OnDisable')
-    script.lifecyclePhase = 'disabled'
+    if (script.alive) script.lifecyclePhase = 'disabled'
     this.lifecyclePhase = savedPhase
   }
 
@@ -763,7 +767,7 @@ export class LuaRuntime {
     script.lifecyclePhase = 'OnEnable'
     this.bindScriptEnv(script)
     this.callGlobal(script.env, 'OnEnable')
-    script.lifecyclePhase = 'running'
+    if (script.alive) script.lifecyclePhase = 'running'
     this.lifecyclePhase = savedPhase
   }
 
@@ -771,7 +775,7 @@ export class LuaRuntime {
     if (!script || !script.alive) return
     const L = script.env
     const savedPhase = this.lifecyclePhase
-    if (L) {
+    if (L && !L.vm.failed) {
       if (script.lifecyclePhase === 'running') {
         this.lifecyclePhase = 'OnDisable'
         script.lifecyclePhase = 'OnDisable'
@@ -811,7 +815,7 @@ export class LuaRuntime {
     lua.lua_pushcfunction(L, (LL) => {
       const obj = hostFromLua(LL, 1) || hostOf(lua.lua_touserdata(LL, 1))
       const key = luaString(LL, 2)
-      if (methods[key] && (!hasMethod || hasMethod(obj, key))) {
+      if (Object.hasOwn(methods, key) && (!hasMethod || hasMethod(obj, key))) {
         lua.lua_pushcfunction(LL, methods[key])
         return 1
       }
@@ -819,6 +823,7 @@ export class LuaRuntime {
       try {
         v = getField(obj, key)
       } catch (err) {
+        if (err instanceof WebAssembly.RuntimeError) throw err
         return lauxlib.luaL_error(LL, sl(String(err.message || err)))
       }
       if (v === undefined) {
@@ -837,6 +842,7 @@ export class LuaRuntime {
         setField(obj, key, val)
         return 0
       } catch (err) {
+        if (err instanceof WebAssembly.RuntimeError) throw err
         lua.lua_pushstring(LL, sl(String(err.message || err)))
         return lua.lua_error(LL)
       }
@@ -870,6 +876,7 @@ export class LuaRuntime {
         }
         if (ret === undefined) return 0
         if (Array.isArray(ret) && ret.__multi) {
+          checkStack(LL, ret.length + 8)
           for (const x of ret) pushValue(LL, rt, x)
           return ret.length
         }
@@ -898,6 +905,7 @@ export class LuaRuntime {
         pushValue(LL, rt, ret)
         return 1
       } catch (err) {
+        if (err instanceof WebAssembly.RuntimeError) throw err
         lua.lua_pushstring(LL, sl(String(err.message || err)))
         return lua.lua_error(LL)
       }
@@ -1195,6 +1203,7 @@ export class LuaRuntime {
       return 1
     } catch (err) {
       cache.delete(path)
+      if (err instanceof WebAssembly.RuntimeError) throw err
       lua.lua_settop(L, top)
       lua.lua_pushstring(L, sl(`failed to load script '${requestedPath}': ${err.message || err}`))
       return lua.lua_error(L)
@@ -1202,19 +1211,25 @@ export class LuaRuntime {
   }
 
   newLuaThread() {
-    const L = lauxlib.luaL_newstate()
-    lualib.luaL_openlibs(L)
-    installSandbox(L)
-    this.installMetatables(L)
-    this.installGlobals(L)
-    this.luaStates.add(L)
-    // Capture only the pristine sandbox/host surface, before the caller adds
-    // globals. Copying the caller's live _G would leak its application globals.
-    lua.lua_pushglobaltable(L)
-    this.copyLuaEnvironment(L, -1)
-    lua.lua_remove(L, -2)
-    this.moduleBaseEnvironments.set(L, lauxlib.luaL_ref(L, LUA_REGISTRYINDEX))
-    return L
+    const L = lauxlib.luaL_newstate(this.L)
+    try {
+      checkStack(L, 64)
+      lualib.luaL_openlibs(L)
+      installSandbox(L)
+      this.installMetatables(L)
+      this.installGlobals(L)
+      // Capture the pristine environment before user globals are added.
+      lua.lua_pushglobaltable(L)
+      this.copyLuaEnvironment(L, -1)
+      lua.lua_remove(L, -2)
+      this.moduleBaseEnvironments.set(L, lauxlib.luaL_ref(L, LUA_REGISTRYINDEX))
+      this.luaStates.add(L)
+      return L
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) L.vm.failed = true
+      closeLuaState(L)
+      throw error
+    }
   }
 
   copyLuaEnvironment(L, source) {
@@ -1234,12 +1249,9 @@ export class LuaRuntime {
 
   closeTrackedLuaState(L) {
     if (!L || !this.luaStates.has(L)) return
-    for (const cached of this.requireCache.get(L)?.values() || []) {
-      if (cached.ref != null) lauxlib.luaL_unref(L, LUA_REGISTRYINDEX, cached.ref)
-    }
+    // lua_close releases the entire registry, including cached modules. Never
+    // modify it while a callback is still unwinding a self-destroyed script.
     this.requireCache.delete(L)
-    const baseRef = this.moduleBaseEnvironments.get(L)
-    if (baseRef != null) lauxlib.luaL_unref(L, LUA_REGISTRYINDEX, baseRef)
     this.moduleBaseEnvironments.delete(L)
     this.luaStates.delete(L)
     if (this.luaFunctions) {
@@ -1304,23 +1316,26 @@ export class LuaRuntime {
     rec.invoke = (name, args, preserveFloats) => this.invokeOn(L, name, args, preserveFloats)
     if (control) control.scripts.push(rec)
     this.mountedScripts.push(rec)
-    this.pushScript(L, rec)
-    lua.lua_setglobal(L, sl('script'))
     const savedPhase = this.lifecyclePhase
     try {
+      this.bindScriptEnv(rec)
       this.lifecyclePhase = 'OnInit'
       rec.lifecyclePhase = 'OnInit'
       this.runChunk(L, source, path)
+      if (!rec.alive) return rec
       const initError = this.callGlobal(L, 'OnInit')
       if (initError) this.mountErrors.push(initError)
+      if (!rec.alive) return rec
       this.lifecyclePhase = 'OnEnable'
       rec.lifecyclePhase = 'OnEnable'
       const enableError = this.callGlobal(L, 'OnEnable')
       if (enableError) this.mountErrors.push(enableError)
+      if (!rec.alive) return rec
       this.lifecyclePhase = 'OnStart'
       rec.lifecyclePhase = 'OnStart'
       const startError = this.callGlobal(L, 'OnStart')
       if (startError) this.mountErrors.push(startError)
+      if (!rec.alive) return rec
       this.lifecyclePhase = 'running'
       rec.lifecyclePhase = 'running'
       return rec
@@ -1335,56 +1350,34 @@ export class LuaRuntime {
       if (L && L !== this.L) this.closeTrackedLuaState(L)
       rec.env = null
       throw error
+    } finally {
+      if (!rec.alive) this.lifecyclePhase = savedPhase
     }
   }
 
   runChunk(L, source, name) {
     const src = String(source).replace(/^\uFEFF/, '')
     const buf = to_luastring(src)
-    const status = lauxlib.luaL_loadbuffer(L, buf, buf.length, sl(`@${name}`))
-    if (status !== LUA_OK) {
-      const msg = luaString(L, -1) || `luaL_loadbuffer status ${status}`
-      lua.lua_pop(L, 1)
-      throw new Error(msg)
-    }
-    const call = lua.lua_pcall(L, 0, 0, 0)
-    if (call !== LUA_OK) {
-      const msg = luaString(L, -1) || `lua_pcall status ${call}`
-      lua.lua_pop(L, 1)
-      throw new Error(msg)
-    }
+    withLuaStack(L, () => {
+      const status = lauxlib.luaL_loadbuffer(L, buf, buf.length, sl(`@${name}`))
+      if (status !== LUA_OK) throw new Error(luaString(L, -1) || `luaL_loadbuffer status ${status}`)
+      const call = lua.lua_pcall(L, 0, 0, 0)
+      if (call !== LUA_OK) throw new Error(luaString(L, -1) || `lua_pcall status ${call}`)
+    })
   }
 
-  callGlobal(L, name) {
-    lua.lua_getglobal(L, sl(name))
-    if (lua.lua_isfunction(L, -1)) {
-      const st = lua.lua_pcall(L, 0, 0, 0)
+  callGlobal(L, name, dt) {
+    return withLuaStack(L, () => {
+      pushGlobalCall(L, name)
+      if (dt !== undefined) lua.lua_pushnumber(L, dt)
+      const st = lua.lua_pcall(L, dt === undefined ? 1 : 2, 0, 0)
       if (st !== LUA_OK) {
-        const msg = luaString(L, -1)
-        lua.lua_pop(L, 1)
-        const error = `${name}: ${msg}`
+        const error = `${name}: ${luaString(L, -1)}`
         this.log('lua-error', error)
         return error
       }
-    } else {
-      lua.lua_pop(L, 1)
-    }
-    return null
-  }
-
-  callGlobalDt(L, name, dt) {
-    lua.lua_getglobal(L, sl(name))
-    if (lua.lua_isfunction(L, -1)) {
-      lua.lua_pushnumber(L, dt)
-      const st = lua.lua_pcall(L, 1, 0, 0)
-      if (st !== LUA_OK) {
-        const msg = luaString(L, -1)
-        lua.lua_pop(L, 1)
-        this.log('lua-error', `${name}: ${msg}`)
-      }
-    } else {
-      lua.lua_pop(L, 1)
-    }
+      return null
+    })
   }
 
   // script:Invoke(funcName, ...). Device (TWINV v1): within one script the
@@ -1396,17 +1389,20 @@ export class LuaRuntime {
     if (!target || target.__kind !== 'Script') return lauxlib.luaL_error(LL, sl("bad self to 'Invoke' (Script expected)"))
     const name = luaString(LL, 2)
     const L = target.env
-    if (!L || L.l_G !== LL.l_G) {
+    if (!L || !target.alive) return lauxlib.luaL_error(LL, sl('attempt to call a destroyed Lua script'))
+    if (L !== LL) {
       const args = []
       for (let i = 3; i <= lua.lua_gettop(LL); i++) args.push(toJs(LL, this, i, true))
       let ret
       try {
         ret = target.invoke(name, args, true)
       } catch (err) {
+        if (err instanceof WebAssembly.RuntimeError) throw err
         return lauxlib.luaL_error(LL, sl(String(err.message || err)))
       }
       if (ret === undefined) return 0
       const results = Array.isArray(ret) && ret.__multi ? ret : [ret]
+      checkStack(LL, results.length + 8)
       for (const x of results) pushValue(LL, this, x)
       return results.length
     }
@@ -1422,12 +1418,10 @@ export class LuaRuntime {
   }
 
   invokeOn(L, name, args, preserveFloats = false) {
-    const top = lua.lua_gettop(L)
-    try {
-      lua.lua_getglobal(L, sl(name))
-      if (!lua.lua_isfunction(L, -1)) return undefined
+    return withLuaStack(L, top => {
+      pushGlobalCall(L, name)
       for (const a of args) pushValue(L, this, a)
-      const st = lua.lua_pcall(L, args.length, LUA_MULTRET, 0)
+      const st = lua.lua_pcall(L, args.length + 1, LUA_MULTRET, 0)
       if (st !== LUA_OK) throw new Error(luaString(L, -1))
       const n = lua.lua_gettop(L) - top
       if (n === 0) return undefined
@@ -1436,20 +1430,15 @@ export class LuaRuntime {
       for (let i = 1; i <= n; i++) results.push(toJs(L, this, top + i, preserveFloats))
       results.__multi = true
       return results
-    } finally {
-      lua.lua_settop(L, top)
-    }
+    }, args.length)
   }
 
   runScriptPhase(phaseName, dt) {
     for (const s of this.mountedScripts) {
       if (!this.scriptCanRun(s)) continue
-      const L = s.env
-      if (!L) continue
-      this.pushScript(L, s)
-      lua.lua_setglobal(L, sl('script'))
       if (phaseName === 'OnUpdate' && !s.updateEnabled) continue
-      this.callGlobalDt(L, phaseName, dt)
+      const L = this.bindScriptEnv(s)
+      if (L) this.callGlobal(L, phaseName, dt)
     }
   }
 
@@ -1533,7 +1522,7 @@ export class LuaRuntime {
     const L = this.L
     lua.lua_createtable(L, 0, 5)
     const setFn = (name, fn) => {
-      lua.lua_pushcfunction(L, fn)
+      lua.lua_pushcclosure(L, fn, 0)
       lua.lua_setfield(L, -2, sl(name))
     }
     setFn('var', (LL) => {
@@ -1565,7 +1554,7 @@ export class LuaRuntime {
       lua.lua_pushboolean(LL, fn ? !!fn(luaString(LL, 1)) : false)
       return 1
     })
-    lua.lua_setglobal(L, sl('query'))
+    setHostGlobal(L, 'query')
     this.runChunk(L, source, 'autotest-assert')
     return true
   }
@@ -1578,6 +1567,9 @@ export class LuaRuntime {
     this.luaFunctions.clear()
     for (const L of [...this.luaStates]) this.closeTrackedLuaState(L)
     this.L = null
+    this.animations.clear()
+    this.tweens.clear()
+    this.sequences.clear()
     this.audios.clear()
     this.audioHistory.length = 0
     this.audioWarnings.clear()

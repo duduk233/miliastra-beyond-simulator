@@ -26,7 +26,8 @@ export async function packProducts({ build = true } = {}) {
     // Consumers install prebuilt code; they never need the source build tools.
     manifest.scripts = product === 'web' ? { start: 'node dist/server.js' } : {}
     for (const [name, spec] of Object.entries({ ...manifest.dependencies, ...manifest.peerDependencies })) {
-      if (/^(file:|link:|workspace:)/.test(spec)) throw new Error(`Unresolved release dependency: ${name}=${spec}`)
+      // pnpm rejects URL and Git subdependencies with blockExoticSubdeps.
+      if (/^(file:|link:|workspace:|https?:|git[+:]|github:)/.test(spec)) throw new Error(`Unresolved release dependency: ${name}=${spec}`)
     }
     await writeFile(join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
     const result = JSON.parse(npm(['pack', '--ignore-scripts', '--json', '--pack-destination', output], { cwd: stage }))

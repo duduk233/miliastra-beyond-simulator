@@ -56,7 +56,6 @@
   },
   "dependencies": {
     "@napi-rs/canvas": "0.1.100",
-    "luanode-vm": "https://codeload.github.com/Xyraniz/LuaNode-VM/tar.gz/d62e694592498316d276fb4e5cce28dcbc66122b",
     "protobufjs": "8.7.2"
   },
   "peerDependencies": {
