@@ -26,7 +26,7 @@ dsh plugin --profile web add ./release/dsh-plugin-beyond-simulator-2.4.2.tgz
 - [共用编辑器](../editor-ui/README.md)：UI、Lua、服务端逻辑、主题、语言、字体与试玩窗口。
 - [Studio专题](../studio/README.md#专题树)：图片/音频/动效缓存、输入、部分导出、索引与脚本同步。
 
-Host Tools为`qxqy_script_sync`、`qxqy_studio_get/patch/export/play/load`、`qxqy_studio_ui_screenshot/play_screenshot`。截图使用Host PNG，无需可见标签页；动效视频帧的省略提示见[动效边界](../studio/docs/ui-vfx-playback.md#截图与-gia-边界)。
+DSH 通过当前会话使用[共享工具](../web/README.md#webmcp)中的工程打开与保存、控件与 Lua、导入导出、脚本同步、服务端逻辑、试玩和截图。独立预览 `qxqy_preview_status` 和 `qxqy_preview_open` 由 WebMCP 和 MCP 提供。DSH 截图以 PNG 附件返回，无需可见标签页。动效视频帧的省略提示见[动效边界](../studio/docs/ui-vfx-playback.md#截图与-gia-边界)。
 
 工作区绑定DSH会话原始工程根。存档发现复用Studio，支持大于8MiB的存档，选最近50项并返回`discovery`限制/诊断；指定工作区内路径不受列表筛选限制。加载成功记住相对路径，省略保存路径时写回；未绑定时返回`{ bound:false, archives:[] }`。手动保存见[顶栏「保存」](../docs/user-guide.md#files)。
 
@@ -43,7 +43,7 @@ Host Tools为`qxqy_script_sync`、`qxqy_studio_get/patch/export/play/load`、`qx
 ## 宿主兼容契约
 
 - 宿主准入与 npm peer 的预发布匹配规则不同；兼容范围以根 `package.json` 为准，不用忽略 peer 代替适配。依据：[插件兼容](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.0-rc.2/packages/boot/plugin-manager/README.md#version-compatibility-and-exemptions)。
-- 0.3 的 [Native / PTC 根注册表](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/docs/upgrade-guide/v0.2.3-alpha.2/tool-registry-roots/guide.zh.md) 由宿主选择。插件通过 `ctx.tools.register(defineTool(...))` 注册 8 个工具。Native 模式可直接调用，PTC 模式经 `run_code` 调用，后者的根列表只显示 `run_code`。检查预设工具时应使用实际会话作用域。
+- 0.3 的 [Native / PTC 根注册表](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/docs/upgrade-guide/v0.2.3-alpha.2/tool-registry-roots/guide.zh.md) 由宿主选择。插件通过 `ctx.tools.register(defineTool(...))` 注册 14 个工具。Native 模式可直接调用，PTC 模式经 `run_code` 调用，后者的根列表只显示 `run_code`。检查预设工具时应使用实际会话作用域。
 - 0.3 的 [Web 路由](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/host/webserver/README.md) 需要宿主认证。模拟器只向所有者连接开放本地工程、试玩和资源，分享会话的访客没有这些权限。旧版由宿主处理登录。模拟器绑定本机的原始工程目录，进入其他工作树或使用 SSH 时，请核对编辑器显示的工程路径。
 - 新版默认使用声明式预设；构建从主维护源生成注册项与旧目录副本，更新旧 `.agent-presets` 不一定生效。Persona 变量与用户副本处理见[预设说明](../agent/wonderland-lua-builder/README.md#persona-工作目录变量兼容性)，`list-agents` 入口及持久化接口见[会话恢复](docs/session-recovery.md)。
 - 嵌入预设的 `baseUrl` 可能来自合成 profile，Skill 须按安装包定位；旧目录预设才使用相邻 `skills/`。`test:harness` 验证正文及 `references/workflow.md` 可读，不能只检查菜单可见。

@@ -87,6 +87,8 @@ test('plugin registers tools and serves its play page and renderer', t => {
   })
   t.after(() => Promise.all(effects.map(dispose => dispose?.())))
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
+    'qxqy_project_open', 'qxqy_project_save', 'qxqy_studio_import',
+    'qxqy_server_logic_get', 'qxqy_server_logic_patch', 'qxqy_server_logic_test',
     'qxqy_script_sync', 'qxqy_studio_get', 'qxqy_studio_play_screenshot', 'qxqy_studio_ui_screenshot',
     'qxqy_studio_patch', 'qxqy_studio_export', 'qxqy_studio_play', 'qxqy_studio_load',
   ].sort())

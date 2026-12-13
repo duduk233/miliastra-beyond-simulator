@@ -62,7 +62,8 @@ npm install -g beyond-simulator-mcp
 - `qxqy_project_open` / `qxqy_project_save`
 - `qxqy_studio_get` / `qxqy_studio_patch`
 - `qxqy_script_sync`
-- `qxqy_studio_export`
+- `qxqy_studio_import` / `qxqy_studio_export`
+- `qxqy_server_logic_get` / `qxqy_server_logic_patch` / `qxqy_server_logic_test`
 - `qxqy_studio_play`
 - `qxqy_studio_ui_screenshot` / `qxqy_studio_play_screenshot`
 - `qxqy_studio_load`
@@ -74,11 +75,13 @@ npm install -g beyond-simulator-mcp
 qxqy_project_open({ path: "workspace/flappy-fish/flappy-fish.save.json" })
 qxqy_studio_get({ handle: "project-1" })
 qxqy_studio_patch({ handle: "project-1", op: { ... , expectedRevision: N } })
-qxqy_project_save({ handle: "project-1", path: "workspace/flappy-fish/flappy-fish.save.json" })
+qxqy_project_save({ handle: "project-1", expectedRevision: M, path: "workspace/flappy-fish/flappy-fish.save.json" })
 qxqy_preview_open({ path: "workspace/flappy-fish/flappy-fish.save.json" })
 ```
 
-`qxqy_project_open` 返回的 `handle` 是 MCP server 进程内的工程句柄；工程级读写和试玩工具必须带它，预览工具无需句柄。写操作必须使用最新的 `expectedRevision`。工程保存是显式操作，不会因为 `patch` 自动写盘。保存省略 `path` 时沿用最近成功打开或保存的路径；只有新工程默认使用 `qxqy-simulator.save.json`。传入新路径表示另存，此后省略路径会写回该新路径。
+`qxqy_project_open` 返回的 `handle` 是 MCP 进程内的工程句柄。工程级读写和试玩工具必须带它，预览工具无需句柄。上例 N 取读取时的 `version`，M 取修改后的 `version`。显式保存时传 `expectedRevision` 会检查版本和磁盘冲突，新工程需要 `path`，后续可省略路径写回原文件。为兼容旧调用，省略 `expectedRevision` 时沿用原保存行为，新工程默认写入 `qxqy-simulator.save.json`。
+
+`qxqy_studio_import` 传 `handle`、`expectedRevision`、`format`（gia、lua、json 或 archive）、`filename` 和文件原始字节的 base64 `data`。导入后核对 `snapshot`、`warnings`，另存到新路径。`qxqy_studio_export` 的 `gia-changes` 用 `changeIds` 选择改动项，`gia-partial` 用 `controlIds` 选择子树。两者都用相同 `format` 先 list，再向 preview 或 export 传入对应的 `args.expectedRevision`。
 
 截图工具以标准 MCP image content 返回 PNG；`qxqy_studio_play_screenshot` 需要先启动试玩，截图本身不调用 step。MCP 默认使用手动时钟：等待下一次工具调用、读取状态和截图都不推进游戏时间。
 
@@ -113,6 +116,8 @@ await patch({ op: 'addScript', path: 'test_button.lua', controlId: button,
 `mcp/test/protocol.test.mjs` 通过 stdio 查询工具参数，创建四态按钮模板，在未配置同步目录时保存、重开并实例化，检查挂载脚本的启动日志。
 
 ### 配置服务端逻辑
+
+只处理服务端时，用 `qxqy_server_logic_get({handle})` 读配置，`qxqy_server_logic_patch({handle,expectedRevision,changes})` 增量修改，再用 `qxqy_server_logic_test({handle,expectedRevision})` 按新版本独立开局。该工具使用默认进度，保留正在运行的试玩。
 
 先用 `qxqy_studio_get` 读取工程的 `version` 和 `serverLogic`，再调用 `qxqy_studio_patch`。例如只改默认人数和试玩槽位：
 

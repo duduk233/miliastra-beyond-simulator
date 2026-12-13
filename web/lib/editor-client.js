@@ -3,7 +3,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { createEditor } from 'qxqy-editor-ui'
 import { applyPageBrand } from '../../editor-ui/brand.js'
-import { connectLogicTools } from './logic-tools.js'
+import { connectEditorTools } from './editor-tools.js'
 import manifest from '../package.json' with { type: 'json' }
 
 applyPageBrand()
@@ -34,7 +34,7 @@ const editor = createEditor(React, {
   api,
   playUrl: id => `/editor/play#${encodeURIComponent(id)}`,
   saveToWorkspace: true,
-  connectTools: connectLogicTools,
+  connectTools: connectEditorTools,
   quickStart: {
     autoOpen: new URLSearchParams(location.search).get('quickStart') === '1',
     ...(tutorialInfo?.enabled ? {

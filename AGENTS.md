@@ -2,6 +2,12 @@
 
 这里是独立 Git 仓库，修改前检查本目录状态并保留已有改动。仓库与分发入口见 [README](README.md)、[分发设计](DISTRIBUTION.md)。若位于完整知识工作区中，再读 [父级 AGENTS](../AGENTS.md)、[需求](../docs/demand.md)、[模块地图](../docs/workspace-map.md)；独立检出时这些外部资料可以不存在，不创建替身。
 
+## AI 操作编辑器
+
+进入 `/editor` 后，优先调用 `list_webmcp_tools`，按当前标签页返回的工具名和参数用 `execute_webmcp_tool` 操作。先读 `qxqy_studio_get` 或 `qxqy_server_logic_get`，检查工程、`hasDraft` 和 `version`。有草稿时先在页面处理，修改带最新 `expectedRevision`，保存后核对回执。刷新或切换标签后重新列工具。
+
+若工具不可用，先核对是否选中 `/editor`、页面是否加载完成、浏览器和连接器是否支持 WebMCP。可用页面交互继续，或对已保存文件使用独立 MCP。独立 MCP 的 `handle`、DSH 会话和网页草稿互不共享。工具定义维护在 `studio/agent-tools.js`，共享操作在 `studio/host/agent-tools.js`，宿主差异见 [WebMCP](web/README.md#webmcp)。
+
 ## 读哪里、改哪里
 
 | 职责 | 实现位置与入口 |

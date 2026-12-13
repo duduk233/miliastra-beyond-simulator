@@ -1,6 +1,10 @@
-# 千星沙箱 UI 模拟器 · 插件使用技能
+# 千星沙箱 UI 模拟器 · AI 操作指南
 
-面向已安装 `dsh-plugin-beyond-simulator` 的 DeepSeek Harness 会话中的 AI。前提：用户已装好插件，`qxqy_studio_get` / `qxqy_studio_patch` / `qxqy_studio_play` / `qxqy_studio_play_screenshot` / `qxqy_studio_ui_screenshot` / `qxqy_studio_load` 当前可见；无需指导安装。
+**进入 `/editor` 后优先调用 `list_webmcp_tools`**，按当前标签页列出的名称和参数用 `execute_webmcp_tool`。先读 `qxqy_studio_get({})`，只改服务端时可读 `qxqy_server_logic_get({})`。核对 `storage.path`、`hasDraft` 和 `version`。有草稿时先在页面处理。修改用最新 `expectedRevision`，冲突后重新读取。完成后用 `qxqy_project_save` 显式写盘，首次保存传工作区相对路径。
+
+使用 Chrome DevTools MCP 时，列出和执行工具都传编辑页的 `pageId`。执行时传 `toolName`，将参数序列化为 `input` 字符串。读取结果时检查 `status` 和 `output.error`。刷新或切换标签后重新列工具。如果没有发现工具，先检查 `/editor` 已加载且浏览器和连接器支持 WebMCP。只读预览 `/` 不注册工具。
+
+仍不可用时，可操作网页，或用独立 MCP 打开已保存的工程。独立 MCP 通过 `qxqy_project_open` 取得 `handle`，与网页草稿互不共享。WebMCP 和 DeepSeek Harness（DSH）使用当前会话，省略 `handle`。在这两个宿主里，`qxqy_project_open` 会替换当前工程，读取当前工程用 `qxqy_studio_get`。
 
 每个会话拥有独立内存存档，固定三类资产：`UI控件-服务端`（客户端控件容器）、`UI控件-客户端`（可被 Lua 实例化的模板）、`Lua 脚本`。编辑器在 Harness"模拟器"标签，分为“UI 编辑 / Lua 脚本 / 服务端逻辑”；试玩在独立标签页 `/qxqy-simulator/play#<会话ID>`。
 
@@ -14,10 +18,10 @@
 
 | 用户手里有什么 | 做法 |
 |---|---|
-| 真机导出的 `.gia` 文件 | 引导用户在"模拟器"标签顶栏点"导入"选择该文件；导入后调 `qxqy_studio_get` 读取转换出的 Authoring JSON 树 |
+| 真机导出的 `.gia` 文件 | `qxqy_studio_import` 传 `format:"gia"`、`filename`、原文件的 base64 `data` 和 `expectedRevision`，检查返回的 `snapshot` 和 `warnings`。也可用顶栏「导入」 |
 | 口头描述 / 截图 | 用 `qxqy_studio_patch` 从零构建：`newAsset` 重置工程 → `add` 逐个加控件 → `set` 改字段（每步后 `get` 验证） |
 | 已有 Authoring JSON / 完整存档包 | 工作区里的 `qxqy-simulator-save` 用 `qxqy_studio_load` 拉取到当前会话；也可让用户在顶栏选「工作区存档」，或「导入」本地文件。`qxqy_studio_load` 不会刷新独立 Web 预览页 |
-| 只有 Lua 脚本 | 引导用户"导入" `.lua`，只更新当前脚本，不影响其他资产 |
+| 只有 Lua 脚本 | `qxqy_studio_import` 用 `format:"lua"` 导入为新脚本。更新已有脚本用 `qxqy_studio_patch` 的 `updateScript` |
 
 ### 2. 构建与校验
 

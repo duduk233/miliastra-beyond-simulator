@@ -84,13 +84,14 @@ try {
   assert.equal(effectRange.status, 206)
   assert.equal(effectRange.headers.get('content-type'), 'video/webm')
   assert.deepEqual(Buffer.from(await effectRange.arrayBuffer()), media.subarray(2, 9))
-  assert.equal((await fetch(`${app.url}/qxqy-vfx/ct-v1/video/999.webm`)).status, 404)
   const response = await fetch(`${app.url}/api/play`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'start', args: { view: true } }) })
   const play = (await response.json()).value
   assert.equal(play.scene.format, 'tree-v1')
   assert.deepEqual(play.server.inbound[0].values, [{ $int64: '9223372036854775807' }])
   const edit = async (action, body = {}) => (await (await fetch(`${app.url}/editor/api/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'smoke', ...body }) })).json())
   const snapshot = (await edit('get')).value
+  const logic = (await edit('agent', { name: 'qxqy_server_logic_get', input: {} })).value
+  assert.deepEqual(logic.serverLogic, snapshot.serverLogic)
   const choices = (await edit('export-list')).value
   const exported = await edit('export', { format: 'gia-partial', controlIds: [choices.rows[0].id], expectedRevision: choices.revision })
   assert.equal(exported.value.selection.templateCount, 1)
@@ -153,11 +154,14 @@ async function callTool(name, args = {}) {
   return response.result.structuredContent
 }
 try {
+  // The real media store validates the catalog. The range fixture above only serves one video.
+  assert.equal((await fetch(`${previewApp.url}/qxqy-vfx/ct-v1/video/999.webm`)).status, 404)
   const init = await request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'package-smoke', version: '1' } })
   assert.equal(init.result.serverInfo.name, 'beyond-simulator-mcp')
   assert.equal(init.result.serverInfo.version, manifests.get('beyond-simulator-mcp').version)
   const tools = await request('tools/list', {})
-  for (const name of ['qxqy_project_save', 'qxqy_preview_status', 'qxqy_preview_open', 'qxqy_studio_export']) {
+  for (const name of ['qxqy_project_save', 'qxqy_preview_status', 'qxqy_preview_open', 'qxqy_studio_export',
+    'qxqy_studio_import', 'qxqy_server_logic_get', 'qxqy_server_logic_patch', 'qxqy_server_logic_test']) {
     assert.ok(tools.result.tools.some(tool => tool.name === name), name)
   }
   const initialPreview = await callTool('qxqy_preview_status')

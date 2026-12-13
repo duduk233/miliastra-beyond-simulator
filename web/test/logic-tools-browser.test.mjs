@@ -20,6 +20,7 @@ test('WebMCP edits the open editor, respects pending drafts and checks a separat
   await browser.navigate(`${app.url}/editor`)
   await wait(`!!document.querySelector('.qxsim-editor-nav')`)
   if (!await evaluate(`!!document.modelContext?.getTools`)) return t.skip('Browser does not support WebMCP getTools')
+  await wait(`document.modelContext.getTools().then(tools => tools.some(t => t.name === 'qxqy_preview_open'))`)
   const call = (name, input = {}) => evaluate(`(async () => {
     const context = document.modelContext
     const tool = (await context.getTools()).find(row => row.name === ${JSON.stringify('qxqy_' + name)})
@@ -27,6 +28,23 @@ test('WebMCP edits the open editor, respects pending drafts and checks a separat
     return typeof result === 'string' ? JSON.parse(result) : result
   })()`)
   const get = () => call('server_logic_get')
+  const original = await call('studio_get')
+  assert.equal(original.hasDraft, false)
+  assert.equal('handle' in original, false)
+  const added = await call('studio_patch', { op: { op: 'add', parentId: original.mountTargets[0].id,
+    expectedRevision: original.version, kind: 'textbox', name: 'WebMCP textbox' } })
+  assert.ok(added.tree.some(row => row.name === 'WebMCP textbox'), added.error)
+  await wait(`document.body.innerText.includes('WebMCP textbox')`)
+  assert.match((await call('studio_patch', { op: { op: 'renameSave', name: 'stale', expectedRevision: original.version } })).error, /revision conflict/)
+  assert.match((await call('project_open', { expectedRevision: added.version })).error, /未保存/)
+  const changed = await call('studio_export', { action: 'list', args: { format: 'gia-changes' } })
+  const changeIds = changed.rows.filter(row => row.name === 'WebMCP textbox').map(row => row.id)
+  const exported = await call('studio_export', { action: 'export', args: { format: 'gia-changes', changeIds, expectedRevision: changed.revision, path: 'textbox.gia' } })
+  assert.equal(exported.bytes, readFileSync(join(workspace, 'textbox.gia')).length)
+  const imported = await call('studio_import', { expectedRevision: added.version, format: 'lua', filename: 'module.lua', data: btoa('return 17') })
+  assert.ok(imported.snapshot.scripts.some(script => script.path === 'module.lua'))
+  assert.ok('config' in await call('script_sync', { action: 'status' }))
+  assert.match((await call('studio_ui_screenshot')).data, /^iVBORw0KGgo/)
   const initial = await get()
   const sessionId = await evaluate(`sessionStorage.getItem('qxqy-editor-session')`)
   const play = async action => {
@@ -38,7 +56,11 @@ test('WebMCP edits the open editor, respects pending drafts and checks a separat
     assert.ok(result.ok, result.error)
     return result.value
   }
-  assert.equal((await play('start')).playerCount, 1)
+  assert.equal((await call('studio_play', { action: 'start', args: { clockMode: 'manual' } })).playerCount, 1)
+  const step = await call('studio_play', { action: 'step' })
+  const screen = await call('studio_play_screenshot')
+  assert.match(screen.data, /^iVBORw0KGgo/)
+  assert.equal(screen.frame, step.frame)
   const current = await call('server_logic_patch', { expectedRevision: initial.version, changes: {
     playerCount: 3,
     variables: { saveStructs: [{ name: 'Row', fields: [{ name: 'Score', type: 'Int', default: 5 }] }],
@@ -59,6 +81,15 @@ test('WebMCP edits the open editor, respects pending drafts and checks a separat
   const path = 'logic.save.json'
   assert.equal((await call('project_save', { expectedRevision, path })).path, path)
   assert.deepEqual(JSON.parse(readFileSync(join(workspace, path), 'utf8')).serverLogic, current.serverLogic)
+  assert.equal((await call('preview_open', { path })).activePath, path)
+  assert.equal((await call('preview_status')).activePath, path)
+  assert.ok((await call('studio_load')).archives.some(row => row.path === path))
+  const fresh = await call('project_open', { expectedRevision })
+  assert.deepEqual(fresh.snapshot.serverLogic, original.serverLogic)
+  assert.equal((await call('server_logic_test', { expectedRevision: fresh.snapshot.version })).playerCount, 1)
+  await call('project_save', { expectedRevision: fresh.snapshot.version, path: 'empty.save.json' })
+  const loaded = await call('studio_load', { path, expectedRevision: fresh.snapshot.version })
+  assert.equal(loaded.snapshot.serverLogic.playerCount, 3)
   await evaluate(`document.querySelector('.qxsim-editor-nav button:last-child').click()`)
   await wait(`document.querySelector('.qxsim-player-count select')?.value === '3'`)
   await evaluate(`(() => {
@@ -67,6 +98,7 @@ test('WebMCP edits the open editor, respects pending drafts and checks a separat
     el.dispatchEvent(new Event('change', { bubbles:true }))
   })()`)
   assert.equal((await get()).hasDraft, true)
+  assert.match((await call('studio_load', { path, expectedRevision: loaded.snapshot.version })).error, /草稿/)
   assert.match((await call('server_logic_patch', { expectedRevision, changes: { playerCount: 9 } })).error, /草稿/)
   assert.equal(await evaluate(`document.querySelector('.qxsim-player-count select').value`), '4')
   assert.equal((await get()).serverLogic.playerCount, 3)

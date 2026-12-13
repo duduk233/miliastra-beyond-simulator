@@ -1015,7 +1015,9 @@ function materializeControlForest(units, { reverseSiblings = false, idOffset = 0
   for (const unit of units) {
     const kind = detectKind(unit)
     const text = dataDetails(unit, 'textConfig')
-    const imageSlot = dataDetails(unit, 'imageSlot')
+    // A later data entry can supply the type separately from the asset and color.
+    const imageSlots = unit.ui.content.data.map(entry => entry.details?.imageSlot).filter(Boolean)
+    const imageSlot = imageSlots.length ? Object.assign({}, ...imageSlots) : null
     const image = dataDetails(unit, 'image')
     const button = dataDetails(unit, 'buttonPreset')
     const grid = dataDetails(unit, 'gridView')
@@ -1179,7 +1181,7 @@ function materializeControlForest(units, { reverseSiblings = false, idOffset = 0
         if (reverseSiblings) parent.children.unshift(node)
         else parent.children.push(node)
       }
-    } else {
+    } else if (!attached.has(node.id)) {
       rootCandidates.push(node)
     }
   }
@@ -1207,6 +1209,27 @@ export function importGia(input) {
   // Combined archives keep the group plus UIControlTemplate(70) graphs.
   const accessories = (decoded.accessories || []).filter(uiUnit)
   const groupRelated = new Set((graphGroup?.relatedIds || []).map((entry) => entry.id || 0))
+  const rootGuid = graphGroup && dataDetails(graphGroup, 'rootChildRef')?.guid
+  if (rootGuid) groupRelated.add(rootGuid)
+  if (groupRelated.size) {
+    // If a group lists only the root, include its subtree. Follow both forms of hierarchy links
+    // before assigning the remaining accessories to the client templates.
+    const descendants = new Map()
+    for (const unit of accessories) {
+      const { children, parent } = unit.ui.content
+      const guid = unit.id?.id
+      if (!descendants.has(guid)) descendants.set(guid, [])
+      descendants.get(guid).push(...children)
+      if (parent) {
+        if (!descendants.has(parent)) descendants.set(parent, [])
+        descendants.get(parent).push(guid)
+      }
+    }
+    // Set iteration also visits newly added GUIDs, once each.
+    for (const guid of groupRelated) {
+      for (const child of descendants.get(guid) || []) groupRelated.add(child)
+    }
+  }
   const serverUnits = graphGroup
     ? (groupRelated.size ? accessories.filter((unit) => groupRelated.has(unit.id?.id || 0)) : accessories)
     : []
@@ -1224,7 +1247,8 @@ export function importGia(input) {
   if (serverUnits.length) {
     const forest = materializeControlForest(serverUnits, { reverseSiblings: true, idOffset: 0 })
     warnings.push(...forest.warnings)
-    const clientRoot = forest.rootCandidates.find((node) => node.kind === 'container') || forest.rootCandidates[0]
+    const clientRoot = forest.rootCandidates.find(node => node.guid === rootGuid)
+      || forest.rootCandidates.find((node) => node.kind === 'container') || forest.rootCandidates[0]
     if (!clientRoot) throw new Error('GIA 未找到客户端根控件')
     const server = createNode('server-container', {
       id: 'sc1', guid: graphGroup?.id?.id || 0, name: graphGroup?.name || '客户端控件容器',

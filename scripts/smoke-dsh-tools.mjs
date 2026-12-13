@@ -49,7 +49,7 @@ export async function smokeDshTools(workspace) {
     return result
   }
   try {
-    assert.equal(toolSchemas(tools).filter(tool => tool.name.startsWith('qxqy_')).length, 8)
+    assert.equal(toolSchemas(tools).filter(tool => tool.name.startsWith('qxqy_')).length, 14)
     const before = (await call('qxqy_studio_get')).value
     assert.equal(before.workspace.path, workspace)
     await call('qxqy_studio_patch', { op: { op: 'renameSave', name: 'Tool pipeline', expectedRevision: before.version } })
@@ -77,7 +77,7 @@ export async function smokeDshTools(workspace) {
     for (let cycle = 0; cycle < 2; cycle++) {
       await owner.restart()
       assert.equal(routes.size, registeredRouteCount)
-      assert.equal(toolSchemas(tools).filter(tool => tool.name.startsWith('qxqy_')).length, 8)
+      assert.equal(toolSchemas(tools).filter(tool => tool.name.startsWith('qxqy_')).length, 14)
       assert.equal((await call('qxqy_studio_get')).value.save.name, '未命名存档')
     }
   } finally {

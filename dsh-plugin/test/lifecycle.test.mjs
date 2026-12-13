@@ -96,7 +96,7 @@ test('one plugin can restart repeatedly without leaking routes or splitting HTTP
   const owner = await app.ctx.plugin(plugin)
   for (let cycle = 0; cycle < 3; cycle++) {
     assert.deepEqual([...app.routes.keys()], routeKeys)
-    assert.equal(app.tools.schemas().filter(tool => tool.name.startsWith('qxqy_')).length, 8)
+    assert.equal(app.tools.schemas().filter(tool => tool.name.startsWith('qxqy_')).length, 14)
     const before = await app.post('get')
     assert.equal(before.save.name, '未命名存档')
     const choices = await app.call('qxqy_studio_export', { action: 'list' })
@@ -113,6 +113,10 @@ test('one plugin can restart repeatedly without leaking routes or splitting HTTP
     assert.notEqual(other.value.save.name, `cycle-${cycle}`, 'registered tools must isolate sessions')
     await app.post('patch', { op: { op: 'renameSave', name: `http-${cycle}` } })
     assert.equal((await app.call('qxqy_studio_get')).save.name, `http-${cycle}`)
+    const initial = await app.call('qxqy_server_logic_get')
+    const updated = await app.call('qxqy_server_logic_patch', { expectedRevision: initial.version, changes: { playerCount: 2 } })
+    assert.equal((await app.post('get')).serverLogic.playerCount, 2)
+    assert.equal((await app.call('qxqy_server_logic_test', { expectedRevision: updated.version })).playerCount, 2)
     await owner.restart()
   }
   await owner.dispose()

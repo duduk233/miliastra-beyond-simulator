@@ -145,6 +145,22 @@ async function projectFixture(t, name) {
   return { server, call, handle, workspace }
 }
 
+test('MCP imports a script and checks server logic without replacing the running round', async t => {
+  const { call, handle } = await projectFixture(t, 'import')
+  const initial = await call('qxqy_server_logic_get', { handle })
+  const { snapshot } = await call('qxqy_studio_import', {
+    handle, expectedRevision: initial.version, format: 'lua', filename: 'sample.lua', data: Buffer.from('return 17').toString('base64'),
+  })
+  assert.ok(snapshot.scripts.some(script => script.path === 'sample.lua' && script.source === 'return 17'))
+  const play = action => call('qxqy_studio_play', { handle, action })
+  assert.equal((await play('start')).playerCount, 1)
+  const updated = await call('qxqy_server_logic_patch', { handle, expectedRevision: snapshot.version, changes: { playerCount: 2 } })
+  await assert.rejects(call('qxqy_project_save', { handle, expectedRevision: snapshot.version, path: 'stale.json' }), /revision conflict/)
+  assert.equal((await call('qxqy_server_logic_test', { handle, expectedRevision: updated.version })).playerCount, 2)
+  assert.equal((await play('get')).playerCount, 1)
+  await play('stop')
+})
+
 test('MCP advertises button authoring and runs a saved template script without a sync directory', async t => {
   const { server, call, handle, workspace } = await projectFixture(t, 'button')
   const { result } = await server.request('tools/list')
@@ -246,6 +262,7 @@ test('MCP handshake exposes simulator tools and supports an edit/save round trip
     const listed = await server.request('tools/list')
     const names = listed.result.tools.map((tool) => tool.name)
     assert.deepEqual(names, [
+      'qxqy_studio_import', 'qxqy_server_logic_get', 'qxqy_server_logic_patch', 'qxqy_server_logic_test',
       'qxqy_studio_export',
       'qxqy_script_sync',
       'qxqy_project_open', 'qxqy_project_save', 'qxqy_studio_get', 'qxqy_studio_patch',

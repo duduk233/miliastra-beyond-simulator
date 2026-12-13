@@ -53,12 +53,29 @@ beyond-simulator-web --workspace /absolute/path/to/workspace --open
 
 支持 [WebMCP](https://developer.chrome.com/docs/ai/webmcp) 的浏览器和 AI 连接器可以直接配置 `/editor` 当前标签页。在本机使用 `localhost` 或 `127.0.0.1`；远程使用 HTTPS。浏览器需提供 `document.modelContext` 或兼容的 `navigator.modelContext`。只读预览 `/` 不注册编辑工具。
 
+**进入 `/editor` 后优先调用 `list_webmcp_tools`**，再按当前页返回的工具名和参数调用 `execute_webmcp_tool`。先用 `qxqy_studio_get` 核对工程路径和草稿状态。刷新或切换标签后重新列工具。列表为空时，检查当前页、加载状态和连接器是否启用了 WebMCP。仍不可用时可操作网页，或用独立 MCP 编辑已保存的文件。
+
+使用 Chrome DevTools MCP 时，把示例的 `2` 换成编辑页实际的 `pageId`。`input` 是 JSON 字符串。执行后同时检查 `status` 和 `output.error`。
+
+```js
+list_webmcp_tools({ pageId: 2 })
+execute_webmcp_tool({ pageId: 2, toolName: 'qxqy_studio_get', input: '{}' })
+```
+
 | 工具 | 参数与结果 |
 |---|---|
+| `qxqy_studio_get` / `qxqy_studio_patch` | `{}` 读取工程。修改传 `op`，其中带最新的 `expectedRevision`。控件与 Lua 示例见 [MCP 编辑示例](../mcp/README.md#新建控件绑定按钮四态和挂载脚本)，在网页省略 `handle`。 |
+| `qxqy_studio_load` / `qxqy_project_open` | `load` 不传 `path` 时列出存档。传 `path` 和 `expectedRevision` 打开存档。`open` 省略 `path` 时新建空工程。这两种替换操作先保存当前修改。 |
+| `qxqy_studio_import` | 传 `format`（gia、lua、json 或 archive）、`filename`、文件的 base64 `data` 和 `expectedRevision`。成功后检查 `snapshot` 和 `warnings`，另存时指定新路径。 |
+| `qxqy_studio_export` | `action` 为 list、preview 或 export。`args.format` 用 `gia-partial` 勾选 `controlIds`，用 `gia-changes` 勾选 `changeIds`。把 list 返回的 `revision` 原样传给 `args.expectedRevision`。`args.path` 可写工作区新文件。 |
+| `qxqy_studio_play` | `action` 用 start、step、get、click、runCase、stop 等，参数放 `args`。网页与 DSH 默认实时运行，逐帧测试在 start 传 `args.clockMode` 为 `manual`。 |
+| `qxqy_studio_ui_screenshot` / `qxqy_studio_play_screenshot` | 分别返回编辑舞台、当前试玩帧的 PNG，`data` 为 base64。试玩截图前先 start。 |
+| `qxqy_script_sync` | 同一会话中配置、保存、预览并按计划复制脚本，详见[脚本同步](../studio/docs/script-sync.md)。 |
 | `qxqy_server_logic_get` | `{}`，读取已提交的 `serverLogic`、`version`、`storage` 和 `hasDraft`。 |
 | `qxqy_server_logic_patch` | 例如 `{"expectedRevision":3,"changes":{"playerCount":4}}`。传实际版本，返回更新后的配置与版本，页面同步刷新。可改分区见[增量配置](../server/README.md#增量配置)。 |
 | `qxqy_server_logic_test` | `{"expectedRevision":4}`，默认进度独立开局，返回人数、服务端变量、信号与日志。不读写玩家进度，不替换当前试玩。 |
 | `qxqy_project_save` | `{"expectedRevision":4,"path":"game.save.json"}`，保存本页完整工程。省略路径写回原文件，新工程需要工作区相对路径。 |
+| `qxqy_preview_status` / `qxqy_preview_open` | 查询独立预览 `/` 或传 `path` 切换其磁盘存档。编辑页工程保持当前状态。 |
 
 若 `hasDraft` 为真，先在页面提交 Lua 或服务端逻辑草稿。工具返回 `error` 时先处理错误；版本冲突时重新读取。WebMCP 只访问本页会话，无需 MCP 工程句柄。独立 [MCP](../mcp/README.md#配置服务端逻辑) 保存后，要在编辑页重新载入磁盘存档才能看到变化。
 

@@ -538,3 +538,34 @@ test('client asset package writes an explicit Stretch selection for image 100169
     assert.equal(icon.imageType, value ?? 'Basic')
   }
 })
+
+test('sparse group references retain nested controls and image modes separately from client templates', () => {
+  const id = n => num(4, 1073744900 + n)
+  const transform = slot(13, msg(12, msg(501, msg(502, Buffer.alloc(0)))))
+  const unit = (n, which, content, refs = []) => msg(which === 15 ? 2 : 1, cat(
+    msg(1, id(n)), ...refs.map(ref => msg(2, id(ref))), str(3, 'control' + n), num(5, which),
+    msg(19, msg(1, cat(num(501, 1073744900 + n), transform, content))),
+  ))
+  const image = slot(84, cat(num(502, 0xffffffff), num(503, 106030)))
+  const payload = cat(
+    unit(0, 21, slot(73, num(501, 1073744901)), [1]),
+    unit(1, 15, num(503, 1073744902)),
+    unit(3, 15, cat(num(504, 1073744902), image, slot(84, num(504, 1)))),
+    unit(4, 15, cat(num(504, 1073744902), image)),
+    unit(2, 15, Buffer.alloc(0)),
+  )
+  for (const combined of [false, true]) {
+    const { project, clientProject } = importGia(envelope(combined
+      ? cat(payload, unit(5, 70, num(503, 1073744906)), unit(6, 15, image))
+      : payload))
+    const inner = project.root.children[0].children[0]
+    assert.equal(inner?.name, 'control2')
+    assert.deepEqual(inner.children.map(n => [n.name, n.imageId, n.imageType]), [
+      ['control4', 106030, 'Basic'], ['control3', 106030, 'Stretch'],
+    ])
+    if (combined) {
+      assert.deepEqual(clientProject.root.children.map(n => n.name), ['control5'])
+      assert.equal(clientProject.root.children[0].children[0].name, 'control6')
+    }
+  }
+})

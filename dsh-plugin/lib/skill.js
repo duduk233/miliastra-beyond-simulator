@@ -4,7 +4,7 @@ export const name = 'qxqy-simulator-skill'
 export const inject = ['skills']
 
 export const SKILL_NAME = 'qxqy-simulator'
-export const SKILL_DESCRIPTION = '指导如何通过千星沙箱 UI 模拟器插件完成 UI→JSON/GIA 转换与导入尝试、编辑器或试玩截图验证、AI 驱动的交互测试。当会话中可见 qxqy_studio_get / qxqy_studio_patch / qxqy_studio_play / qxqy_studio_ui_screenshot / qxqy_studio_play_screenshot / qxqy_studio_load 工具，或用户提到千星沙箱模拟器、"模拟器"标签、UI 转 JSON、GIA 导入导出、工作区存档、试玩、交互测试队列时使用。'
+export const SKILL_DESCRIPTION = '使用千星沙箱 UI 模拟器编辑工程、配置服务端逻辑、导入导出 GIA、试玩、截图和回放。操作 /editor 的 WebMCP、DeepSeek Harness 的“模拟器”标签或独立 MCP 的 qxqy_studio_*、qxqy_server_logic_* 工具时使用。'
 
 function loadSkillContent() {
   const candidates = [
