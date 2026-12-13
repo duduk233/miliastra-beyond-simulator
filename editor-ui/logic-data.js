@@ -1,8 +1,8 @@
 import { t } from '../studio/i18n.js'
 import { VAR_TYPES, DICT_KEY_TYPES, SAVE_FIELD_TYPES, MAX_LIST_LENGTH, defaultForType, estimateEntryBytes, SAVE_BYTE_BUDGET, saveVariableName } from '../server/variables.js'
 import { createTools } from './tools.js'
-import { incompatibleEntries } from '../server/player-saves.js'
-import { ArrowUpRight, LockKeyhole, Trash2 } from 'lucide'
+import { incompatibleEntries, saveSpec } from '../server/player-saves.js'
+import { ArrowUpRight, LockKeyhole, Plus, Trash2 } from 'lucide'
 
 const typeNames = {
   Int: '整数', Float: '浮点数', String: '字符串', Bool: '布尔值', Vector3: '三维向量', Entity: '实体', Guid: 'GUID',
@@ -26,13 +26,15 @@ export function entrySpec(variables, entry) {
   return { ...entry, fields: schema?.fields || [] }
 }
 export function playerSaveDefs(variables, all = false) {
-  return variables.saveTemplates.flatMap(template => !all && template.index !== variables.activeTemplateIndex ? [] :
-    template.entries.map(entry => ({ ...entrySpec(variables, entry), entityType: 'PlayerSelf', type: 'StructList',
-      template: template.index, name: saveVariableName(template.index, entry.index) })))
+  return variables.saveTemplates.flatMap(template => {
+    if (!all && template.index !== variables.activeTemplateIndex) return []
+    const spec = saveSpec(template)
+    return spec ? [{ ...entrySpec(variables, spec), template: template.index }] : []
+  })
 }
 // Full-load estimate for one entry. Returns null instead of blocking the form
 // while a draft field is still incomplete.
-function entryBytes(entry) {
+export function entryBytes(entry) {
   try { return estimateEntryBytes(entry) } catch { return null }
 }
 function defaultText(value) {
@@ -48,8 +50,8 @@ function nextDictKey(value, keyType) {
   return keyType === 'String' ? `key${n}` : String(n)
 }
 export function schemaUses(vars, name, save) {
-  if (save) return vars.saveTemplates.flatMap(template => template.entries.filter(entry => entry.struct === name)
-    .map(entry => `${template.name} · ${saveVariableName(template.index, entry.index)}`))
+  if (save) return vars.saveTemplates.filter(template => template.entries[0]?.struct === name)
+    .map(template => `${template.name} · ${saveVariableName(template.index)}`)
   const uses = vars.defs.filter(def => def.struct === name).map(def => `${def.entityType}.${def.name}`)
   for (const schema of vars.structs) for (const field of schema.fields) {
     if (field.struct === name) uses.push(`${schema.name}.${field.name}`)
@@ -219,6 +221,17 @@ export function createDataForms(React) {
       e(Field, { label: t('默认值'), wide: true }, e(DefaultInput, { spec: def, label: t('默认值'), onChange: value => onChange({ ...def, default: value }) }))),
     needsStruct(def) ? e('button', { className: 'qxsim-action', onClick: () => openSchemas(def.struct) }, icon(ArrowUpRight), t('基础结构体')) : null)
   }
+  function SaveMembers({ fields }) {
+    return e(React.Fragment, null,
+      e('div', { className: 'qxsim-section-heading' }, e('strong', null, t('结构体成员')), e('span', null, t`${fields.length} 个`)),
+      fields.length ? e('div', { className: 'qxsim-data-grid qxsim-save-members' },
+        e('div', { className: 'qxsim-data-head' }, [t('成员名'), t('数据类型'), t('默认值'), t('列表长度上限')].map((label, i) => e('span', { key: i }, label))),
+        fields.map((field, i) => e('div', { className: 'qxsim-data-row', key: `${i}:${field.name}` },
+          e('code', null, field.name), e('span', null, typeName(field.type)),
+          e('code', { className: 'qxsim-default-value', title: defaultText(field.default) }, defaultText(field.default)),
+          e('span', null, isList(field.type) ? field.maxLength ?? '—' : '—')))) :
+        e('p', { className: 'qxsim-muted' }, t('该结构体还没有成员。')))
+  }
   function SaveVariables({ vars, def, openTemplate, openSchemas }) {
     const fields = def ? (def.fields || entrySpec(vars, def).fields) : []
     const bytes = def ? entryBytes(def) : null
@@ -230,74 +243,55 @@ export function createDataForms(React) {
       def ? e(React.Fragment, null,
         e('div', { className: 'qxsim-data-meta' },
           e('div', { className: 'qxsim-data-meta-item' }, e('span', null, t('变量名')), e('code', null, def.name)),
-          e('div', { className: 'qxsim-data-meta-item' }, e('span', null, t('数据类型')), e('span', null, t('局内存档结构体列表'))),
-          e('div', { className: 'qxsim-data-meta-item' }, e('span', null, t('对应结构体')), e('code', null, def.struct || t('未选择结构体'))),
+          e('div', { className: 'qxsim-data-meta-item' }, e('span', null, t('数据类型')), e('code', null, typeName(def.type))),
+          e('div', { className: 'qxsim-data-meta-item' }, e('span', null, t('元素类型')), e('code', null, `${t('局内存档结构体')} · ${def.struct}`)),
           e('button', { className: 'qxsim-action', onClick: openStruct, disabled: !def.struct }, icon(ArrowUpRight), t('编辑存档结构体'))),
         e('div', { className: 'qxsim-metrics' },
           metric(t('长度'), def.maxRows, t('配置行数')),
           metric(t('成员数量'), fields.length, t('每行字段数')),
           metric(t('数据量'), bytes ?? '…', t('满载估算字节'), bytes !== null && bytes > SAVE_BYTE_BUDGET)),
-        e('div', { className: 'qxsim-section-heading' }, e('strong', null, t('结构体成员')), e('span', null, t`${fields.length} 个`)),
-        fields.length ? e('div', { className: 'qxsim-data-grid qxsim-save-members' },
-          e('div', { className: 'qxsim-data-head' }, [t('成员名'), t('数据类型'), t('默认值'), t('列表长度上限')].map((label, i) => e('span', { key: i }, label))),
-          fields.map((field, i) => e('div', { className: 'qxsim-data-row', key: `${i}:${field.name}` },
-            e('code', null, field.name),
-            e('span', null, typeName(field.type)),
-            e('code', { className: 'qxsim-default-value', title: defaultText(field.default) }, defaultText(field.default)),
-            e('span', null, isList(field.type) ? field.maxLength ?? '—' : '—')))) :
-          e('p', { className: 'qxsim-muted' }, t('该结构体还没有成员。')),
+        e(SaveMembers, { fields }),
         e('div', { className: 'qxsim-detail-actions' },
           e('button', { className: 'qxsim-action', onClick: openTemplate }, icon(ArrowUpRight), t('查看存档模板')))) :
         e('div', { className: 'qxsim-logic-empty qxsim-save-empty' }, icon(LockKeyhole, 26), e('strong', null, t('暂无可显示的局内存档变量')),
           e('button', { className: 'qxsim-action', onClick: openTemplate }, icon(ArrowUpRight), t('查看存档模板'))))
   }
-  function SaveTemplate({ template, vars, onChange, onConfigure, openSchemas, Switch }) {
-    const { entries } = template
+  function SaveTemplate({ template, vars, onChange, onConfigure, openSchemas, openVariable, Switch }) {
+    const [entry] = template.entries
     const [compareIndex, setCompareIndex] = React.useState(0)
     const active = template.index === vars.activeTemplateIndex
-    const expanded = entries.map(entry => entrySpec(vars, entry))
-    const previous = vars.saveTemplates.find(item => item.index === compareIndex)
-    const conflicts = previous && incompatibleEntries(previous.entries.map(entry => entrySpec(vars, entry)), expanded)
-    const sizes = expanded.map(entryBytes)
-    const bytes = sizes.includes(null) ? null : sizes.reduce((sum, n) => sum + n, 0)
-    function add() {
-      let index = 1
-      while (entries.some(item => item.index === index)) index++
-      onChange({ ...template, entries: [...entries, { index, struct: vars.saveStructs[0]?.name || '', maxRows: 1 }].sort((a, b) => a.index - b.index) })
-    }
-    const update = (entry, fields) => onChange({ ...template, entries: entries.map(row => row === entry ? { ...row, ...fields } : row) })
+    const spec = entry && entrySpec(vars, entry)
+    const previous = vars.saveTemplates.find(item => item.index === compareIndex && item !== template)
+    const conflict = previous && incompatibleEntries(previous.entries.map(row => entrySpec(vars, row)), spec ? [spec] : []).length > 0
+    const bytes = spec ? entryBytes(spec) : 0
+    const update = fields => onChange({ ...template, entries: [{ index: 1, maxRows: 1, ...entry, ...fields }] })
     return e('div', { className: 'qxsim-var-card' },
       e('div', { className: 'qxsim-save-run' },
         e(Field, { label: t('存档模板名称') }, e('input', { type: 'text', 'aria-label': t('存档模板名称'), value: template.name, onChange: event => onChange({ ...template, name: event.target.value }) })),
         e(Field, { label: t('存档槽位') }, e(Numeric, { min: 1, max: 50, label: t('存档槽位'), value: vars.saveSlot, onChange: saveSlot => onConfigure({ saveSlot }) })),
         e(Switch, { label: t('启用局内存档'), checked: active, onChange: enabled => onConfigure({ activeTemplateIndex: enabled ? template.index : 0 }) })),
-      e('div', { className: 'qxsim-section-heading' }, e('strong', null, t('局内存档数据')), e('span', null, `${entries.length} / 100`)),
-      e('div', { className: 'qxsim-data-grid qxsim-template-grid' },
-        e('div', { className: 'qxsim-data-head' }, [t('序号'), t('对应结构体'), t('成员数量'), t('长度'), t('数据量'), t('变量名'), ''].map((label, i) => e('span', { key: i }, label))),
-        entries.map((entry, i) => e('div', { className: 'qxsim-data-row qxsim-save-entry', key: entry.index, 'data-conflict': conflicts?.includes(entry.index) },
-          e('span', { className: 'qxsim-entry-index' }, entry.index),
-          e('select', { value: entry.struct, 'aria-label': `${t('对应结构体')} ${entry.index}`, onChange: event => update(entry, { struct: event.target.value }) },
-            e('option', { value: '', disabled: true }, t('选择局内存档结构体')), vars.saveStructs.map(item => e('option', { key: item.name, value: item.name }, item.name))),
-          e('span', { className: 'qxsim-entry-members', title: t('每行字段数') },
-            e('small', { className: 'qxsim-entry-label' }, t('成员数量')), expanded[i].fields.length),
-          e('span', { className: 'qxsim-entry-length', title: t('配置行数') },
-            e('small', { className: 'qxsim-entry-label' }, t('长度')),
-            e(Numeric, { min: 1, max: MAX_LIST_LENGTH, value: entry.maxRows, label: `${t('长度')} ${entry.index}`, onChange: maxRows => update(entry, { maxRows }) })),
-          e('span', { className: 'qxsim-entry-bytes', title: t('满载估算字节') },
-            e('small', { className: 'qxsim-entry-label' }, t('数据量')), sizes[i] ?? '…'),
-          e('code', { className: 'qxsim-entry-name' }, saveVariableName(template.index, entry.index)),
-          e('button', { className: 'qxsim-iconbtn', 'aria-label': t('删除条目'), title: t('删除条目'), onClick: () => onChange({ ...template, entries: entries.filter(item => item !== entry) }) }, icon(Trash2, 15)))),
-        !entries.length && e('p', { className: 'qxsim-data-empty' }, t('暂无局内存档变量'))),
+      e('div', { className: 'qxsim-section-heading' }, e('strong', null, t('局内存档变量')),
+        active && entry && e('button', { className: 'qxsim-action', onClick: openVariable }, icon(ArrowUpRight), t('查看变量'))),
+      e('div', { className: 'qxsim-save-entry', 'data-conflict': conflict },
+        e(Field, { label: t('变量名') }, e('code', null, saveVariableName(template.index))),
+        e(Field, { label: t('数据类型') }, e('span', null, typeName('StructList'))),
+        e(Field, { label: `${t('元素类型')} · ${t('局内存档结构体')}` },
+          e('select', { value: entry?.struct || '', 'aria-label': t('元素类型'), disabled: !vars.saveStructs.length,
+            onChange: event => event.target.value ? update({ struct: event.target.value }) : onChange({ ...template, entries: [] }) },
+          e('option', { value: '' }, t('选择局内存档结构体')), vars.saveStructs.map(item => e('option', { key: item.name, value: item.name }, item.name)))),
+        entry && e(Field, { label: t('长度') }, e(Numeric, { min: 1, max: MAX_LIST_LENGTH, value: entry.maxRows, label: t('长度'), onChange: maxRows => update({ maxRows }) })),
+        entry && e('button', { className: 'qxsim-action', onClick: () => update({ maxRows: entry.maxRows + 1 }),
+          disabled: !Number.isInteger(entry.maxRows) || entry.maxRows < 1 || entry.maxRows >= MAX_LIST_LENGTH }, icon(Plus), t('添加一行'))),
+      spec && e(SaveMembers, { fields: spec.fields }),
       e('div', { className: 'qxsim-data-foot' },
         e('div', { className: 'qxsim-save-size', 'data-over': bytes > SAVE_BYTE_BUDGET }, t`满载估算 ${bytes ?? '…'} / ${SAVE_BYTE_BUDGET} 字节`,
           e('progress', { value: bytes || 0, max: SAVE_BYTE_BUDGET })),
-        e('button', { className: 'qxsim-action', onClick: () => openSchemas(entries[0]?.struct) }, icon(ArrowUpRight), t('编辑存档结构体')),
-        e('button', { className: 'qxsim-action', onClick: add, disabled: entries.length >= 100 || !vars.saveStructs.length }, t('＋ 添加局内存档数据'))),
+        e('button', { className: 'qxsim-action', onClick: () => openSchemas(entry?.struct) }, icon(ArrowUpRight), t('编辑存档结构体'))),
       vars.saveTemplates.length > 1 && e('div', { className: 'qxsim-template-compare' },
         e(Field, { label: t('对比模板') }, e('select', { value: compareIndex, 'aria-label': t('对比模板'), onChange: event => setCompareIndex(Number(event.target.value)) },
           e('option', { value: 0 }, t('选择原模板')), vars.saveTemplates.filter(row => row !== template).map(row => e('option', { key: row.index, value: row.index }, `${row.index}. ${row.name}`)))),
-        previous && e('output', { 'data-conflict': !!conflicts.length }, conflicts.length ? t`不兼容的条目：${conflicts.join('、')}` : t('对比通过：结构相同或仅有新增'))),
+        previous && e('output', { 'data-conflict': conflict }, conflict ? t('列表结构或长度不兼容') : t('对比通过：结构相同或仅有新增'))),
       vars.projectId && e('div', { className: 'qxsim-schema-use' }, t('项目 ID'), ' · ', vars.projectId))
   }
-  return { Field, Numeric, TypeSelect, SchemaForm, VariableForm, SaveVariables, SaveTemplate }
+  return { Field, Numeric, TypeSelect, DefaultInput, SchemaForm, VariableForm, SaveVariables, SaveTemplate }
 }

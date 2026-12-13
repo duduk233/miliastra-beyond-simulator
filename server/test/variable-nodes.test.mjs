@@ -381,6 +381,13 @@ test('save-entry variables fire change rules and can be modified by index 0 with
   server.attachRuntime({ sendClientSignal(name, params) { received.push({ name, params }) } })
   server.initializeEntities()
 
+  const extra = { kind: 'setCustomVariable', entityType: 'Player1', name: '1_chip_2', value: [] }
+  const compile = action => normalizeServerLogic({ variables, rules: [{ signalName: 'Bad', actions: [action] }] })
+  assert.throws(() => compile(extra), /1_chip_2/)
+  assert.throws(() => compile({ ...extra, name: 'Mirror', value: { fromVariable: { entityType: 'PlayerSelf', name: '1_chip_2' } } }), /1_chip_2/)
+  assert.throws(() => server.setVar('Player1', '1_chip_2', []), /1_chip_2/)
+  assert.throws(() => server.defineVar('Player1', '1_chip_2', { type: 'Int' }), /1_chip_2/)
+  assert.deepEqual(Object.keys(server.exportSaves().Player1.entries), ['1_chip_1'])
   server.receiveFromClient('Write', [42])
   assert.equal(server.getVar('PlayerSelf', '1_chip_1')[0].Gold, 42)
   assert.equal(server.getVar('PlayerSelf', 'Mirror'), 42)
@@ -388,6 +395,8 @@ test('save-entry variables fire change rules and can be modified by index 0 with
   assert.equal(server.exportSaves().Player1.entries['1_chip_1'][0].Gold, 42)
 
   server.receiveFromClient('WriteSilent', [7])
+  assert.throws(() => server.setVar('Player1', '1_chip_1', [{ Gold: 9 }, { Sound: true }]), /Sound/)
+  assert.deepEqual(server.getVar('Player1', '1_chip_1'), [{ Gold: 42, Items: [] }, { Gold: 7, Items: [] }])
   assert.equal(server.getVar('PlayerSelf', '1_chip_1')[1].Gold, 7)
   assert.equal(server.getVar('PlayerSelf', 'Mirror'), 42)
   assert.equal(received.length, 1)

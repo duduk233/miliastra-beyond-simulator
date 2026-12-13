@@ -474,7 +474,7 @@ function registerTools(ctx, registry) {
     name: 'qxqy_studio_patch',
     description: '修改当前会话的千星 UI/服务端工程。op 必须携带 expectedRevision。服务端配置用 op:\'setServerLogic\'（整体替换 logic）或 op:\'patchServerLogic\'（changes 中顶层字段和 variables 各分区按字段合并，传入数组整组替换，未传字段保留）。logic 可含 playerCount(1–16)、variables（defs 常规变量，支持标量/列表/Dict/Struct；structs 基础结构体；saveStructs 局内存档结构体；saveTemplates 局内存档模板与 activeTemplateIndex/saveSlot）、signalSchemas（name/params 声明信号参数）和 rules（entityType 挂载 Level/PlayerSelf/Player1–Player16；省略 event 为信号监听，也可用 entityCreated/customVariableChanged）。改前先 get 读 serverLogic。控件索引用 setControlGuid（id、guid），支持服务端客户端控件容器、客户端控件及模板；必须根据快照 controlGuidChanges 更新存档 Lua source 和相关源文件的索引引用并核对，完成后用 acknowledgeControlGuidChanges（changeIds）确认，禁止盲目替换全部同值数字。',
     parameters: {
-      op: { type: 'json', required: true, description: '编辑器 patch 对象，例如 {op:"setServerLogic", expectedRevision, logic} 或 {op:"patchServerLogic", expectedRevision, changes:{playerCount, variables:{saveSlot}}}。' },
+      op: { type: 'json', required: true, description: '编辑器 patch 对象，例如 {op:"setServerLogic", expectedRevision, logic} 或 {op:"patchServerLogic", expectedRevision, changes:{playerCount, variables:{saveSlot}}}。changes.mirrorCenter 按分区修改 players、templates、activeTemplateId、notificationTemplates、notifications，数组整组替换。单独传 entries、mirrors 可修改当前镜像模板。' },
     },
     output: {
       schema: { type: 'json' },

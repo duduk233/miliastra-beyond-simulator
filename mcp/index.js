@@ -2,6 +2,8 @@
 
 import { SimulatorController } from './lib/controller.js'
 import { agentPlayArgs } from 'qxqy-studio/play/audio-policy'
+import { CANVAS_PRESETS, CORE_KINDS } from '../studio/constants.js'
+import { KEY_HINT_DEVICES } from '../studio/key-hints.js'
 import { logicChangesSchema } from '../studio/logic-patch.js'
 import { listWorkspaceArchives, resolveWorkspaceRoot } from './lib/workspace.js'
 import { createPreviewClient } from './lib/preview.js'
@@ -54,6 +56,47 @@ const handleProperty = {
   },
 }
 
+const assetTypes = ['server-control-template', 'client-control-template']
+const patchSchema = {
+  type: 'object',
+  description: '每次提交一个操作，例如 {"op":"add","parentId":"n1","kind":"button","name":"开始","expectedRevision":1}。使用返回快照的 version 继续编辑，冲突时重新 get。',
+  required: ['op', 'expectedRevision'],
+  additionalProperties: true,
+  properties: {
+    op: { type: 'string', enum: [
+      'selectAsset', 'select', 'pick', 'add', 'addTemplate', 'set', 'setRects', 'reparent', 'moveSibling', 'remove',
+      'addScript', 'updateScript', 'removeScript', 'setScriptSync', 'setCanvas', 'setKeyHintDevice',
+      'patchServerLogic', 'setServerLogic', 'setControlGuid', 'acknowledgeControlGuidChanges',
+      'previewControlGuidSync', 'syncControlGuidReferences', 'renameSave', 'newAsset', 'replace',
+    ] },
+    expectedRevision: { type: 'integer', description: '当前资产的快照 version。切换资产后重新取值。' },
+    assetType: { type: 'string', enum: assetTypes, description: 'selectAsset 切换资产。newAsset 会重置指定资产。' },
+    id: { type: 'string', description: '控件用 tree[].id，updateScript/removeScript 用 scripts[].id。' },
+    parentId: { type: 'string', description: 'add 或 reparent 的父控件 id。服务端根只接受 container。' },
+    kind: { type: 'string', enum: CORE_KINDS.filter(kind => kind !== 'server-container'), description: 'add 新建子控件，addTemplate 在 client-control-template 新建独立模板。两者都返回新控件 selectedId。' },
+    name: { type: 'string', description: '新控件、模板或 renameSave 的名称。' },
+    key: { type: 'string', description: 'set 的字段名。用 select 选中控件后查看 inspector.fields[].key 和 options。预设按钮默认、悬停、按下、不可用依次为 defaultChildId、hoverChildId、pressedChildId、unavailableChildId。' },
+    value: { description: 'set 的字段值。按钮每态填一个直接子控件 id，可共用，传 null 解绑。图文组合可绑定包含 textbox 和 image 的 container。' },
+    direction: { type: 'string', enum: ['up', 'down'], description: 'moveSibling 调整同级顺序。' },
+    rows: { type: 'array', items: { type: 'object' }, description: 'setRects 使用 [{id,values:{posX,posY,width,height}}]，只传要改的坐标和尺寸。' },
+    x: { type: 'number', description: 'pick 的画布 X。' }, y: { type: 'number', description: 'pick 的画布 Y。' },
+    canvasId: { type: 'string', enum: Object.keys(CANVAS_PRESETS) },
+    device: { type: 'string', enum: KEY_HINT_DEVICES },
+    path: { type: 'string', description: 'addScript/updateScript 的工作区相对路径，如 test_button.lua。登记路径不会创建磁盘文件。' },
+    source: { type: 'string', description: '存档内联 Lua 源码。非空时优先于 path 文件，无需配置实机同步。' },
+    controlId: { type: 'string', description: '挂载用 mountTargets[].id。addScript 可省略以创建模块，updateScript 传空字符串解除挂载。' },
+    controlAsset: { type: 'string', enum: assetTypes, description: '挂载时和 controlId 一起传，取同一条 mountTargets[].assetType。' },
+    config: { type: 'object', description: 'setScriptSync 的实机同步配置。' },
+    changes: { ...logicChangesSchema, description: 'patchServerLogic 增量配置，例如 {"playerCount":3}。未传分区保留，数组整组替换。' },
+    logic: { type: 'object', description: 'setServerLogic 整体替换服务端逻辑。' },
+    guid: { type: 'integer', description: 'setControlGuid 的目标控件索引。' },
+    autoFillClientGuids: { type: 'boolean' },
+    changeIds: { type: 'array', items: { type: 'string' } },
+    planId: { type: 'string', description: '仅在用户选择全量文本替换后，用 previewControlGuidSync 返回的计划执行 syncControlGuidReferences。' },
+    project: { type: 'object', description: 'replace 整体替换当前资产。' },
+  },
+}
+
 const tools = [
   {
     name: 'qxqy_studio_export',
@@ -70,7 +113,7 @@ const tools = [
   },
   {
     name: 'qxqy_script_sync',
-    description: '实机 Lua 脚本目录同步：discover/status/configure/save/preview/apply。configure 需要 config(version:1, workspaceDir, clientImportRoot, clientSubdir) 与 expectedRevision；save 需要 expectedRevision，首次保存另传工作区相对 path。用户授权更新后，先保存完整存档，再 preview 核对来源与目标，最后 apply 传 planId、选定 scriptIds 和 confirmed:true。计划仅在当前 handle 有效，过期需重新预览；返回逐文件结果与备份位置，不代表真机试玩通过。',
+    description: '实机 Lua 脚本目录同步。即使 discover 返回空列表，仍可用 qxqy_studio_patch 的 addScript/updateScript 在存档内创建、挂载和试玩脚本。configure 需要 config(version:1, workspaceDir, clientImportRoot, clientSubdir) 与 expectedRevision。save 需要 expectedRevision，首次保存另传工作区相对 path。用户授权更新后，先保存完整存档，再 preview 核对来源与目标，最后 apply 传 planId、选定 scriptIds 和 confirmed:true。计划仅在当前 handle 有效，过期需重新预览。返回逐文件结果与备份位置，不代表真机试玩通过。',
     inputSchema: objectSchema({ ...handleProperty, action: { type: 'string', enum: ['discover', 'status', 'configure', 'save', 'preview', 'apply'] }, args: { type: 'object', additionalProperties: true } }, ['handle', 'action']),
   },
   {
@@ -95,12 +138,8 @@ const tools = [
   },
   {
     name: 'qxqy_studio_patch',
-    description: '修改指定工程。op 必须包含 expectedRevision；冲突时先重新 get 再重算。服务端逻辑用 patchServerLogic 增量修改结构体、变量、存档、信号、实体规则和人数，setServerLogic 则整体替换。控件索引用 setControlGuid（id、guid），支持服务端客户端控件容器、客户端控件及模板；修改后必须语义核对并更新 Lua 引用，完成后用 acknowledgeControlGuidChanges（changeIds）确认记录，禁止只改索引或盲目替换全部同值数字。',
-    inputSchema: objectSchema({
-      ...handleProperty,
-      op: { type: 'object', description: '例如 {"op":"set","id":"...","key":"text","value":"...","expectedRevision":1} 或 {"op":"patchServerLogic","expectedRevision":1,"changes":{"playerCount":3}}。changes 仅用于 patchServerLogic，未传分区保留，数组整组替换。',
-        properties: { op: { type: 'string' }, expectedRevision: { type: 'integer' }, changes: logicChangesSchema }, additionalProperties: true },
-    }, ['handle', 'op']),
+    description: '编辑工程。add(parentId,kind,name) 新建控件，selectAsset 切换到 client-control-template 后可用 addTemplate 新建模板。set(id,key,value) 修改属性或绑定预设按钮四态，可共用直接子控件。addScript/updateScript(path,source,controlId,controlAsset) 创建或挂载 Lua，无需 script_sync。op 必须包含 expectedRevision。服务端逻辑用 patchServerLogic 增量修改结构体、变量、存档、信号、实体规则和人数，mirrorCenter 可预置玩家凭证、镜像存档和通知。setServerLogic 则整体替换。控件索引用 setControlGuid（id、guid），支持服务端客户端控件容器、客户端控件及模板。修改后必须语义核对并更新 Lua 引用，完成后用 acknowledgeControlGuidChanges（changeIds）确认记录，禁止只改索引或盲目替换全部同值数字。',
+    inputSchema: objectSchema({ ...handleProperty, op: patchSchema }, ['handle', 'op']),
   },
   {
     name: 'qxqy_studio_play',

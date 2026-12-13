@@ -61,6 +61,7 @@ npm install -g beyond-simulator-mcp
 
 - `qxqy_project_open` / `qxqy_project_save`
 - `qxqy_studio_get` / `qxqy_studio_patch`
+- `qxqy_script_sync`
 - `qxqy_studio_export`
 - `qxqy_studio_play`
 - `qxqy_studio_ui_screenshot` / `qxqy_studio_play_screenshot`
@@ -80,6 +81,36 @@ qxqy_preview_open({ path: "workspace/flappy-fish/flappy-fish.save.json" })
 `qxqy_project_open` 返回的 `handle` 是 MCP server 进程内的工程句柄；工程级读写和试玩工具必须带它，预览工具无需句柄。写操作必须使用最新的 `expectedRevision`。工程保存是显式操作，不会因为 `patch` 自动写盘。保存省略 `path` 时沿用最近成功打开或保存的路径；只有新工程默认使用 `qxqy-simulator.save.json`。传入新路径表示另存，此后省略路径会写回该新路径。
 
 截图工具以标准 MCP image content 返回 PNG；`qxqy_studio_play_screenshot` 需要先启动试玩，截图本身不调用 step。MCP 默认使用手动时钟：等待下一次工具调用、读取状态和截图都不推进游戏时间。
+
+### 新建控件、绑定按钮四态和挂载脚本
+
+`qxqy_studio_patch` 可以直接在现有工程里添加控件和 Lua 脚本。`tools/list` 中的 `inputSchema.properties.op.properties` 列出操作名、控件种类和参数。如果只看到 `op: {}`，重启更新后的 MCP 服务并让客户端重新加载工具列表。旧服务也可按下例在临时工程验证实际能力。
+
+先用 `qxqy_studio_get` 确认当前资产 `asset.type`、父节点 `tree[].id` 和版本 `version`。以下伪代码在当前树的 `parentId` 下新建预设按钮。每次 `add` 都会选中新节点，记下返回的 `selectedId`，后续显式指定父级。切换资产后也以返回的 `version` 为准。
+
+```js
+let snap = await qxqy_studio_get({ handle })
+async function patch(op) {
+  snap = await qxqy_studio_patch({ handle, op: { ...op, expectedRevision: snap.version } })
+  return snap.selectedId
+}
+const button = await patch({ op: 'add', kind: 'button', parentId, name: '开始' })
+for (const key of ['defaultChildId', 'hoverChildId', 'pressedChildId', 'unavailableChildId']) {
+  const state = await patch({ op: 'add', kind: 'container', parentId: button, name: key })
+  const label = await patch({ op: 'add', kind: 'textbox', parentId: state })
+  await patch({ op: 'set', id: label, key: 'text', value: '开始' })
+  await patch({ op: 'add', kind: 'image', parentId: state })
+  await patch({ op: 'set', id: button, key, value: state })
+}
+await patch({ op: 'addScript', path: 'test_button.lua', controlId: button,
+  controlAsset: snap.asset.type, source: 'function OnStart() print(script.object.name) end' })
+```
+
+- **父级和模板**　服务端树中选客户端容器节点 `container` 作为 `parentId`。要做独立按钮模板，把创建按钮那一步换成 `selectAsset`（`assetType: 'client-control-template'`），再 `addTemplate`（`kind: 'button'`）。模板脚本在实例化时启动。`newAsset` 会重置资产。
+- **四态**　上面四个键依次对应默认、悬停、按下、不可用。每态绑定一个直接子控件的内部 `id`，允许共用。可用 `select` 选中按钮，从 `inspector.fields` 查看对应槽位的 `options`。详见[预设按钮四态](../studio/docs/control-support.md#预设按钮四态与占位外观2026-11-02)。
+- **脚本**　从同一条 `mountTargets` 记录取 `id` 和 `assetType`，分别传给 `controlId` 和 `controlAsset`。已有脚本用 `updateScript` 并传 `scripts[].id`。检查 `scripts[].mounted`，显式调用 `qxqy_project_save` 保存。内联 `source` 随存档保存，`path` 不会自动生成独立文件。`qxqy_script_sync` 用于复制到实机目录，`candidates: []` 不影响挂载和试玩。
+
+`mcp/test/protocol.test.mjs` 通过 stdio 查询工具参数，创建四态按钮模板，在未配置同步目录时保存、重开并实例化，检查挂载脚本的启动日志。
 
 ### 配置服务端逻辑
 

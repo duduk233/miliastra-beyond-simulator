@@ -15,7 +15,6 @@ function sample() {
           { name: 'Gold', type: 'Int', default: 5 },
           { name: 'Items', type: 'IntList', default: [1], maxLength: 2 },
         ] },
-        { index: 2, struct: 'Settings', maxRows: 1, fields: [{ name: 'Sound', type: 'Bool', default: true }] },
       ] }],
       activeTemplateIndex: 1,
     },
@@ -38,7 +37,8 @@ function OnStart()
   local rows = game.GetGlobalCustomVariableValue(me, '1_chip_1')
   print('start', game.GetGlobalCustomVariableValue(level, 'Score'), game.GetGlobalCustomVariableValue(me, 'Score'), #rows, rows[1].Gold)
   script:RegisterCustomVariableChangedHandler(me, '1_chip_1', function(entityType, name)
-    print('changed', game.GetGlobalCustomVariableValue(entityType, name)[1].Gold)
+    local current = game.GetGlobalCustomVariableValue(entityType, name)
+    print('changed', current[1].Gold, current[2].Gold)
   end)
   script:RegisterServerSignalHandler('Pay', function(_, args)
     local signal = game.ServerSignal('Deposit')
@@ -54,7 +54,7 @@ end` })
   const started = studio.playStart({ playerCount: 2, viewPlayerIndex: 2 })
   assert.match(started.logs.map(row => row.text).join('\n'), /start\t21\t3\t2\t5/)
   const payment = studio.playServerSend('Pay', [42])
-  assert.ok(payment.logs.some(log => log.text.includes('changed\t42')))
+  assert.ok(payment.logs.some(log => log.text.includes('changed\t42\t5')))
   assert.deepEqual(payment.server.vars.Player2['1_chip_1'].value, [{ Gold: 42, Items: [1] }, { Gold: 5, Items: [1] }])
   assert.equal(payment.server.vars.Player1['1_chip_1'].value[0].Gold, 5)
   const invalid = studio.playServerSend('Pay', ['oops'])
@@ -120,15 +120,15 @@ test('saved rows and member lists truncate independently; case inputs are isolat
   studio.playStart({ playerCount: 2 })
   const rows = [{ Gold: 0, Items: [2, 3, 4] }, { Gold: 8, Items: [] }, { Gold: 9 }]
   studio.playServerSet('Player1', '1_chip_1', rows)
-  studio.playServerSet('Player1', '1_chip_2', [{ Sound: false }])
   studio.playServerSet('Player2', '1_chip_1', [])
   const saved = studio.playExportSaves()
   assert.deepEqual(saved.Player1.entries['1_chip_1'], [{ Gold: 0, Items: [2, 3] }, { Gold: 8, Items: [] }])
+  assert.deepEqual(Object.keys(saved.Player1.entries), ['1_chip_1'])
   assert.equal(studio.playServerGet('Player1', '1_chip_1').value[0].Items.length, 3)
   assert.equal(studio.playServerGet('Player1', '1_chip_1').value.length, 3)
   studio.playSetCanvas('mobile-16-9')
   assert.deepEqual(studio.playServerGet('Player2', '1_chip_1').value, [])
-  assert.equal(studio.playServerGet('Player1', '1_chip_2').value[0].Sound, false)
+  assert.equal(studio.playGet().server.vars.Player1['1_chip_2'], undefined)
   const replay = studio.playSaveCase()
   studio.playServerSet('Player1', '1_chip_1', [{ Gold: 100 }])
   studio.playRunCase(replay)
@@ -162,18 +162,18 @@ test('editing the next template never retargets live progress; additive fields m
   configure()
   const restarted = studio.playStart()
   assert.ok(restarted.serverLogs.some(log => log.text.includes('不兼容')))
-  assert.equal(studio.playServerGet('Player1', '1_chip_1').value[0].Gold, 5)
+  assert.equal(restarted.server.vars.Player1['1_chip_1'].value[0].Gold, 5)
   next.rules[0].actions[0].value = 'invalid'
   assert.throws(configure, /Gold/)
   assert.deepEqual(studio.get().serverLogic.rules[0].actions[0].value, { fromSignalParam: 0 })
 })
 
-test('changing templates matches progress by entry number and reports incompatible changes', t => {
+test('changing templates moves progress to the new template variable and resets incompatible rows', t => {
   const studio = createStudio({ serverLogic: sample() })
   t.after(() => studio.playStop())
   const logic = studio.get().serverLogic
   const original = logic.variables.saveTemplates[0]
-  const next = { index: 2, name: '升级', entries: [...original.entries].reverse() }
+  const next = { index: 2, name: '升级', entries: [{ ...original.entries[0] }] }
   logic.variables.saveTemplates.push(next)
   studio.playStart()
   studio.playServerSet('Player1', '1_chip_1', [{ Gold: 70 }])
@@ -182,11 +182,12 @@ test('changing templates matches progress by entry number and reports incompatib
   const migrated = studio.playStart()
   assert.deepEqual(migrated.server.vars.Player1['2_chip_1'].value, [{ Gold: 70, Items: [1] }])
   assert.equal(migrated.server.vars.Player1['1_chip_1'], undefined)
-  next.entries[1].maxRows = 1
+  next.entries[0].maxRows = 1
   studio.patch({ op: 'setServerLogic', logic })
   const reset = studio.playStart()
   assert.equal(reset.server.vars.Player1['2_chip_1'].value[0].Gold, 5)
-  assert.ok(reset.serverLogs.some(log => log.text.includes('不兼容（条目 1）')))
+  assert.equal(reset.server.vars.Player1['2_chip_1'].value.length, 1)
+  assert.ok(reset.serverLogs.some(log => log.text.includes('不兼容')))
 })
 
 test('disabling the template keeps its rules, hides the variable, and leaves the slot intact', t => {
@@ -205,17 +206,48 @@ test('disabling the template keeps its rules, hides the variable, and leaves the
   assert.equal(studio.playStart().server.vars.Player1['1_chip_1'].value[0].Gold, 9)
 })
 
-test('budget rejection is atomic across entries and does not become a replay input', t => {
-  const logic = sample()
-  const entries = logic.variables.saveTemplates[0].entries
-  entries.push({ index: 3, struct: 'Note', maxRows: 10, fields: [{ name: 'Text', type: 'String', default: '' }] })
+test('budget rejection is atomic for the single save list and does not become a replay input', t => {
+  const logic = {
+    variables: {
+      defs: [],
+      saveTemplates: [{ index: 1, name: '便签', entries: [{
+        index: 1, struct: 'Note', maxRows: 10,
+        fields: [{ name: 'Text', type: 'String', default: '' }],
+      }] }],
+      activeTemplateIndex: 1,
+    },
+    rules: [],
+  }
   const studio = createStudio({ serverLogic: logic })
   t.after(() => studio.playStop())
   studio.playStart()
   const value = Array.from({ length: 10 }, () => ({ Text: '文'.repeat(333) }))
-  assert.throws(() => studio.playServerSet('Player1', '1_chip_3', value), /10000/)
+  assert.throws(() => studio.playServerSet('Player1', '1_chip_1', value), /10000/)
   assert.equal(studio.playHistory().events.length, 0)
-  assert.equal(studio.playExportSaves().Player1.entries['1_chip_3'][0].Text, '')
-  studio.playServerSet('Player1', '1_chip_3', value.slice(0, 9))
-  assert.equal(studio.playExportSaves().Player1.entries['1_chip_3'].length, 9)
+  assert.equal(studio.playExportSaves().Player1.entries['1_chip_1'][0].Text, '')
+  studio.playServerSet('Player1', '1_chip_1', value.slice(0, 9))
+  assert.equal(studio.playExportSaves().Player1.entries['1_chip_1'].length, 9)
+})
+
+test('multiple or non-first save entries are rejected and keep the active declaration', t => {
+  const studio = createStudio({ serverLogic: sample() })
+  t.after(() => studio.playStop())
+  const { serverLogic: before, version: revision } = studio.get()
+  const [template] = before.variables.saveTemplates
+  studio.playStart()
+  studio.playServerSet('Player1', '1_chip_1', [{ Gold: 33 }])
+
+  const other = { index: 2, struct: 'Settings', maxRows: 1 }
+  const settings = { name: 'Settings', fields: [{ name: 'Sound', type: 'Bool', default: true }] }
+  for (const entries of [[...template.entries, other], [other]]) {
+    const variables = { saveTemplates: [{ ...template, entries }], saveStructs: [...before.variables.saveStructs, settings] }
+    assert.throws(() => studio.patch({ op: 'patchServerLogic', expectedRevision: revision, changes: { rules: [], variables } }), /entries/)
+    assert.deepEqual(studio.get().serverLogic, before)
+    assert.equal(studio.get().version, revision)
+  }
+
+  const restarted = studio.playStart()
+  assert.equal(restarted.server.vars.Player1['1_chip_1'].value[0].Gold, 33)
+  assert.equal(restarted.server.vars.Player1['1_chip_2'], undefined)
+  assert.deepEqual(Object.keys(studio.playExportSaves().Player1.entries), ['1_chip_1'])
 })

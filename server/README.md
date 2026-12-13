@@ -40,9 +40,57 @@ npm test
 
 MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRevision":3,"changes":{"playerCount":4,"variables":{"saveSlot":2}}}`。先用 `qxqy_studio_get` 读取当前 `version` 和 `serverLogic`，把 `version` 传给 `expectedRevision`。Web 编辑器的 [WebMCP](../web/README.md#webmcp) 接受相同的 `expectedRevision` 和 `changes`。
 
-- `changes` 可包含 `enabled`、`playerCount`、`signalSchemas`、`rules` 和 `variables`。`variables` 内可单独修改 `structs`、`saveStructs`、`defs`、`saveTemplates`、`activeTemplateIndex` 或 `saveSlot`。`projectId` 由工程管理。局内存档变量根据模板生成，不填入 `defs`。
+- `changes` 可包含 `enabled`、`playerCount`、`signalSchemas`、`rules`、`mirrorCenter` 和 `variables`。`variables` 内可单独修改 `structs`、`saveStructs`、`defs`、`saveTemplates`、`activeTemplateIndex` 或 `saveSlot`。`mirrorCenter` 也按分区合并。`projectId` 由工程管理。局内存档变量根据模板生成，不填入 `defs`。
 - 未传字段保留。数组整组替换，例如添加监听规则时，先把新规则追加到已有 `rules`，再提交完整数组。改名或调序时，同一次提交相关定义和引用。各分区合并后统一校验，失败时整次不生效。冲突后重新读取并计算修改。
 - `setServerLogic` 仍用于整体替换。两种操作都修改当前工程，显式保存完整 JSON 后才写入磁盘。试玩中的 `serverSet` 仅修改本局变量值。
+
+## 镜像存档中心
+
+`serverLogic.mirrorCenter` 是可随工程保存的模拟样本。每个试玩和中心预览各自复制数据，重开恢复样本。镜像可反复查询，通知发送立即入队，按收件凭证和配置 ID 领取并移除。模拟器直接构造已上传的镜像，不依赖结算或外部服务，不模拟限流、网络故障和过期。MCP、WebMCP 和 DSH 可通过 `patchServerLogic` 提交以下 `changes`：
+
+```json
+{
+  "variables": {
+    "saveStructs": [{"name":"Score","fields":[{"name":"Gold","type":"Int"}]}],
+    "structs": [{"name":"Mail","fields":[{"name":"Text","type":"String"}]}]
+  },
+  "mirrorCenter": {
+    "players": [{"credential":"A","nickname":"阿岚","seat":1},{"credential":"B","nickname":"南星"}],
+    "entries": [{"index":2,"struct":"Score","maxRows":3}],
+    "mirrors": [{"credential":"B","key":7,"rows":{"2":[{"Gold":88}]}}],
+    "notificationTemplates": [{"id":101,"name":"留言","struct":"Mail"}],
+    "notifications": [{"from":"B","to":"A","configId":101,"content":{"Text":"一起挑战吧"}}]
+  },
+  "rules": [
+    {"event":"entityCreated","entityType":"Level","actions":[{"kind":"requestMirrors","eventName":"score","mode":"players","credentials":["B"]}]},
+    {"event":"mirrorReceived","eventName":"score","entityType":"Level","actions":[{"kind":"setCustomVariable","entityType":"Level","name":"Best","value":{"fromResult":"mirrors","index":0,"entry":2,"row":0,"field":"Gold"}}]}
+  ]
+}
+```
+
+- 凭证唯一，座位可选。`PlayerSelf` 代表当前玩家座位绑定的凭证。每人至多一份镜像。序号 1 为整数主键，列表条目从 2 起，按序号保存行。通知模板引用基础结构体，不能包含实体、字典、嵌套结构体或其列表。
+- 每个请求动作有自己的 `eventName`，对应同一实体的同名回调。`requestMirrors` → `mirrorReceived`。`mode` 可为 `random`（`count`）、`range`（`min`、`max` 含边界及 `count`）或 `players`（`credentials`）。回调提供 `count`、`credentials`、`mirrors`（凭证到镜像的字典），用 `index` 取对应镜像，`field:"key"` 读取主键。把 `{"fromResult":"mirrors","index":0}` 直接写入 `2_mirror_1` 时，模拟器按启用模板把序号映射为结构体成员名。
+- `sendNotification` 携带 `from`、`to`、`configId`、`content` → `notificationSent`；`requestNotifications` 携带 `to`、`configId` → `notificationsReceived`。领取返回 `count`、`senders` 和顺序对应的 `contents`，例如 `{"fromResult":"contents","index":0,"field":"Text"}`。通知发送者和领取人可以选 `PlayerSelf`。运行结果在 `server.centerResults`，本局数据在 `server.mirrorCenter`。
+
+多模板格式把 `entries` 和 `mirrors` 放进 `templates`，每套模板独立持有自己的条目和镜像数据：
+
+```json
+{
+  "players": [{"credential":"A","seat":1},{"credential":"B"}],
+  "templates": [
+    {"id":1,"name":"主模板","entries":[{"index":2,"struct":"Score","maxRows":2,"name":"分数"}],"mirrors":[{"credential":"A","key":7,"rows":{"2":[{"Gold":88}]}}]},
+    {"id":2,"name":"活动模板","entries":[],"mirrors":[]}
+  ],
+  "activeTemplateId": 1,
+  "notificationTemplates": [],
+  "notifications": []
+}
+```
+
+- 有 `templates` 即新格式；新格式不能同时带顶层 `entries`/`mirrors`，归一化后也不保留这两个顶层数组。模板内可省略空的 `entries`/`mirrors`。
+- 启用模板后，模拟器为玩家生成 `2_mirror_1`（`Struct`，类型名 `镜像存档_<模板 id>`）。成员为整数 `主键` 和各条目对应的结构体列表。条目的 `name` 是成员名，省略时依序号生成 `数据内容`、`数据内容_1` 等。示例中对应的变量值为 `{"主键":7,"分数":[{"Gold":88}]}`。该变量每局先写后读，重开清空。写它不会改变试玩样本，也不参与局内存档导出。
+- `activeTemplateId` 是启用的模板 id；`0` 停用，此时查询镜像返回空。省略时旧格式隐含 1，新格式优先用 id 1，否则用第一个模板。
+- 旧格式继续按顶层 `entries`/`mirrors` 保存和运行。`patchServerLogic` 可提交 `templates` 从旧格式转入；已启用模板的工程收到旧 AI patch 的扁平 `entries` 或 `mirrors` 时更新当前启用模板，不会新增顶层副本。`templates` 与顶层 `entries`/`mirrors` 同时提交会被拒绝。
 
 ## 信号定义
 
@@ -120,10 +168,11 @@ MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRe
 
 ### 试玩读写
 
-- 可配置 10 个模板，`activeTemplateIndex` 为 0 时关闭。第 1 个模板第 2 项的固定变量名为 `1_chip_2`。每项是局内存档结构体列表。长度 `maxRows` 是配置行数（1–1000），成员数量是每行字段数（1–50），数据量是整条列表的满载估算字节数。字段只接受上述单值及列表中的 18 类（排除 `Entity`、`EntityList`），列表字段的 `maxLength` 为 1–1000。
-- 首次无档按 `maxRows` 填满独立默认行。正常停止或重开时，按条目 `maxRows` 和成员 `maxLength` 分别保留前 N 项，已保存的空列表和短列表按原长度恢复。每关 10000 字节采用模拟器估算：按字段宽度、实际列表长度和 UTF-8 字符串计算，配置时校验初值，运行时校验截断后的数据。满载估算只供参考。
+- 可配置 10 个模板，`activeTemplateIndex` 为 0 时关闭。每个模板绑定一种局内存档结构体作为列表的元素类型。模板 1 生成玩家变量 `1_chip_1`（`StructList`）。例如上面的 `Wallet` 列表可存 `[ {"Gold":42,"Items":[1]}, {"Gold":7,"Items":[]} ]`。两行字段相同、值相互独立。第二行用 `index:1` 访问，变量名不变。
+- `entries` 保留存档的数组格式。未绑定时为空，绑定后只有一项，`index` 固定为 1，`struct` 引用 `saveStructs`，`maxRows` 设置长度（1–1000）。旧版多项配置需改为单个绑定，模拟器拒绝自动合并不同结构。每行有 1–50 个字段，可用上面的 18 类单值或列表类型（排除 `Entity`、`EntityList`）。列表字段的 `maxLength` 为 1–1000。
+- 首次无档按 `maxRows` 填满独立默认行。正常停止或重开时，按列表 `maxRows` 和成员 `maxLength` 分别保留前 N 项，已保存的空列表和短列表按原长度恢复。每关 10000 字节采用模拟器估算：按字段宽度、实际列表长度和 UTF-8 字符串计算，配置时校验初值，运行时校验截断后的数据。满载估算只供参考。
 - 关卡工程 v4 只保存定义、规则和首次启用时分配的 `projectId`。同一 `projectId`、试玩槽 `saveSlot`（1–50）和座位复用进度；复制含相同 ID 的工程也会共享试玩进度。不同座位互不覆盖。宿主写入工作区 `.qxqy/profiles/<projectId>/<saveSlot>/player-saves.json`；直接使用 `createStudio` 时进度仅保存在该实例内。
-- 「对比模板」选择原模板后，按条目序号检查当前模板。模拟器读档也按条目序号匹配：切换到兼容模板时生成新的变量名并保留已有值，新增条目或成员补默认值。删除旧条目或成员、改结构体名或类型、缩短容量等不兼容变更会记录警告并回到默认进度。改结构前可切换试玩槽。比较及截断规则见 [player-saves.js](player-saves.js)。
+- 「对比模板」检查列表的元素类型、成员和长度。切换到兼容模板时保留已有值，新增成员补默认值。删除成员、改结构体名或字段类型、缩短容量等不兼容变更会记录警告并回到默认进度。改结构前可切换试玩槽。比较及截断规则见 [player-saves.js](player-saves.js)。
 - 录制的回放用例可携带 `initialPlayerSaves`，在实体创建规则之前恢复。无此字段的回放以默认进度开始，回放结果不写回试玩档。
 
 ## 可执行服务端逻辑

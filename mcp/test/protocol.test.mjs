@@ -131,8 +131,8 @@ test('MCP script sync saves, previews and applies selected updates with backups 
   }
 })
 
-test('MCP configures server sections atomically and plays the saved project with its own player count', async t => {
-  const workspace = mkdtempSync(join(tmpdir(), 'qxqy-mcp-logic-'))
+async function projectFixture(t, name) {
+  const workspace = mkdtempSync(join(tmpdir(), `qxqy-mcp-${name}-`))
   const server = startServer(workspace)
   t.after(async () => { await stopServer(server); rmSync(workspace, { recursive: true, force: true }) })
   const call = async (name, args = {}) => {
@@ -140,8 +140,59 @@ test('MCP configures server sections atomically and plays the saved project with
     if (result.isError) throw new Error(result.content[0].text)
     return result.structuredContent
   }
-  await server.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'logic', version: '1' } })
+  await server.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name, version: '1' } })
   const { handle } = await call('qxqy_project_open')
+  return { server, call, handle, workspace }
+}
+
+test('MCP advertises button authoring and runs a saved template script without a sync directory', async t => {
+  const { server, call, handle, workspace } = await projectFixture(t, 'button')
+  const { result } = await server.request('tools/list')
+  const fields = result.tools.find(tool => tool.name === 'qxqy_studio_patch').inputSchema.properties.op.properties
+  let snap = await call('qxqy_studio_get', { handle })
+  const patch = async operation => {
+    const op = { ...operation, expectedRevision: snap.version }
+    assert.ok(fields.op.enum.includes(op.op), `unlisted operation: ${op.op}`)
+    for (const key of Object.keys(op)) assert.ok(fields[key], `unlisted parameter: ${key}`)
+    if (op.kind) assert.ok(fields.kind.enum.includes(op.kind))
+    snap = await call('qxqy_studio_patch', { handle, op })
+    return snap.selectedId
+  }
+  const host = snap.mountTargets.find(row => row.assetType === 'server-control-template' && row.kind === 'container')
+  const controlAsset = 'client-control-template'
+  await patch({ op: 'selectAsset', assetType: controlAsset })
+  const id = await patch({ op: 'addTemplate', kind: 'button', name: 'StartButton' })
+  const guid = snap.inspector.guid
+  const states = ['defaultChildId', 'hoverChildId', 'pressedChildId', 'unavailableChildId']
+  for (const key of states) {
+    const value = await patch({ op: 'add', parentId: id, kind: 'container', name: key })
+    await patch({ op: 'add', parentId: value, kind: 'textbox' })
+    await patch({ op: 'add', parentId: value, kind: 'image' })
+    await patch({ op: 'set', id, key, value })
+  }
+  await patch({ op: 'addScript', path: 'test_button.lua', controlId: id, controlAsset,
+    source: 'function OnStart() print("mounted", script.object.name) end' })
+  await patch({ op: 'addScript', path: 'main.lua', controlId: host.id, controlAsset: host.assetType,
+    source: `function OnStart() game.InstantiateClientUIControl(${guid}, script.object) end` })
+  const { path } = await call('qxqy_project_save', { handle, path: 'button.save.json' })
+  assert.equal(existsSync(join(workspace, 'test_button.lua')), false)
+  const loaded = await call('qxqy_project_open', { path })
+  const saved = await call('qxqy_studio_get', { handle: loaded.handle })
+  assert.equal(saved.scriptSync, null)
+  const button = saved.root.children.find(node => node.id === id)
+  for (const key of states) {
+    const child = button.children.find(node => node.id === button[key])
+    assert.equal(child.name, key)
+    assert.deepEqual(child.children.map(node => node.kind), ['textbox', 'image'])
+  }
+  const play = action => call('qxqy_studio_play', { handle: loaded.handle, action })
+  const started = await play('start')
+  assert.ok(started.logs.some(row => row.text.includes('mounted\tStartButton')), JSON.stringify(started.logs))
+  await play('stop')
+})
+
+test('MCP configures server sections atomically and plays the saved project with its own player count', async t => {
+  const { call, handle } = await projectFixture(t, 'logic')
   const patch = (expectedRevision, changes) => call('qxqy_studio_patch', { handle, op: { op: 'patchServerLogic', expectedRevision, changes } })
   const initial = await call('qxqy_studio_get', { handle })
   const first = await patch(initial.version, {

@@ -42,6 +42,7 @@ export const DICT_KEY_TYPES = Object.freeze([
 ])
 
 export const SAVE_BYTE_BUDGET = 10000
+export const MIRROR_VARIABLE_NAME = '2_mirror_1'
 
 /**
  * Shared item cap for every list: ordinary list variables, nested StructList
@@ -55,7 +56,6 @@ const FLOAT32_MAX = 3.4028234663852886e38
 const MAX_STRING_BYTES = 1000
 const MAX_VARIABLES_PER_ENTITY = 500
 const MAX_TEMPLATES = 10
-const MAX_ENTRIES_PER_TEMPLATE = 100
 const MAX_FIELDS_PER_STRUCT = 50
 const MAX_STRUCTS = 999
 const MAX_TYPE_DEPTH = 16
@@ -433,45 +433,41 @@ function coerceValue(schema, value, path) {
   throw new Error(`${path}: unsupported type "${type}" (${coarseTypeLabel(value)})`)
 }
 
-function normalizeSaveEntry(raw, path, context) {
+function normalizeSaveEntry(raw, path) {
   requirePlainObject(raw, path)
-  const index = requireIntegerInRange(raw.index, `${path}.index`, 1, MAX_ENTRIES_PER_TEMPLATE)
   const struct = requireNonEmptyString(raw.struct, `${path}.struct`, 128)
   const maxRows = requireIntegerInRange(raw.maxRows, `${path}.maxRows`, 1, MAX_LIST_LENGTH)
   const fields = normalizeFieldList(raw.fields, `${path}.fields`, {
     saveField: true,
     inDictValue: false,
     depth: 0,
-    stack: context.stack,
+    stack: new WeakSet(),
   })
-  return { index, struct, maxRows, fields }
+  return { struct, maxRows, fields }
 }
 
-function normalizeSaveTemplate(raw, path, context) {
+function requireSaveIndex(index, path) {
+  if (index !== 1) throw new Error(`${path}: 局内存档列表的序号固定为 1，行数由 maxRows 指定`)
+}
+
+// Keep the archive's entries array, but the one binding describes every row.
+function normalizeSaveTemplate(raw, path, normalizeEntry) {
   requirePlainObject(raw, path)
   const index = requireIntegerInRange(raw.index, `${path}.index`, 1, MAX_TEMPLATES)
   const name = raw.name === undefined
     ? `Template ${index}`
     : requireNonEmptyString(raw.name, `${path}.name`, 128)
   if (!Array.isArray(raw.entries)) throw new Error(`${path}.entries must be an array`)
-  if (raw.entries.length > MAX_ENTRIES_PER_TEMPLATE) {
-    throw new Error(`${path}.entries may contain at most ${MAX_ENTRIES_PER_TEMPLATE} entries`)
-  }
-  const seenEntries = new Set()
-  const entries = []
-  for (let entryIndex = 0; entryIndex < raw.entries.length; entryIndex += 1) {
-    const entry = normalizeSaveEntry(raw.entries[entryIndex], `${path}.entries[${entryIndex}]`, context)
-    if (seenEntries.has(entry.index)) {
-      throw new Error(`${path}.entries[${entryIndex}].index: duplicate entry index ${entry.index}`)
-    }
-    seenEntries.add(entry.index)
-    entries.push(entry)
-  }
-  return { index, name, entries }
+  if (raw.entries.length > 1) throw new Error(`${path}.entries: 局内存档模板只能绑定一个局内存档结构体，多行请设置 maxRows`)
+  if (!raw.entries.length) return { index, name, entries: [] }
+  const entryPath = `${path}.entries[0]`
+  const entry = requirePlainObject(raw.entries[0], entryPath)
+  requireSaveIndex(entry.index, `${entryPath}.index`)
+  return { index, name, entries: [{ index: 1, ...normalizeEntry(entry, entryPath) }] }
 }
 
 function normalizeTemplateInput(template, path = 'template') {
-  return normalizeSaveTemplate(template, path, { stack: new WeakSet() })
+  return normalizeSaveTemplate(template, path, normalizeSaveEntry)
 }
 
 function deepEqualJson(left, right) {
@@ -863,33 +859,14 @@ function createCanonicalNormalizer(registry) {
   }
 
   function canonicalSaveTemplate(rawTemplate, path) {
-    const template = requirePlainObject(rawTemplate, path)
-    const index = requireIntegerInRange(template.index, `${path}.index`, 1, MAX_TEMPLATES)
-    const name = template.name === undefined
-      ? `Template ${index}`
-      : requireNonEmptyString(template.name, `${path}.name`, 128)
-    if (!Array.isArray(template.entries)) throw new Error(`${path}.entries must be an array`)
-    if (template.entries.length > MAX_ENTRIES_PER_TEMPLATE) {
-      throw new Error(`${path}.entries may contain at most ${MAX_ENTRIES_PER_TEMPLATE} entries`)
-    }
-    const seenEntries = new Set()
-    const entries = []
-    for (let entryIndex = 0; entryIndex < template.entries.length; entryIndex += 1) {
-      const entryPath = `${path}.entries[${entryIndex}]`
-      const rawEntry = requirePlainObject(template.entries[entryIndex], entryPath)
-      const entryIndexValue = requireIntegerInRange(rawEntry.index, `${entryPath}.index`, 1, MAX_ENTRIES_PER_TEMPLATE)
+    return normalizeSaveTemplate(rawTemplate, path, (rawEntry, entryPath) => {
       const struct = requireNonEmptyString(rawEntry.struct, `${entryPath}.struct`, 128)
       assertSafeKey(struct, `${entryPath}.struct`)
       const maxRows = requireIntegerInRange(rawEntry.maxRows, `${entryPath}.maxRows`, 1, MAX_LIST_LENGTH)
       ensureSaveReference(struct, entryPath)
       saveFieldsFor(struct, `${entryPath}.fields`)
-      if (seenEntries.has(entryIndexValue)) {
-        throw new Error(`${entryPath}.index: duplicate entry index ${entryIndexValue}`)
-      }
-      seenEntries.add(entryIndexValue)
-      entries.push({ index: entryIndexValue, struct, maxRows })
-    }
-    return { index, name, entries }
+      return { struct, maxRows }
+    })
   }
 
   return {
@@ -919,6 +896,7 @@ function buildCanonicalVariables(raw) {
     }
     const name = requireNonEmptyString(definition.name, `${path}.name`, 256)
     assertSafeKey(name, `${path}.name`)
+    if (entityType === 'PlayerSelf') assertCustomPlayerName(name, path)
     if (namesByEntity[entityType].has(name)) {
       throw new Error(`${path}.name: duplicate variable "${name}" on ${entityType}`)
     }
@@ -949,16 +927,11 @@ function buildCanonicalVariables(raw) {
 
   const playerNames = namesByEntity.PlayerSelf
   for (const template of saveTemplates) {
-    let initialBytes = 0
-    for (const entry of template.entries) {
-      const variableName = saveVariableName(template.index, entry.index)
-      if (playerNames.has(variableName)) {
-        throw new Error(`variables.saveTemplates: derived save variable "${variableName}" conflicts with a PlayerSelf variable`)
-      }
-      const fields = normalizer.saveFieldsFor(entry.struct, `variables.saveTemplates[${template.index}].entries[${entry.index}].fields`)
-      const bytes = fields.reduce((sum, field) => sum + actualFieldBytes(field, field.default), STRUCT_ROW_OVERHEAD)
-      initialBytes += entry.maxRows * bytes
-    }
+    const [entry] = template.entries
+    if (!entry) continue
+    const fields = normalizer.saveFieldsFor(entry.struct)
+    const bytes = fields.reduce((sum, field) => sum + actualFieldBytes(field, field.default), STRUCT_ROW_OVERHEAD)
+    const initialBytes = entry.maxRows * bytes
     if (initialBytes > SAVE_BYTE_BUDGET) {
       throw new Error(`模板 ${template.index} 的初始数据占 ${initialBytes} 字节，超过 ${SAVE_BYTE_BUDGET} 字节`)
     }
@@ -977,8 +950,8 @@ function buildCanonicalVariables(raw) {
   }
 
   const active = saveTemplates.find(template => template.index === activeTemplateIndex)
-  if (active && playerNames.size + active.entries.length > MAX_VARIABLES_PER_ENTITY) {
-    throw new Error(`玩家变量和启用的局内存档条目合计不能超过 ${MAX_VARIABLES_PER_ENTITY} 个`)
+  if (active?.entries.length && playerNames.size >= MAX_VARIABLES_PER_ENTITY) {
+    throw new Error(`玩家变量和启用的局内存档列表合计不能超过 ${MAX_VARIABLES_PER_ENTITY} 个`)
   }
   const saveSlot = raw.saveSlot === undefined
     ? 1
@@ -1208,10 +1181,21 @@ export function validateValue(spec, value, path = 'value') {
   return coerceValue(schema, source, label)
 }
 
-export function saveVariableName(templateIndex, entryIndex) {
+export function saveVariableName(templateIndex, entryIndex = 1) {
   const template = requireIntegerInRange(templateIndex, 'templateIndex', 1, MAX_TEMPLATES)
-  const entry = requireIntegerInRange(entryIndex, 'entryIndex', 1, MAX_ENTRIES_PER_TEMPLATE)
-  return `${template}_chip_${entry}`
+  requireSaveIndex(entryIndex, 'entryIndex')
+  return `${template}_chip_1`
+}
+
+// Dynamic variables must not bypass the schema of a generated save variable.
+export function assertCustomPlayerName(name, path) {
+  if (/^2_mirror_\d+$/.test(name)) {
+    throw new Error(`${path}: ${name} 不能用作普通玩家变量，启用镜像模板后请使用唯一的镜像存档变量 ${MIRROR_VARIABLE_NAME}`)
+  }
+  const match = /^([1-9]\d*)_chip_\d+$/.exec(name)
+  if (!match || Number(match[1]) > MAX_TEMPLATES) return
+  const list = saveVariableName(Number(match[1]))
+  throw new Error(`${path}: ${name} 不能用作普通玩家变量，请在局内存档管理中绑定 ${list}，按列表序号访问各行`)
 }
 
 function buildRows(entry) {
@@ -1226,7 +1210,7 @@ function buildRows(entry) {
 
 /** Create maxRows independent default rows for one save entry. */
 export function newSaveRows(entry) {
-  const normalized = normalizeSaveEntry(entry, 'entry', { stack: new WeakSet() })
+  const normalized = normalizeSaveEntry(entry, 'entry')
   return buildRows(normalized)
 }
 
@@ -1260,7 +1244,7 @@ function estimateNormalizedEntryBytes(entry) {
  * `estimateEntryBytes(entrySpec(variables, entry))`.
  */
 export function estimateEntryBytes(entry) {
-  const normalized = normalizeSaveEntry(entry, 'entry', { stack: new WeakSet() })
+  const normalized = normalizeSaveEntry(entry, 'entry')
   return estimateNormalizedEntryBytes(normalized)
 }
 
@@ -1269,12 +1253,8 @@ export function estimateEntryBytes(entry) {
  * list field's maxLength. Not an official platform formula.
  */
 export function estimateTemplateBytes(template) {
-  const normalized = normalizeTemplateInput(template)
-  let total = 0
-  for (const entry of normalized.entries) {
-    total += estimateNormalizedEntryBytes(entry)
-  }
-  return total
+  const [entry] = normalizeTemplateInput(template).entries
+  return entry ? estimateNormalizedEntryBytes(entry) : 0
 }
 
 function actualScalarBytes(type, value) {
@@ -1300,33 +1280,24 @@ function actualFieldBytes(field, value) {
 export function checkSaveBytes(template, entries = {}) {
   const normalized = normalizeTemplateInput(template)
   requirePlainObject(entries, 'entries')
-  const expected = new Set()
-  for (const entry of normalized.entries) {
-    expected.add(saveVariableName(normalized.index, entry.index))
-  }
+  const [entry] = normalized.entries
+  const variableName = entry && saveVariableName(normalized.index)
   for (const key of Object.keys(entries)) {
     assertSafeKey(key, 'entries')
-    if (!expected.has(key)) throw new Error(`entries.${key}: not a save variable of template ${normalized.index}`)
+    if (key !== variableName) throw new Error(`entries.${key}: not a save variable of template ${normalized.index}`)
   }
-
+  if (!entry || !hasOwn(entries, variableName)) return 0
+  const rawRows = entries[variableName]
+  if (!Array.isArray(rawRows)) throw new Error(`entries.${variableName} must be an array of rows`)
+  const rows = coerceValue(
+    { type: 'StructList', struct: entry.struct, fields: entry.fields },
+    rawRows,
+    `entries.${variableName}`,
+  )
   let total = 0
-  for (const entry of normalized.entries) {
-    const variableName = saveVariableName(normalized.index, entry.index)
-    const rawRows = hasOwn(entries, variableName) ? entries[variableName] : []
-    if (!Array.isArray(rawRows)) throw new Error(`entries.${variableName} must be an array of rows`)
-    const rows = coerceValue(
-      { type: 'StructList', struct: entry.struct, fields: entry.fields },
-      rawRows,
-      `entries.${variableName}`,
-    )
-    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-      const row = rows[rowIndex]
-      let rowBytes = STRUCT_ROW_OVERHEAD
-      for (const field of entry.fields) {
-        rowBytes += actualFieldBytes(field, row[field.name])
-      }
-      total += rowBytes
-    }
+  for (const row of rows) {
+    total += STRUCT_ROW_OVERHEAD
+    for (const field of entry.fields) total += actualFieldBytes(field, row[field.name])
   }
 
   if (total > SAVE_BYTE_BUDGET) {

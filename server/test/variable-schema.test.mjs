@@ -300,7 +300,8 @@ test('normalizeVariables builds save templates and derives variable names', () =
     ],
   }])
   assert.equal(saveVariableName(1, 1), '1_chip_1')
-  assert.equal(saveVariableName(10, 100), '10_chip_100')
+  assert.equal(saveVariableName(10), '10_chip_1')
+  assert.throws(() => saveVariableName(1, 2))
 })
 
 test('resolveVariables expands save structures for the runtime', () => {
@@ -323,9 +324,13 @@ test('resolveVariables expands save structures for the runtime', () => {
 test('save templates enforce index, row, and field limits', () => {
   assert.throws(() => normalizeVariables({ saveTemplates: [validTemplate({ index: 11 })] }), /index must be an integer 1-10/)
   assert.throws(
-    () => normalizeVariables({ saveTemplates: [validTemplate({ entries: [{ ...validTemplate().entries[0], index: 101 }] })] }),
-    /index must be an integer 1-100/,
+    () => normalizeVariables({ saveTemplates: [validTemplate({ entries: [{ ...validTemplate().entries[0], index: 2 }] })] }),
+    /entries\[0\]\.index/,
   )
+  const repeated = validTemplate()
+  repeated.entries.push({ ...repeated.entries[0], index: 2 })
+  assert.throws(() => normalizeVariables({ saveTemplates: [repeated] }), /maxRows/)
+  assert.throws(() => estimateTemplateBytes(repeated), /maxRows/)
   assert.throws(
     () => normalizeVariables({ saveTemplates: [validTemplate({ entries: [{ ...validTemplate().entries[0], maxRows: 0 }] })] }),
     /maxRows must be an integer 1-1000/,
@@ -490,7 +495,7 @@ test('derived save variables must not collide with PlayerSelf variables', () => 
       defs: [{ entityType: 'PlayerSelf', name: '1_chip_1', type: 'Int' }],
       saveTemplates: [validTemplate()],
     }),
-    /conflicts with a PlayerSelf variable/,
+    /1_chip_1/,
   )
   const allowed = normalizeVariables({
     defs: [{ entityType: 'Level', name: '1_chip_1', type: 'Int' }],
@@ -673,17 +678,13 @@ test('inline definitions are extracted once and identical definitions dedupe', (
         fields: structuredClone(itemFields),
       },
     ],
-    saveTemplates: [{
-      index: 1,
-      entries: [
-        { index: 1, struct: 'Row', maxRows: 1, fields: [{ name: 'Gold', type: 'Int' }] },
-        { index: 2, struct: 'Row', maxRows: 2, fields: [{ name: 'Gold', type: 'Int' }] },
-      ],
-    }],
+    saveTemplates: [1, 2].map(index => ({
+      index, entries: [{ index: 1, struct: 'Row', maxRows: index, fields: [{ name: 'Gold', type: 'Int' }] }],
+    })),
   })
   assert.equal(canonical.structs.length, 1)
   assert.equal(canonical.saveStructs.length, 1)
-  assert.deepEqual(canonical.saveTemplates[0].entries.map(entry => Object.keys(entry)), [
+  assert.deepEqual(canonical.saveTemplates.map(template => Object.keys(template.entries[0])), [
     ['index', 'struct', 'maxRows'],
     ['index', 'struct', 'maxRows'],
   ])

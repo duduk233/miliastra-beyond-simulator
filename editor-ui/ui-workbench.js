@@ -1,6 +1,8 @@
+import { EDITOR_CHECKER } from '../studio/constants.js'
+
 export const UI_WORKBENCH_CSS = `
-:is(.qxsim-main,.qxsim-export-preview){--qwb-brand:var(--action-primary);--qwb-tint:color-mix(in srgb,var(--blue) 10%,var(--panel));--qwb-soft:color-mix(in srgb,var(--line) 62%,var(--panel));--qwb-fill:var(--panel2);--qwb-desk:#f1f3f5;--qwb-dot:#d6dbe0;--qwb-stage:#fff;--qwb-check:color-mix(in srgb,var(--text) 4.5%,transparent);--qwb-ring:color-mix(in srgb,var(--blue) 26%,transparent);--qwb-danger:#bc4242;--qwb-shadow:0 8px 24px #1223391f;font-variant-numeric:tabular-nums}
-.qxsim[data-theme=dark] :is(.qxsim-main,.qxsim-export-preview){--qwb-brand:#a5c8ff;--qwb-tint:color-mix(in srgb,var(--blue) 17%,var(--panel));--qwb-soft:color-mix(in srgb,var(--line) 66%,var(--panel));--qwb-desk:#12151b;--qwb-dot:#2f3745;--qwb-stage:#1a202a;--qwb-check:color-mix(in srgb,var(--text) 5%,transparent);--qwb-ring:color-mix(in srgb,var(--blue) 34%,transparent);--qwb-danger:#ff9797;--qwb-shadow:0 10px 28px #0006}
+:is(.qxsim-main,.qxsim-export-preview){--qwb-brand:var(--action-primary);--qwb-tint:color-mix(in srgb,var(--blue) 10%,var(--panel));--qwb-soft:color-mix(in srgb,var(--line) 62%,var(--panel));--qwb-fill:var(--panel2);--qwb-desk:#f1f3f5;--qwb-dot:#d6dbe0;--qwb-ring:color-mix(in srgb,var(--blue) 26%,transparent);--qwb-danger:#bc4242;--qwb-shadow:0 8px 24px #1223391f;font-variant-numeric:tabular-nums}
+.qxsim[data-theme=dark] :is(.qxsim-main,.qxsim-export-preview){--qwb-brand:#a5c8ff;--qwb-tint:color-mix(in srgb,var(--blue) 17%,var(--panel));--qwb-soft:color-mix(in srgb,var(--line) 66%,var(--panel));--qwb-desk:#12151b;--qwb-dot:#2f3745;--qwb-ring:color-mix(in srgb,var(--blue) 34%,transparent);--qwb-danger:#ff9797;--qwb-shadow:0 10px 28px #0006}
 .qxsim-main .qxsim-tree>.qxsim-pane-head{height:46px;flex:0 0 46px;justify-content:flex-start;gap:6px;padding:0 14px;border-bottom:0}
 .qxsim-main .qxsim-pane-title{font-size:13px;font-weight:650}
 .qxsim-main .qxsim-add-toggle{height:28px;background:var(--tint);border:0;color:var(--accent);padding:0 7px;margin-left:auto;gap:3px}
@@ -56,7 +58,7 @@ export const UI_WORKBENCH_CSS = `
 .qxsim-main .qxsim-stage-label b{padding:0;border:0;border-radius:0;background:none;color:var(--text);font-size:11px;font-weight:600}
 .qxsim-main .qxsim-stage-label .qxsim-platform-tag{padding:0;border:0;border-radius:0;background:none;color:var(--muted);font-size:11px}
 .qxsim-main .qxsim-stage-label>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
-:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage{background-color:var(--qwb-stage);background-image:linear-gradient(45deg,var(--qwb-check) 25%,transparent 25%,transparent 75%,var(--qwb-check) 75%),linear-gradient(45deg,var(--qwb-check) 25%,transparent 25%,transparent 75%,var(--qwb-check) 75%);background-position:0 0,8px 8px;background-size:16px 16px;border:1px solid var(--line);outline:0;box-shadow:0 2px 10px #12233914}
+:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage{background:${EDITOR_CHECKER.base} repeating-conic-gradient(from 90deg,${EDITOR_CHECKER.alternate} 0 25%,transparent 0 50%) 0 0 / ${EDITOR_CHECKER.size * 2}px ${EDITOR_CHECKER.size * 2}px;border:1px solid var(--line);outline:0;box-shadow:0 2px 10px #12233914}
 :is(.qxsim-main,.qxsim-export-preview) .qxsim-stage:before,:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage:after{display:none}
 .qxsim-main .qxsim-center>.qxsim-status{min-height:30px;padding:0 14px;border-top:1px solid var(--qwb-soft);background:var(--panel);font-size:11px}
 .qxsim-main .qxsim-inspector-head{padding:12px 14px 4px;border-bottom:0}

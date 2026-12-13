@@ -1,19 +1,24 @@
 import { t } from '../studio/i18n.js'
-import { LOGIC_ENTITY_TYPES, PLAYER_SLOTS } from '../server/index.js'
+import { LOGIC_ENTITY_TYPES, PLAYER_SLOTS, mirrorVariableSpec } from '../server/index.js'
+import { activeMirrorTemplate, mirrorTemplates } from '../server/mirror-center.js'
 import { normalizeVariables } from '../server/variables.js'
 import { createTools } from './tools.js'
+import { createMirrorCenter } from './logic-center.js'
+import { createMirrorForms } from './logic-mirror.js'
+import { callbackEvents, callbackOfAction, isCallbackEvent } from './logic-center-nodes.js'
 import { createDataForms, nextName, playerSaveDefs, renameSchema, schemaUses, typeName } from './logic-data.js'
 import { createGraph, eventName, newRule, ruleFolder, ruleName, saveRule } from './logic-graph.js'
 import { signalUses, createSignalForms } from './logic-signals.js'
-import { Blocks, Box, Braces, ChevronDown, ChevronRight, Database, Folder, FolderOpen, LockKeyhole, Network, Radio, Save, Trash2, Variable } from 'lucide'
+import { Blocks, Box, Braces, ChevronDown, ChevronRight, Database, Folder, FolderOpen, LockKeyhole, Network, Radio, Save, Trash2, Variable, DatabaseZap } from 'lucide'
 
 export { LOGIC_PAGE_CSS } from './logic-styles.js'
 
 const sections = [
   ['data', '高级数据管理', Braces], ['saves', '局内存档管理', Database],
-  ['entities', '自定义变量组件', Blocks], ['signalSchemas', '信号定义', Radio], ['graph', '服务端节点图', Network],
+  ['center', '镜像存档中心', DatabaseZap], ['entities', '自定义变量组件', Blocks], ['signalSchemas', '信号定义', Radio], ['graph', '服务端节点图', Network],
 ]
 const catalogTabs = [['structs', '基础结构体'], ['saveStructs', '局内存档结构体']]
+const saveTabs = [['local', '局内存档'], ['mirror', '镜像存档']]
 const entityTabs = [['Level', '关卡实体'], ['PlayerSelf', '玩家实体']]
 
 function folderName(id) {
@@ -26,6 +31,7 @@ function cloneServerLogic(logic) {
   return {
     version: 1, enabled: logic?.enabled !== false, dirty: false,
     playerCount: logic?.playerCount ?? 1, signalSchemas: structuredClone(logic?.signalSchemas || []),
+    mirrorCenter: structuredClone(logic?.mirrorCenter),
     variables: { version: 1, defs: [], structs: [], saveStructs: [], saveTemplates: [], activeTemplateIndex: 0, saveSlot: 1, ...structuredClone(logic?.variables) },
     rules: (logic?.rules || []).map(rule => ({ event: 'signal', enabled: true, entityType: 'Level', signalName: '', name: '', ...structuredClone(rule) })),
   }
@@ -34,16 +40,23 @@ function sanitizeLogic(draft) {
   const vars = draft.variables
   const defined = vars && (vars.defs.length || vars.structs.length || vars.saveStructs.length || vars.saveTemplates.length || vars.projectId || vars.saveSlot !== 1)
   return { version: 1, ...(draft.enabled === false ? { enabled: false } : {}), ...(defined ? { variables: normalizeVariables(vars) } : {}),
+    ...(draft.mirrorCenter ? { mirrorCenter: draft.mirrorCenter } : {}),
     playerCount: draft.playerCount, signalSchemas: draft.signalSchemas, rules: draft.rules.map(saveRule) }
 }
 function logicDraftIssues(draft) {
   try { normalizeVariables(draft.variables) } catch (error) { return [t`变量与存档定义有误：${error.message}`] }
+  for (const template of mirrorTemplates(draft.mirrorCenter)) {
+    const unbound = template.entries.find(entry => !entry.struct)
+    if (unbound) return [t`镜像存档「${template.name}」的条目 ${unbound.index} 需要选择局内存档结构体`]
+  }
   for (const [index, rule] of draft.rules.entries()) {
     if (rule.event === 'signal' && !rule.signalName.trim()) return [t`规则 ${index + 1} 需要监听信号名`]
+    if (isCallbackEvent(rule.event) && !rule.eventName?.trim()) return [t`规则 ${index + 1} 需要回调事件名`]
     for (const [i, action] of rule.actions.entries()) {
+      if (callbackOfAction(action.kind) && !action.eventName?.trim()) return [t`规则 ${index + 1} 动作 ${i + 1} 需要回调事件名`]
       if (action.kind === 'sendClientScriptSignal') {
         if (!action.signalName.trim()) return [t`规则 ${index + 1} 动作 ${i + 1} 需要客户端信号名`]
-      } else if (!action.name.trim()) return [t`规则 ${index + 1} 动作 ${i + 1} 需要变量名`]
+      } else if (['setCustomVariable', 'modifyStruct'].includes(action.kind) && !action.name.trim()) return [t`规则 ${index + 1} 动作 ${i + 1} 需要变量名`]
     }
   }
   return []
@@ -54,9 +67,9 @@ export function createLogicPage(React) {
   const { icon } = createTools(React)
   const forms = createDataForms(React)
   const { SchemaForm, VariableForm, SaveTemplate, SaveVariables } = forms
-  function Switch({ label, checked, onChange }) {
+  function Switch({ label, checked, onChange, disabled }) {
     return e('label', { className: 'qxsim-switch-row' }, e('span', null, label), e('span', { className: 'qxsim-switch' },
-      e('input', { type: 'checkbox', checked, 'aria-label': label, onChange: event => onChange(event.target.checked) }), e('span', { className: 'qxsim-switch-track' })))
+      e('input', { type: 'checkbox', checked, disabled, 'aria-label': label, onChange: event => onChange(event.target.checked) }), e('span', { className: 'qxsim-switch-track' })))
   }
   const Graph = createGraph(React, { ...forms, Switch })
   const SignalForm = createSignalForms(React, forms)
@@ -64,9 +77,12 @@ export function createLogicPage(React) {
     return e('div', { className: primary ? 'qxsim-logic-scope' : 'qxsim-logic-tabs', role: 'tablist', 'data-catalog': items === catalogTabs }, items.map(([id, label, glyph]) =>
       e('button', { key: id, role: 'tab', 'aria-selected': current === id, title: t(label), onClick: () => choose(id) }, glyph && icon(glyph, 16), e('span', null, t(label)))))
   }
+  const MirrorCenter = createMirrorCenter(React, { ...forms, Tabs })
+  const { MirrorTemplates, MirrorVariable } = createMirrorForms(React, { ...forms, Switch })
   function ServerLogicPage({ draft, setDraft, saveLogic, notice, error }) {
     const [section, setSection] = React.useState('graph')
     const [catalog, setCatalog] = React.useState('structs')
+    const [saveTab, setSaveTab] = React.useState('local')
     const [entity, setEntity] = React.useState('Level')
     const [locked, setLocked] = React.useState(false)
     const [selection, setSelection] = React.useState({})
@@ -85,7 +101,7 @@ export function createLogicPage(React) {
       const observer = new ResizeObserver(reveal)
       observer.observe(list)
       return () => observer.disconnect()
-    }, [section, entity, catalog, locked, selection, activeFolder, expanded[activeFolder]])
+    }, [section, saveTab, entity, catalog, locked, selection, activeFolder, expanded[activeFolder]])
     const { variables: vars, rules } = draft
     if (!vars) return null
     const data = section === 'data', saves = section === 'saves', components = section === 'entities', graph = section === 'graph'
@@ -93,7 +109,11 @@ export function createLogicPage(React) {
     const signals = section === 'signalSchemas'
     const player = components && entity === 'PlayerSelf'
     const regular = components ? vars.defs.filter(def => def.entityType === entity) : []
+    const center = draft.mirrorCenter
+    const activeMirror = activeMirrorTemplate(center)
+    const mirror = mirrorVariableSpec(center, vars)
     const saved = player ? playerSaveDefs(vars) : []
+    if (player && mirror) saved.push(mirror)
     const readOnly = player && (locked || (!regular.length && !!saved.length))
     const key = data ? catalog : readOnly ? 'saved' : components ? entity : section
     const rows = signals ? draft.signalSchemas : data ? vars[catalog] : saves ? vars.saveTemplates : readOnly ? saved : components ? regular : rules
@@ -101,6 +121,13 @@ export function createLogicPage(React) {
     const index = Math.max(0, Math.min(selection[key] ?? (saves ? enabled : 0), rows.length - 1))
     const current = rows[index]
     const uses = !current ? [] : signals ? signalUses(draft, current) : data ? schemaUses(vars, current.name, saveSchema) : []
+    if (data && current && center) {
+      if (saveSchema) {
+        for (const template of mirrorTemplates(center)) {
+          if (template.entries.some(item => item.struct === current.name)) uses.push(`${t('镜像存档')} · ${template.name}`)
+        }
+      } else if (center.notificationTemplates.some(item => item.struct === current.name)) uses.push(t('玩家通知'))
+    }
     const choose = (i, id = key) => setSelection(prev => ({ ...prev, [id]: i }))
     const configure = fields => setDraft({ ...draft, variables: { ...vars, ...fields } })
     const updateRule = (i, value) => setDraft({ ...draft, rules: rules.with(i, value) })
@@ -111,6 +138,14 @@ export function createLogicPage(React) {
       choose(Math.max(0, vars[target].findIndex(item => item.name === name)), target)
       setCatalog(target)
       setSection('data')
+    }
+    function openMirror() {
+      choose(activeMirror?.id, 'mirror')
+      setSaveTab('mirror'); setSection('saves')
+    }
+    function openSaveVariable(isMirror) {
+      choose(isMirror ? playerSaveDefs(vars).length : 0, 'saved')
+      setLocked(true); setEntity('PlayerSelf'); setSection('entities')
     }
     function add(event) {
       let next = rows.length
@@ -134,7 +169,7 @@ export function createLogicPage(React) {
         const rule = newRule(event)
         if (event === 'signal') rule.entityType = current?.entityType || 'Level'
         if (event === 'customVariableChanged') {
-          const def = vars.defs.find(item => item.entityType === 'PlayerSelf') || playerSaveDefs(vars)[0] || vars.defs[0]
+          const def = vars.defs.find(item => item.entityType === 'PlayerSelf') || playerSaveDefs(vars)[0] || mirror || vars.defs[0]
           if (def) { rule.entityType = def.entityType; rule.name = def.name; rule.actions[0].entityType = def.entityType }
         }
         setDraft({ ...draft, rules: [...rules, rule] })
@@ -159,7 +194,8 @@ export function createLogicPage(React) {
       choose(Math.max(0, Math.min(index, remaining.length - 1)))
     }
     function details() {
-      if (readOnly) return e(SaveVariables, { vars, def: current, openSchemas: name => openSchemas(name, true), openTemplate: () => { choose(Math.max(0, enabled), 'saves'); setSection('saves') } })
+      if (readOnly && mirror && current === mirror) return e(MirrorVariable, { spec: mirror, template: activeMirror, openSchemas, openTemplate: openMirror })
+      if (readOnly) return e(SaveVariables, { vars, def: current, openSchemas: name => openSchemas(name, true), openTemplate: () => { choose(Math.max(0, enabled), 'saves'); setSaveTab('local'); setSection('saves') } })
       if (!current) return e('div', { className: 'qxsim-logic-empty' }, icon(sections.find(([id]) => id === section)[2], 26),
         t(graph ? '暂无事件节点' : saves ? '暂无局内存档模板' : signals ? '暂无信号定义' : data ? '暂无结构体' : '还没有变量定义。'))
       if (signals) return e(SignalForm, { draft, index, uses, setDraft })
@@ -167,14 +203,21 @@ export function createLogicPage(React) {
         onRename: name => {
           if (name === current.name) return true
           const renamed = renameSchema(vars, catalog, index, name)
-          if (renamed) configure(renamed)
+          if (renamed) {
+            const rename = item => item.struct === current.name ? { ...item, struct: name } : item
+            const bindings = center && (!saveSchema ? { notificationTemplates: center.notificationTemplates.map(rename) } :
+              center.templates ? { templates: center.templates.map(template => ({ ...template, entries: template.entries.map(rename) })) } :
+                { entries: center.entries.map(rename) })
+            setDraft({ ...draft, variables: renamed, mirrorCenter: center && { ...center, ...bindings } })
+          }
           return !!renamed
         }, onChange: schema => configure({ [catalog]: rows.with(index, schema) }) })
-      if (saves) return e(SaveTemplate, { template: current, vars, Switch, onConfigure: configure, openSchemas: name => openSchemas(name, true),
+      if (saves) return e(SaveTemplate, { template: current, vars, Switch, onConfigure: configure, openSchemas: name => openSchemas(name, true), openVariable: () => openSaveVariable(false),
         onChange: template => configure({ saveTemplates: rows.with(index, template) }) })
       if (components) return e(VariableForm, { key: `${key}:${index}`, def: current, vars, openSchemas: name => openSchemas(name, false),
         onChange: def => configure({ defs: vars.defs.with(vars.defs.indexOf(current), def) }) })
       return rules.map((rule, i) => e(Graph, { key: rule.id, rule, vars, signalSchemas: draft.signalSchemas, playerCount: draft.playerCount,
+        center, mirror, openCenter: () => setSection('center'),
         openSignals: () => setSection('signalSchemas'), ruleIndex: i, active: i === index, onChange: value => updateRule(i, value) }))
     }
     function toggleFolder(button, id) {
@@ -187,7 +230,7 @@ export function createLogicPage(React) {
       const rule = rules[i]
       const created = rule.event === 'entityCreated'
       const signal = rule.event === 'signal'
-      const name = signal ? rule.signalName : created ? '' : rule.name
+      const name = signal ? rule.signalName : created ? '' : rule.eventName || rule.name
       const detail = created ? rule.actions[0]?.name : name && eventName(rule)
       const count = rule.actions.length === 1 ? t('1 个动作') : t`${rule.actions.length} 个动作`
       return e('button', { key: i, title: ruleName(rule), 'aria-current': i === index, onClick: () => choose(i) },
@@ -216,8 +259,10 @@ export function createLogicPage(React) {
     }
     function navItem(row, i) {
       const name = row.name || t('未命名')
-      const isSave = components && !!row.template
-      const subtitle = isSave ? `${t('局内存档结构体列表')} · ${row.struct}` : components ? typeName(row.type) : signals ? t`${row.params.length} 个参数` : data ? t`${(row.fields || row.members).length} 个成员` : `${t`模板 ${row.index}`} · ${t`${row.entries.length} 个条目`}`
+      const isSave = components && (!!row.template || row === mirror)
+      const binding = saves && row.entries[0]
+      const subtitle = isSave ? `${typeName(row.type)} · ${row.struct}` : components ? typeName(row.type) : signals ? t`${row.params.length} 个参数` : data ? t`${(row.fields || row.members).length} 个成员` :
+        `${t`模板 ${row.index}`} · ${binding ? `${binding.struct} × ${binding.maxRows}` : t('未绑定')}`
       return e('button', { key: i, title: name, 'aria-current': row === current, onClick: () => {
         if (components) setLocked(isSave)
         choose(i, components ? isSave ? 'saved' : entity : key)
@@ -227,8 +272,17 @@ export function createLogicPage(React) {
     const deleteText = t(graph ? '删除规则' : saves ? '删除模板' : signals ? '删除信号' : data ? '删除结构体' : '删除变量')
     const addText = t(saves ? '＋ 创建局内存档模板' : signals ? '＋ 创建信号' : data ? '＋ 创建结构体' : '＋ 添加变量')
     const full = data ? vars.structs.length + vars.saveStructs.length >= 999 : saves ? rows.length >= 10 : components && regular.length >= 500
-    return e('div', { className: 'qxsim-server-logic', 'data-quick-start-target': 'logic' },
-      e(Tabs, { primary: true, items: sections, current: section, choose: setSection }),
+    const tabs = e(Tabs, { primary: true, items: sections, current: section, choose: setSection })
+    const alert = error && e('div', { className: 'qxsim-logic-error', role: 'alert' }, t(error))
+    const footer = e('div', { className: 'qxsim-logic-title' }, e('span', null, draft.dirty ? t('有未保存的修改') : t(notice)),
+      e('button', { className: 'qxsim-action primary', disabled: !draft.dirty, onClick: saveLogic }, icon(Save), t('保存服务端逻辑')))
+    const storageTabs = saves && e(Tabs, { items: saveTabs, current: saveTab, choose: setSaveTab })
+    if (saves && saveTab === 'mirror') return e('div', { className: 'qxsim-server-logic qxsim-mirror', 'data-quick-start-target': 'logic' }, tabs,
+      e(MirrorTemplates, { draft, setDraft, selected: selection.mirror, select: id => choose(id, 'mirror'), tabs: storageTabs,
+        alert, footer, openSchemas, openVariable: () => openSaveVariable(true), openPool: () => setSection('center') }))
+    if (section === 'center') return e('div', { className: 'qxsim-server-logic qxsim-center', 'data-quick-start-target': 'logic' }, tabs,
+      e(MirrorCenter, { draft, setDraft, openSchemas, openMirror, alert, footer }))
+    return e('div', { className: 'qxsim-server-logic', 'data-quick-start-target': 'logic' }, tabs,
       e('aside', { className: 'qxsim-logic-sidebar' },
         graph && e('div', { className: 'qxsim-graph-options' },
           e(Switch, { label: t('使用服务端逻辑'), checked: draft.enabled, onChange: enabled => setDraft({ ...draft, enabled }) }),
@@ -238,8 +292,9 @@ export function createLogicPage(React) {
         data && e(Tabs, { items: catalogTabs, current: catalog, choose: setCatalog }),
         components && e(Tabs, { items: entityTabs, current: entity, choose: id => {
           setEntity(id)
-          setLocked(id === 'PlayerSelf' && playerSaveDefs(vars).length > 0)
+          setLocked(id === 'PlayerSelf' && (!!mirror || playerSaveDefs(vars).length > 0))
         } }),
+        storageTabs,
         saves && e('div', { className: 'qxsim-sidebar-heading' }, t('局内存档模板'), `  ${rows.length} / 10`),
         e('nav', { ref: nav, className: 'qxsim-logic-nav', 'data-graph': graph, 'data-player': player }, graph ? ruleFolders() : player ? e(React.Fragment, null,
           e('strong', null, t('局内存档变量')),
@@ -247,15 +302,17 @@ export function createLogicPage(React) {
           e('strong', null, t('常规变量')), e('div', null, regular.map(navItem))) : rows.map(navItem)),
         e('div', { className: 'qxsim-logic-add', 'data-quick-start-target': graph ? 'logic-add' : undefined },
           graph ? [['entityCreated', '＋ 实体创建时'], ['customVariableChanged', '＋ 自定义变量变化时'], ['signal', '＋ 监听信号']].map(([event, label]) =>
-            e('button', { className: 'qxsim-action', key: event, onClick: () => add(event) }, t(label))) :
+            e('button', { className: 'qxsim-action', key: event, onClick: () => add(event) }, t(label))).concat(
+              e('select', { key: 'callback', 'aria-label': t('添加异步回调'), value: '', onChange: event => add(event.target.value) },
+                e('option', { value: '', disabled: true }, t('＋ 异步回调')),
+                Object.keys(callbackEvents).map(event => e('option', { key: event, value: event }, eventName({ event }))))) :
             e('button', { className: 'qxsim-action', onClick: () => add(), disabled: full }, addText))),
       e('main', { className: 'qxsim-logic-content' },
         e('div', { className: 'qxsim-logic-breadcrumb' }, e('span', null, title), current && e('strong', null, graph ? ruleName(current) : current.name),
           current && !readOnly && e('button', { className: 'qxsim-iconbtn', title: uses.length ? `${t('引用位置')}：${uses.join('、')}` : deleteText, disabled: !!uses.length, 'aria-label': deleteText, onClick: remove }, icon(Trash2))),
-        error && e('div', { className: 'qxsim-logic-error', role: 'alert' }, t(error)),
+        alert,
         e('div', { key: `${key}:${index}`, className: 'qxsim-logic-wrap', 'data-graph': graph }, details()),
-        e('div', { className: 'qxsim-logic-title' }, e('span', null, draft.dirty ? t('有未保存的修改') : t(notice)),
-          e('button', { className: 'qxsim-action primary', disabled: !draft.dirty, onClick: saveLogic }, icon(Save), t('保存服务端逻辑')))))
+        footer))
   }
   return { ServerLogicPage, cloneServerLogic, logicDraftIssues, sanitizeLogic }
 }

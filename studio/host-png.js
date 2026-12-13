@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { EDITOR_CHECKER } from './constants.js'
 import { clipImageFill, imageFillClip } from './play/image-fill.js'
 import { imageMaskSpec, createMaskSampler, groupMaskedPaint, isHardRectMask } from './play/image-mask.js'
 import { applyMatrix, invertMatrix, multiplyMatrix } from './ui/layout.js'
@@ -255,16 +256,12 @@ function drawPaintItem(ctx, item, canvasHeight, assets) {
 
 function drawStageBackground(ctx, width, height, { checker = false } = {}) {
   if (checker) {
-    ctx.fillStyle = '#28313e'
+    const { base, alternate, size } = EDITOR_CHECKER
+    ctx.fillStyle = base
     ctx.fillRect(0, 0, width, height)
-    const size = 16
+    ctx.fillStyle = alternate
     for (let y = 0; y < height; y += size) {
-      for (let x = 0; x < width; x += size) {
-        if (((x / size) + (y / size)) % 2 === 0) {
-          ctx.fillStyle = 'rgba(255,255,255,0.04)'
-          ctx.fillRect(x, y, size, size)
-        }
-      }
+      for (let x = y % (size * 2); x < width; x += size * 2) ctx.fillRect(x, y, size, size)
     }
     ctx.strokeStyle = '#40b8cf'
     ctx.lineWidth = 1

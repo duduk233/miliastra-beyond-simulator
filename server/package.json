@@ -10,6 +10,7 @@
   },
   "files": [
     "index.js",
+    "mirror-center.js",
     "signals.js",
     "variables.js",
     "player-saves.js",

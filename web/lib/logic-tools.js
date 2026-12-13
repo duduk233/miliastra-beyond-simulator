@@ -35,13 +35,13 @@ export function connectLogicTools(enqueue) {
   async function install() {
     await register('qxqy_server_logic_get', '读取本页工程已提交的服务端逻辑、version、存档路径和草稿状态。修改前先读取。', schema({}),
       async ({ request, accept, hasDraft }) => summary(accept(await request('get')), hasDraft), true)
-    await register('qxqy_server_logic_patch', '修改本页服务端配置，不写盘。仅更新 changes 中提供的分区；数组整组替换，请保留其余条目。冲突后重新读取。',
+    await register('qxqy_server_logic_patch', '修改本页服务端配置，不写盘。changes.mirrorCenter 可配置镜像池、玩家凭证和通知。仅更新提供的分区；数组整组替换，请保留其余条目。冲突后重新读取。',
       schema({ expectedRevision: revision, changes: logicChangesSchema }, ['expectedRevision', 'changes']),
       async ({ request, accept }, { expectedRevision, changes }) => {
         const snapshot = await request('patch', { op: { op: 'patchServerLogic', expectedRevision, changes } })
         return summary(accept(snapshot), false)
       })
-    await register('qxqy_server_logic_test', '用默认进度和工程人数独立试玩到开局，返回服务端变量、信号、日志。不读写玩家进度，不影响当前试玩。',
+    await register('qxqy_server_logic_test', '用默认进度和工程人数独立试玩到开局，返回服务端变量、信号、日志和镜像中心回调 server.centerResults。不读写玩家进度，不影响当前试玩。',
       schema({ expectedRevision: revision }, ['expectedRevision']),
       ({ request }, { expectedRevision }) => request('test-logic', { expectedRevision }))
     await register('qxqy_project_save', '显式保存本页完整工程 JSON。省略 path 写回当前存档，新工程必须指定工作区相对路径。',

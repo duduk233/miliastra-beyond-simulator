@@ -579,7 +579,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       }
       function updateLogicDraft(next) {
         const base = cloneServerLogic(snapRef.current.serverLogic)
-        setLogicDraft({ ...next, dirty: next.enabled !== base.enabled || next.playerCount !== base.playerCount || ['rules', 'variables', 'signalSchemas'].some(key => JSON.stringify(next[key]) !== JSON.stringify(base[key])) })
+        setLogicDraft({ ...next, dirty: next.enabled !== base.enabled || next.playerCount !== base.playerCount || ['rules', 'variables', 'signalSchemas', 'mirrorCenter'].some(key => JSON.stringify(next[key]) !== JSON.stringify(base[key])) })
       }
       async function saveScriptDraft() {
         const draft = scriptDraft

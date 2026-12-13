@@ -24,31 +24,16 @@ export const DATA_FORM_CSS = `
 .qxsim-default-value{white-space:normal!important;overflow-wrap:anywhere;line-height:1.5!important;padding:5px 0}
 .qxsim-detail-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .qxsim-save-empty{gap:10px;text-align:center;overflow-wrap:anywhere}
-/* Save template table: length / member count / bytes */
-.qxsim-data-grid.qxsim-template-grid{--columns:38px minmax(102px,1.4fr) 66px 76px 74px minmax(88px,1fr) 28px}
-.qxsim-template-grid .qxsim-data-head,.qxsim-template-grid .qxsim-data-row{padding-inline:8px;gap:8px}
-.qxsim-entry-length{display:flex;align-items:center;min-width:0}
-.qxsim-entry-length input{width:100%;min-width:0;text-align:right;padding-inline:4px}
-.qxsim-entry-members,.qxsim-entry-bytes{line-height:32px;font-variant-numeric:tabular-nums}
+/* One element type for the entire save list. */
+.qxsim-save-entry{display:grid;grid-template-columns:minmax(86px,1fr) minmax(96px,1fr) minmax(150px,2fr) 88px auto;align-items:end;gap:12px;padding:12px;margin-bottom:12px;background:var(--panel);border-block:1px solid var(--line)}
+.qxsim-save-entry .qxsim-field>:is(code,span):last-child{min-height:32px;display:flex;align-items:center;overflow-wrap:anywhere}
+.qxsim-save-entry code{color:var(--accent)}
 .qxsim-entry-label{display:none}
-.qxsim-save-entry .qxsim-entry-name{overflow-wrap:anywhere}
-.qxsim-data-empty{margin:0;padding:14px 12px;color:var(--muted);font-size:12px}
 @container(max-width:820px){
- .qxsim-data-grid.qxsim-template-grid{--columns:30px minmax(0,1fr) minmax(64px,88px) 28px}
- .qxsim-template-grid .qxsim-data-head{display:none}
- .qxsim-template-grid .qxsim-data-row.qxsim-save-entry{grid-template-columns:30px minmax(0,1fr) minmax(64px,88px) 28px;grid-template-rows:auto auto auto;align-items:center;gap:6px}
- .qxsim-template-grid .qxsim-save-entry>.qxsim-entry-index{grid-column:1!important;grid-row:1!important}
- .qxsim-template-grid .qxsim-save-entry>select{grid-column:2/3!important;grid-row:1!important}
- .qxsim-template-grid .qxsim-save-entry>.qxsim-entry-length{grid-column:3!important;grid-row:1!important;flex-direction:column;align-items:stretch;gap:2px}
- .qxsim-template-grid .qxsim-save-entry>.qxsim-iconbtn{grid-column:4!important;grid-row:1!important}
- .qxsim-template-grid .qxsim-save-entry>.qxsim-entry-members{grid-column:2!important;grid-row:2!important}
- .qxsim-template-grid .qxsim-save-entry>.qxsim-entry-bytes{grid-column:3!important;grid-row:2!important}
- .qxsim-template-grid .qxsim-save-entry>.qxsim-entry-name{grid-column:2/4!important;grid-row:3!important}
+ .qxsim-save-entry{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .qxsim-save-entry>.qxsim-field:nth-child(3){grid-column:1/-1}
+ .qxsim-save-entry>.qxsim-action{justify-self:start}
  .qxsim-entry-label{display:block;color:var(--muted);font-size:11px;font-weight:400;line-height:1.4}
- .qxsim-template-grid .qxsim-entry-length input{height:28px}
- .qxsim-template-grid .qxsim-entry-members,.qxsim-template-grid .qxsim-entry-bytes{line-height:1.5;font-size:12px}
-}
-@container(max-width:820px){
  .qxsim-data-grid.qxsim-save-members .qxsim-data-head{display:grid}
  .qxsim-data-grid.qxsim-save-members .qxsim-data-row{grid-template-columns:var(--columns);gap:6px 8px}
  .qxsim-data-grid.qxsim-save-members .qxsim-data-row>*{grid-column:auto!important;grid-row:auto!important}

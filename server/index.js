@@ -1,10 +1,12 @@
 /** Thin single-process server: custom variables + signals + a small executable rule set. No full node graph. */
 import { luaValueFromJson, luaValueToJson } from './lua-value.js'
-import { VAR_TYPES, MAX_LIST_LENGTH, defaultForType, dictionaryKey, dictValueSchema, normalizeVariables, resolveVariables, validateValue } from './variables.js'
+import { VAR_TYPES, MAX_LIST_LENGTH, MIRROR_VARIABLE_NAME, assertCustomPlayerName, defaultForType, dictionaryKey, dictValueSchema, normalizeVariables, resolveVariables, validateValue } from './variables.js'
 import { checkSignalCount, normalizeSignalCatalog, signalArgument } from './signals.js'
 import { activeTemplate, exportPlayerSave, readPlayerSave, saveEntries, saveSpec } from './player-saves.js'
+import { activeMirrorTemplate, executeCenterAction, normalizeCenterAction, normalizeMirrorCenter } from './mirror-center.js'
 
-export { luaValueFromJson, luaValueToJson, VAR_TYPES, normalizeVariables, resolveVariables }
+export { luaValueFromJson, luaValueToJson, VAR_TYPES, MIRROR_VARIABLE_NAME, normalizeVariables, resolveVariables }
+export { executeCenterAction, normalizeCenterAction, normalizeMirrorCenter }
 
 export const MAX_PLAYERS = 16
 /** Upper bound for one explicit variable write's cascading change rules. */
@@ -19,6 +21,123 @@ export const AVATAR_ENTITY_TYPES = AVATAR_SLOTS
 export const ALL_ENTITY_TYPES = Object.freeze([...ENTITY_TYPES, ...PLAYER_SLOTS, ...AVATAR_SLOTS])
 export const CLIENT_SIGNAL_TARGETS = Object.freeze(['PlayerSelf', 'AllPlayers', ...PLAYER_SLOTS])
 export const LOGIC_ENTITY_TYPES = Object.freeze(['Level', 'PlayerSelf', ...PLAYER_SLOTS])
+
+/** Callback events a mirror-center request can deliver back to the initiating entity. */
+export const CENTER_CALLBACK_EVENTS = Object.freeze(['mirrorReceived', 'notificationSent', 'notificationsReceived'])
+const CENTER_CALLBACK = Object.freeze({
+  requestMirrors: 'mirrorReceived',
+  sendNotification: 'notificationSent',
+  requestNotifications: 'notificationsReceived',
+})
+const CENTER_ACTION_KINDS = new Set(Object.keys(CENTER_CALLBACK))
+const CENTER_OUTPUTS = {
+  mirrorReceived: ['count', 'mirrors', 'credentials'],
+  notificationSent: ['configId'],
+  notificationsReceived: ['count', 'contents', 'senders', 'configId'],
+}
+const CENTER_RESULT_FIELDS = new Set(['success', 'eventName', ...Object.values(CENTER_OUTPUTS).flat()])
+/** Upper bound for callbacks drained from one request frame, so a self-feeding rule cannot loop forever. */
+export const MAX_CENTER_CALLBACKS = 1000
+/** Fixed per-game seed so replaying the same request order picks the same random mirrors. */
+const CENTER_RANDOM_SEED = 0x1f2e3d4c
+
+const MIRROR_STRUCT_PREFIX = '镜像存档_'
+const MIRROR_PRIMARY_FIELD = '主键'
+/** Outer structs generated from a mirror template may carry more fields than a normal struct. */
+const mirrorSpecs = new WeakSet()
+
+/**
+ * Name of one generated member inside the mirror save struct. A custom name
+ * wins; otherwise entry 2 is the plain data member and later entries add a
+ * suffix. The index-1 primary key is generated separately.
+ */
+export function mirrorEntryName(entry) {
+  const custom = typeof entry?.name === 'string' ? entry.name.trim() : ''
+  if (custom) return custom
+  const index = Number(entry?.index)
+  return Number.isInteger(index) && index > 2 ? `数据内容_${index - 2}` : '数据内容'
+}
+
+/**
+ * Authoring view of the platform-generated `2_mirror_1` player variable.
+ *
+ * Accepts the editor's unexpanded `variables` section so a draft can render the
+ * same struct the runtime uses. It stays tolerant: duplicate field names are
+ * rejected by `normalizeServerLogic`, not here, so an unfinished draft keeps
+ * rendering. The outer struct is intentionally not pushed through the normal
+ * 50-field struct limit; a mirror template may legally hold 100 entries.
+ */
+export function mirrorVariableSpec(center, variables) {
+  const template = activeMirrorTemplate(center)
+  if (!template) return undefined
+  const saveStructs = new Map()
+  for (const struct of variables?.saveStructs || []) {
+    if (struct && typeof struct.name === 'string') saveStructs.set(struct.name, struct)
+  }
+  const fields = [{ name: MIRROR_PRIMARY_FIELD, type: 'Int', default: 0 }]
+  for (const entry of template.entries || []) {
+    const struct = saveStructs.get(entry?.struct)
+    fields.push({
+      name: mirrorEntryName(entry),
+      type: 'StructList',
+      struct: entry?.struct ?? '',
+      fields: Array.isArray(struct?.fields) ? cloneJson(struct.fields) : [],
+      default: [],
+    })
+  }
+  const spec = {
+    entityType: 'PlayerSelf',
+    name: MIRROR_VARIABLE_NAME,
+    type: 'Struct',
+    struct: `${MIRROR_STRUCT_PREFIX}${template.id}`,
+    fields,
+  }
+  mirrorSpecs.add(spec)
+  return spec
+}
+
+function isMirrorSpec(spec) {
+  return !!spec && mirrorSpecs.has(spec)
+}
+
+/**
+ * Validate a literal against a declaration. Mirror structs are validated member
+ * by member so their template-derived field count is not capped at 50.
+ */
+function validateSpecValue(spec, value, path) {
+  if (!isMirrorSpec(spec)) return validateValue(spec, value, path)
+  const source = value === undefined ? {} : value
+  if (!isPlainObject(source)) throw new Error(`${path} must be an object (${spec.struct})`)
+  const fields = new Map(spec.fields.map(field => [field.name, field]))
+  for (const key of Object.keys(source)) {
+    if (!fields.has(key)) throw new Error(`${path}.${key}: unknown field for ${spec.struct}`)
+  }
+  const out = {}
+  for (const field of spec.fields) {
+    out[field.name] = validateValue(
+      field,
+      Object.prototype.hasOwnProperty.call(source, field.name) ? source[field.name] : undefined,
+      `${path}.${field.name}`,
+    )
+  }
+  return out
+}
+
+function assertMirrorFieldNames(spec) {
+  const seen = new Set()
+  for (const field of spec.fields) {
+    if (typeof field.name !== 'string' || !field.name.trim()) {
+      throw new Error(`${spec.name}: 镜像模板条目名不能为空`)
+    }
+    if (field.name === '__proto__' || field.name === 'constructor' || field.name === 'prototype') {
+      throw new Error(`${spec.name}: 镜像模板条目名 "${field.name}" 不可用`)
+    }
+    if (seen.has(field.name)) {
+      throw new Error(`${spec.name}: 镜像模板条目名 "${field.name}" 重复，请修改条目名称`)
+    }
+    seen.add(field.name)
+  }
+}
 
 const INT_MIN = -2147483648
 const INT_MAX = 2147483647
@@ -173,13 +292,60 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-const valueSources = ['fromSignalParam', 'fromVariable', 'fromEvent', 'makeStruct']
+const valueSources = ['fromSignalParam', 'fromVariable', 'fromEvent', 'makeStruct', 'fromResult']
 function valueReferenceKind(value) {
   if (!isPlainObject(value)) return ''
   for (const key of valueSources) {
     if (Object.prototype.hasOwnProperty.call(value, key)) return key
   }
   return ''
+}
+
+function resultReference(value, label) {
+  const allowed = ['fromResult', 'index', 'entry', 'row', 'field']
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) throw new Error(`${label}.${key} is not supported with fromResult`)
+  }
+  const field = value.fromResult
+  if (!CENTER_RESULT_FIELDS.has(field)) {
+    throw new Error(`${label}.fromResult must be one of ${[...CENTER_RESULT_FIELDS].join(', ')}`)
+  }
+  const ref = { fromResult: field }
+  for (const key of ['index', 'entry', 'row']) {
+    if (value[key] === undefined) continue
+    if (!Number.isSafeInteger(value[key]) || value[key] < 0) {
+      throw new Error(`${label}.${key} must be a non-negative integer (0-based)`)
+    }
+    ref[key] = value[key]
+  }
+  if (value.field !== undefined) {
+    if (typeof value.field !== 'string' || value.field.trim() === '') {
+      throw new Error(`${label}.field must be a non-empty string`)
+    }
+    ref.field = value.field
+  }
+  if (ref.index !== undefined && !['mirrors', 'contents', 'credentials', 'senders'].includes(field)) {
+    throw new Error(`${label}.index is only supported with fromResult "mirrors", "contents", "credentials", or "senders"`)
+  }
+  if (ref.entry !== undefined && (field !== 'mirrors' || ref.index === undefined)) {
+    throw new Error(`${label}.entry requires fromResult "mirrors" and index`)
+  }
+  if (ref.row !== undefined && (ref.entry === undefined || field !== 'mirrors')) {
+    throw new Error(`${label}.row requires fromResult "mirrors", index and entry`)
+  }
+  if (ref.field !== undefined) {
+    if (field === 'mirrors') {
+      if (ref.index === undefined) throw new Error(`${label}.field requires fromResult "mirrors" and index`)
+      if ((ref.field !== 'key' || ref.entry !== undefined) && (ref.entry === undefined || ref.row === undefined)) {
+        throw new Error(`${label}.field on a mirror row requires entry and row`)
+      }
+    } else if (field === 'contents') {
+      if (ref.index === undefined) throw new Error(`${label}.field requires fromResult "contents" and index`)
+    } else {
+      throw new Error(`${label}.field is only supported with fromResult "mirrors" or "contents"`)
+    }
+  }
+  return ref
 }
 
 function signalParamReference(value, label) {
@@ -197,6 +363,9 @@ function signalParamReference(value, label) {
 }
 
 function parseValueReference(value, label) {
+  if (isPlainObject(value) && Object.prototype.hasOwnProperty.call(value, 'fromResult')) {
+    return resultReference(value, label)
+  }
   const kind = valueReferenceKind(value)
   if (!kind) return null
   if (Object.keys(value).some(key => !valueSources.includes(key))) {
@@ -259,8 +428,15 @@ function typeIsScalar(type) {
   return type !== 'Struct' && type !== 'StructList' && type !== 'Dict' && !type.endsWith('List')
 }
 
+function variableDeclaration(declarations, entityType, name, label) {
+  const entity = luaEntityForSlot(entityType)
+  const spec = declarations.get(`${entity}.${name}`)
+  if (!spec && entity === 'PlayerSelf') assertCustomPlayerName(name, label)
+  return spec
+}
+
 function variableSourceSpec(ref, declarations, label) {
-  const spec = declarations.get(`${luaEntityForSlot(ref.entityType)}.${ref.name}`)
+  const spec = variableDeclaration(declarations, ref.entityType, ref.name, `${label}.fromVariable`)
   if (ref.key !== undefined) ref.key = dictionaryKey(spec, ref.key, `${label}.fromVariable.key`)
   if (!spec) return undefined
   let source = ref.key !== undefined ? dictValueSchema(spec) : spec
@@ -284,7 +460,14 @@ function variableSourceSpec(ref, declarations, label) {
   return source
 }
 
-function validateValueReference(ref, label, { event, eventSpec, declarations, targetSpec, owner, schema }) {
+function validateValueReference(ref, label, { event, eventSpec, declarations, targetSpec, owner, schema, callback }) {
+  if (ref.fromResult !== undefined) {
+    if (!callback) throw new Error(`${label}.fromResult is only available on mirror-center callback rules`)
+    if (!['eventName', 'success'].includes(ref.fromResult) && !CENTER_OUTPUTS[callback].includes(ref.fromResult)) {
+      throw new Error(`${label}.fromResult: ${callback} has no ${ref.fromResult}`)
+    }
+    return
+  }
   if (ref.fromSignalParam !== undefined) {
     if (event !== 'signal') throw new Error(`${label}.fromSignalParam is only available on signal rules`)
     const key = ref.fromSignalParam
@@ -332,7 +515,7 @@ function normalizeValueSpec(value, label, context = {}) {
       if (!field) throw new Error(`${label}.makeStruct: ${target.struct} 找不到字段 ${name}`)
       const path = `${label}.makeStruct.${name}`
       const member = normalizeValueSpec(input, path, { ...context, targetSpec: field })
-      if (!valueReferenceKind(member)) validateValue(field, luaValueFromJson(member), path)
+      if (!valueReferenceKind(member)) validateSpecValue(field, luaValueFromJson(member), path)
       return [name, member]
     })
     return { makeStruct: Object.fromEntries(members) }
@@ -370,7 +553,7 @@ function normalizeLogicAction(raw, ruleIndex, actionIndex, context) {
     const name = requireName(raw.name)
     const hasValue = Object.prototype.hasOwnProperty.call(raw, 'value')
     if (!hasValue) throw new Error(`${label}.value is required`)
-    const spec = declarations.get(`${luaEntityForSlot(entityType)}.${name}`)
+    const spec = variableDeclaration(declarations, entityType, name, label)
     if (raw.variableType && !VAR_TYPES.includes(raw.variableType)) throw new Error(`${label}.variableType: ${raw.variableType}`)
     if (spec && raw.variableType && raw.variableType !== spec.type) throw new Error(`${label}: ${name} 已声明为 ${spec.type}`)
     let target = spec ?? simpleSpec(raw.variableType)
@@ -392,7 +575,7 @@ function normalizeLogicAction(raw, ruleIndex, actionIndex, context) {
     }
     const value = normalizeValueSpec(raw.value, `${label}.value`, { ...context, targetSpec: target })
     if (target && !valueReferenceKind(value)) {
-      validateValue(target, luaValueFromJson(value), `${label}: ${entityType}.${name}${raw.row ? `[${raw.row}].${raw.field}` : ''}`)
+      validateSpecValue(target, luaValueFromJson(value), `${label}: ${entityType}.${name}${raw.row ? `[${raw.row}].${raw.field}` : ''}`)
     }
     const notify = normalizeNotify(raw.notify, label)
     return {
@@ -412,7 +595,7 @@ function normalizeLogicAction(raw, ruleIndex, actionIndex, context) {
     const hasValue = Object.prototype.hasOwnProperty.call(raw, 'value')
     if (!hasValue) throw new Error(`${label}.value is required`)
     if (typeof raw.field !== 'string' || raw.field.trim() === '') throw new Error(`${label}.field is required`)
-    const spec = declarations.get(`${luaEntityForSlot(entityType)}.${name}`)
+    const spec = variableDeclaration(declarations, entityType, name, label)
     if (spec && spec.type !== 'Struct' && spec.type !== 'StructList') {
       throw new Error(`${label}: ${entityType}.${name} 不是结构体变量`)
     }
@@ -429,7 +612,7 @@ function normalizeLogicAction(raw, ruleIndex, actionIndex, context) {
     if (spec && !fieldSpec) throw new Error(`${label}: ${name} 找不到字段 ${raw.field}`)
     const value = normalizeValueSpec(raw.value, `${label}.value`, { ...context, targetSpec: fieldSpec })
     if (fieldSpec && !valueReferenceKind(value)) {
-      validateValue(fieldSpec, luaValueFromJson(value), `${label}: ${entityType}.${name}.${raw.field}`)
+      validateSpecValue(fieldSpec, luaValueFromJson(value), `${label}: ${entityType}.${name}.${raw.field}`)
     }
     return {
       kind,
@@ -458,7 +641,11 @@ function normalizeLogicAction(raw, ruleIndex, actionIndex, context) {
       }),
     }
   }
-  throw new Error(`${label}.kind must be setCustomVariable, modifyStruct, or sendClientScriptSignal`)
+  if (CENTER_ACTION_KINDS.has(kind)) {
+    if (!context.mirrorCenter) throw new Error(`${label}: 未配置镜像存档中心（serverLogic.mirrorCenter）`)
+    return normalizeCenterAction(raw, context.mirrorCenter, context.variables)
+  }
+  throw new Error(`${label}.kind must be setCustomVariable, modifyStruct, sendClientScriptSignal, requestMirrors, sendNotification, or requestNotifications`)
 }
 
 function logicEnabledField(raw, label) {
@@ -482,17 +669,23 @@ export function normalizeServerLogic(raw) {
   const inputRules = raw.rules === undefined ? [] : raw.rules
   if (!Array.isArray(inputRules)) throw new Error('serverLogic.rules must be an array')
   const variables = raw.variables === undefined ? undefined : normalizeVariables(raw.variables)
+  const mirrorCenter = raw.mirrorCenter === undefined || raw.mirrorCenter === null
+    ? undefined
+    : normalizeMirrorCenter(raw.mirrorCenter, variables)
   const catalog = normalizeSignalCatalog(raw)
   const runtimeVariables = variables === undefined ? undefined : resolveVariables(variables)
   const declarations = new Map()
-  const shared = { catalog, declarations, legacyEnums: raw.enums }
+  const shared = { catalog, declarations, legacyEnums: raw.enums, variables, mirrorCenter }
   for (const spec of runtimeVariables?.defs || []) declarations.set(`${spec.entityType}.${spec.name}`, spec)
   // Validate rules against configured templates, including temporarily disabled ones.
   for (const template of runtimeVariables?.saveTemplates || []) {
-    for (const entry of template.entries) {
-      const spec = saveSpec(template, entry)
-      declarations.set(`PlayerSelf.${spec.name}`, spec)
-    }
+    const spec = saveSpec(template)
+    if (spec) declarations.set(`PlayerSelf.${spec.name}`, spec)
+  }
+  const mirrorSpec = mirrorVariableSpec(mirrorCenter, variables)
+  if (mirrorSpec) {
+    assertMirrorFieldNames(mirrorSpec)
+    declarations.set(`PlayerSelf.${mirrorSpec.name}`, mirrorSpec)
   }
   return {
     version: 1,
@@ -500,6 +693,7 @@ export function normalizeServerLogic(raw) {
     ...(raw.playerCount !== undefined ? { playerCount: raw.playerCount } : {}),
     ...catalog,
     ...(variables ? { variables } : {}),
+    ...(mirrorCenter !== undefined ? { mirrorCenter } : {}),
     rules: inputRules.map((rawRule, ruleIndex) => {
       if (!isPlainObject(rawRule)) throw new Error(`serverLogic.rules[${ruleIndex}] must be an object`)
       const label = `serverLogic.rules[${ruleIndex}]`
@@ -508,13 +702,28 @@ export function normalizeServerLogic(raw) {
         throw new Error(`${label}.actions must be a non-empty array`)
       }
       const event = rawRule.event === undefined ? 'signal' : String(rawRule.event)
-      if (event !== 'signal' && event !== 'entityCreated' && event !== 'customVariableChanged') {
-        throw new Error(`${label}.event must be signal or entityCreated or customVariableChanged`)
+      const callback = CENTER_CALLBACK_EVENTS.includes(event)
+      if (!callback && event !== 'signal' && event !== 'entityCreated' && event !== 'customVariableChanged') {
+        throw new Error(`${label}.event must be signal or entityCreated or customVariableChanged or one of ${CENTER_CALLBACK_EVENTS.join(', ')}`)
+      }
+      if (callback) {
+        const entityType = requireLogicEntity(rawRule.entityType, label)
+        const actions = rawRule.actions.map((action, actionIndex) => normalizeLogicAction(action, ruleIndex, actionIndex, { ...shared, event: 'centerCallback', callback: event, owner: entityType }))
+        const eventName = typeof rawRule.eventName === 'string' && rawRule.eventName.trim()
+        if (!eventName) throw new Error(`${label}.eventName is required for mirror-center callback rules`)
+        return {
+          id: String(rawRule.id || `callback-${ruleIndex + 1}`),
+          ...enabled,
+          event,
+          eventName,
+          entityType,
+          actions,
+        }
       }
       if (event === 'customVariableChanged') {
         const entityType = requireLogicEntity(rawRule.entityType, label)
         const name = requireName(rawRule.name)
-        const eventSpec = declarations.get(`${luaEntityForSlot(entityType)}.${name}`)
+        const eventSpec = variableDeclaration(declarations, entityType, name, label)
         const actions = rawRule.actions.map((action, actionIndex) => normalizeLogicAction(action, ruleIndex, actionIndex, { ...shared, event, eventSpec, owner: entityType }))
         return {
           id: String(rawRule.id || `changed-${ruleIndex + 1}`),
@@ -529,8 +738,8 @@ export function normalizeServerLogic(raw) {
         const entityType = requireLogicEntity(rawRule.entityType, label)
         const actions = rawRule.actions.map((action, actionIndex) => normalizeLogicAction(action, ruleIndex, actionIndex, { ...shared, event, owner: entityType }))
         for (const action of actions) {
-          if (action.kind !== 'setCustomVariable' && action.kind !== 'modifyStruct') {
-            throw new Error(`${label}: entityCreated only supports setCustomVariable or modifyStruct`)
+          if (action.kind !== 'setCustomVariable' && action.kind !== 'modifyStruct' && !CENTER_ACTION_KINDS.has(action.kind)) {
+            throw new Error(`${label}: entityCreated only supports setCustomVariable or modifyStruct or mirror-center actions`)
           }
         }
         return { id: String(rawRule.id || `created-${ruleIndex + 1}`), ...enabled, event, entityType, actions }
@@ -550,10 +759,67 @@ export function normalizeServerLogic(raw) {
   }
 }
 
+function resolveResultValue(ref, entry) {
+  if (!entry.result || typeof entry.result !== 'object') {
+    throw new Error(`callback ${entry.eventName || ''} has no result`)
+  }
+  const result = entry.result
+  const kind = ref.fromResult
+  if (kind === 'eventName') return entry.eventName
+  if (!Object.prototype.hasOwnProperty.call(result, kind)) {
+    throw new Error(`callback ${entry.eventName || ''} result has no ${kind}`)
+  }
+  let value = result[kind]
+  if (ref.index === undefined) return structuredClone(value)
+  if (kind === 'mirrors') {
+    const credentials = Array.isArray(result.credentials) ? result.credentials : []
+    if (ref.index >= credentials.length) {
+      throw new Error(`mirrors index ${ref.index} out of range (${credentials.length} credentials)`)
+    }
+    const credential = credentials[ref.index]
+    const mirror = result.mirrors?.[credential]
+    if (!mirror) throw new Error(`mirrors has no result for credential ${credential}`)
+    if (ref.field === 'key' && ref.entry === undefined) return mirror.key
+    if (ref.entry === undefined) return structuredClone(mirror)
+    const rows = mirror.rows?.[String(ref.entry)]
+    if (Array.isArray(rows) && ref.row === undefined) return structuredClone(rows)
+    if (!Array.isArray(rows) || ref.row >= rows.length) {
+      throw new Error(`mirror ${credential} entry ${ref.entry} row ${ref.row} out of range`)
+    }
+    const row = rows[ref.row]
+    if (ref.field === undefined) return structuredClone(row)
+    if (!Object.prototype.hasOwnProperty.call(row, ref.field)) {
+      throw new Error(`mirror ${credential} entry ${ref.entry} row ${ref.row} has no field ${ref.field}`)
+    }
+    return structuredClone(row[ref.field])
+  }
+  if (kind === 'contents') {
+    if (!Array.isArray(value) || ref.index >= value.length) {
+      throw new Error(`contents index ${ref.index} out of range`)
+    }
+    value = structuredClone(value[ref.index])
+    if (ref.field === undefined) return value
+    if (!Object.prototype.hasOwnProperty.call(value, ref.field)) {
+      throw new Error(`notification content has no field ${ref.field}`)
+    }
+    return structuredClone(value[ref.field])
+  }
+  if (kind === 'credentials' || kind === 'senders') {
+    if (!Array.isArray(value) || ref.index >= value.length) {
+      throw new Error(`${kind} index ${ref.index} out of range`)
+    }
+    return structuredClone(value[ref.index])
+  }
+  throw new Error(`fromResult ${kind} does not support index`)
+}
+
 function resolveLogicValue(spec, entry, { typed = false, readVariable }) {
   if (spec?.makeStruct) {
     // The declared target fills unconnected members and validates the entire value before it is stored.
     return Object.fromEntries(Object.entries(spec.makeStruct).map(([name, input]) => [name, resolveLogicValue(input, entry, { readVariable })]))
+  }
+  if (spec?.fromResult !== undefined) {
+    return resolveResultValue(spec, entry)
   }
   if (spec?.fromSignalParam !== undefined) {
     const values = typed ? entry.params : entry.values
@@ -608,6 +874,30 @@ export function createServer(options = {}) {
   let cascadeActive = 0
   let cascadeTotal = 0
   let cascadeLogged = false
+  let center = cloneCenter(logic.mirrorCenter)
+  const centerResults = []
+  const pendingCenterCallbacks = []
+  let drainingCenterCallbacks = false
+  let centerRandomState = CENTER_RANDOM_SEED
+
+  function cloneCenter(value) {
+    return value === undefined ? undefined : structuredClone(value)
+  }
+
+  function centerRandom() {
+    // mulberry32: deterministic within this server instance and re-seeded on reset.
+    centerRandomState = (centerRandomState + 0x6d2b79f5) | 0
+    let t = Math.imul(centerRandomState ^ (centerRandomState >>> 15), 1 | centerRandomState)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+
+  function resetCenter() {
+    center = cloneCenter(logic.mirrorCenter)
+    centerResults.length = 0
+    pendingCenterCallbacks.length = 0
+    centerRandomState = CENTER_RANDOM_SEED
+  }
 
   function log(level, text) {
     logs.push({
@@ -634,23 +924,31 @@ export function createServer(options = {}) {
 
   function initializeVariables() {
     const vars = logic.variables ? resolveVariables(logic.variables) : undefined
+    // The generated mirror variable has no default: the platform creates it as
+    // soon as the template is enabled, but a read before the first write still
+    // has no value. Register only its schema so nodes can validate writes.
+    const mirrorSpec = mirrorVariableSpec(logic.mirrorCenter, logic.variables)
+    if (mirrorSpec) {
+      for (const slot of PLAYER_SLOTS.slice(0, playerCount)) {
+        meta[slot][mirrorSpec.name] = { type: mirrorSpec.type, spec: mirrorSpec }
+      }
+    }
     if (!vars) return
     template = activeTemplate(vars)
     for (const other of vars.saveTemplates) {
       if (other === template) continue
-      for (const entry of other.entries) inactiveSaveNames.add(saveSpec(other, entry).name)
+      const spec = saveSpec(other)
+      if (spec) inactiveSaveNames.add(spec.name)
     }
     for (const spec of vars.defs) {
       const slots = spec.entityType === 'Level' ? ['Level'] : PLAYER_SLOTS.slice(0, playerCount)
       for (const slot of slots) record(slot, spec.name, structuredClone(spec.default), spec.type, spec)
     }
-    if (!template) return
+    const spec = saveSpec(template)
+    if (!spec) return
     for (const slot of PLAYER_SLOTS.slice(0, playerCount)) {
       const entries = readPlayerSave(template, slot, playerSaves?.[slot], log)
-      for (const entry of template.entries) {
-        const spec = saveSpec(template, entry)
-        record(slot, spec.name, entries[spec.name], spec.type, spec)
-      }
+      record(slot, spec.name, entries[spec.name], spec.type, spec)
     }
   }
 
@@ -793,12 +1091,22 @@ export function createServer(options = {}) {
       if (rule.entityType === 'PlayerSelf') return PLAYER_SLOTS.includes(entry.entityType)
       return rule.entityType === entry.entityType
     }
+    if (CENTER_CALLBACK_EVENTS.includes(entry.event)) {
+      if (rule.eventName !== entry.eventName) return false
+      if (rule.entityType === 'Level') return entry.entityType === 'Level'
+      if (rule.entityType === 'PlayerSelf') return PLAYER_SLOTS.includes(entry.entityType)
+      return rule.entityType === entry.entityType
+    }
     return rule.signalName === entry.name
   }
 
   function* listeners(entry) {
     for (const rule of logic.rules) {
       if (rule.enabled === false || !ruleMatchesEvent(rule, entry)) continue
+      if (CENTER_CALLBACK_EVENTS.includes(entry.event)) {
+        yield [rule, entry]
+        continue
+      }
       // Keep one inbound record. Only the relative player of the listener changes.
       if (entry.direction !== 'inbound' || !rule.entityType || rule.entityType === 'Level') {
         yield [rule, entry]
@@ -808,6 +1116,33 @@ export function createServer(options = {}) {
         const index = playerIndexOf(rule.entityType)
         if (index <= playerCount) yield [rule, { ...entry, playerIndex: index }]
       }
+    }
+  }
+
+  function ruleInitiator(rule, entry) {
+    if (CENTER_CALLBACK_EVENTS.includes(entry.event)) return entry.entityType
+    if (rule.entityType === 'Level') return 'Level'
+    if (PLAYER_SLOTS.includes(rule.entityType)) return rule.entityType
+    if (rule.entityType === 'PlayerSelf') return playerEntity(entry.playerIndex || viewPlayerIndex)
+    return 'Level'
+  }
+
+  function drainCenterCallbacks() {
+    if (drainingCenterCallbacks) return
+    drainingCenterCallbacks = true
+    let processed = 0
+    try {
+      while (pendingCenterCallbacks.length > 0) {
+        if (processed >= MAX_CENTER_CALLBACKS) {
+          log('error', `center callback limit exceeded (${MAX_CENTER_CALLBACKS}): possible infinite loop; 镜像回调上限`)
+          pendingCenterCallbacks.length = 0
+          break
+        }
+        processed += 1
+        runLogic(pendingCenterCallbacks.shift())
+      }
+    } finally {
+      drainingCenterCallbacks = false
     }
   }
 
@@ -836,6 +1171,14 @@ export function createServer(options = {}) {
             if (slot !== 'Level' && inactiveSaveNames.has(action.name)) continue
             try {
               let value = resolveLogicValue(action.value, entry, { readVariable })
+              // Query records use entry numbers, while the generated Struct uses member names.
+              const ref = action.value
+              if (isMirrorSpec(meta[slot][action.name]?.spec) && ref?.fromResult === 'mirrors' &&
+                  ref.index !== undefined && ref.entry === undefined && ref.field === undefined) {
+                const template = activeMirrorTemplate(center)
+                const fields = template.entries.map(item => [mirrorEntryName(item), value.rows[item.index]])
+                value = { [MIRROR_PRIMARY_FIELD]: value.key, ...Object.fromEntries(fields) }
+              }
               if (action.key !== undefined) value = { ...bags[slot][action.name], [action.key]: value }
               if (action.row || action.index !== undefined) {
                 const rows = bags[slot][action.name]
@@ -866,6 +1209,27 @@ export function createServer(options = {}) {
             }
             continue
           }
+          if (CENTER_ACTION_KINDS.has(action.kind)) {
+            try {
+              const result = executeCenterAction(center, action, entry.playerIndex ?? 0, centerRandom)
+              const callbackEvent = CENTER_CALLBACK[action.kind]
+              const entityType = ruleInitiator(rule, entry)
+              const eventName = action.eventName
+              const record = {
+                event: callbackEvent,
+                eventName,
+                entityType,
+                playerIndex: playerIndexOf(entityType),
+                result,
+              }
+              pendingCenterCallbacks.push(record)
+              centerResults.push({ event: callbackEvent, eventName, entityType, ...result })
+              log('info', `logic ${rule.id}: ${action.kind} -> ${callbackEvent} ${eventName} (${entityType})`)
+            } catch (error) {
+              log('error', `logic ${rule.id}: ${error.message}`)
+            }
+            continue
+          }
           if (action.kind === 'sendClientScriptSignal') {
             try {
               const params = action.params.map((value) => resolveLogicValue(value, entry, { typed: true, readVariable }))
@@ -880,6 +1244,7 @@ export function createServer(options = {}) {
     } finally {
       cascadeActive -= 1
     }
+    if (cascadeActive === 0) drainCenterCallbacks()
   }
 
   function bindRuntime(runtime, playerIndex) {
@@ -942,6 +1307,7 @@ export function createServer(options = {}) {
     defineVar(entityType, name, spec = {}, { playerIndex } = {}) {
       const slot = resolveSlot(entityType, playerIndex)
       const key = requireName(name)
+      if (PLAYER_SLOTS.includes(slot)) assertCustomPlayerName(key, slot)
       if (Object.prototype.hasOwnProperty.call(bags[slot], key)) {
         throw new Error(`custom variable already exists: ${slot}.${key}`)
       }
@@ -951,7 +1317,7 @@ export function createServer(options = {}) {
       const declared = spec.type && (type === 'Dict' ? spec.keyType : type.startsWith('Struct') ? spec.fields : true)
       const fallback = declared ? defaultForType(type) : null
       const initial = spec.value !== undefined ? spec.value : (spec.defaultValue !== undefined ? spec.defaultValue : spec.default ?? fallback)
-      const value = declared ? validateValue(spec, initial, `${slot}.${key}`) : initial
+      const value = declared ? validateSpecValue(spec, initial, `${slot}.${key}`) : initial
       record(slot, key, value, type, declared ? structuredClone(spec) : undefined)
       return api.getVar(slot, key)
     },
@@ -974,9 +1340,10 @@ export function createServer(options = {}) {
       const before = bags[slot][key]
       if (Array.isArray(value) && value.length > MAX_LIST_LENGTH) throw new Error(`${slot}.${key} exceeds ${MAX_LIST_LENGTH} list elements (got ${value.length})`)
       if (PLAYER_SLOTS.includes(slot) && inactiveSaveNames.has(key)) throw new Error(`${key} 所属的存档模板未启用`)
+      if (PLAYER_SLOTS.includes(slot) && !meta[slot][key]?.spec) assertCustomPlayerName(key, slot)
       if (spec) {
         if (type && type !== spec.type) throw new Error(`${slot}.${key} 已声明为 ${spec.type}`)
-        const next = validateValue(spec, value, `${slot}.${key}`)
+        const next = validateSpecValue(spec, value, `${slot}.${key}`)
         if (spec.maxRows) {
           saveEntries(template, { ...bags[slot], [key]: next }, (path, beforeValue, afterValue) => {
             if (path === key || path.startsWith(`${key}[`)) log('warn', `${slot}.${path} 保存时将截断：${beforeValue} → ${afterValue}`)
@@ -1071,6 +1438,7 @@ export function createServer(options = {}) {
 
     setLogic(next) {
       logic = normalizeServerLogic(next)
+      resetCenter()
       return api.getLogic()
     },
 
@@ -1199,7 +1567,7 @@ export function createServer(options = {}) {
           vars[avatar][name] = { type: meta[avatar][name]?.type || '', value: luaValueToJson(bags[avatar][name]) }
         }
       }
-      return {
+      const snapshot = {
         clock,
         onlineLatencyMs,
         playerCount,
@@ -1233,6 +1601,11 @@ export function createServer(options = {}) {
           time: row.time,
         })),
       }
+      if (center !== undefined) {
+        snapshot.mirrorCenter = structuredClone(center)
+        snapshot.centerResults = cloneJson(recent(centerResults))
+      }
+      return snapshot
     },
 
     reset() {
@@ -1251,6 +1624,7 @@ export function createServer(options = {}) {
       playerSaves = undefined
       initialPlayerSaves = undefined
       inactiveSaveNames.clear()
+      resetCenter()
     },
 
     destroy() {

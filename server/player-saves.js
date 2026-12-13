@@ -1,12 +1,14 @@
 import { checkSaveBytes, newSaveRows, saveVariableName, validateValue } from './variables.js'
 
 export function activeTemplate(variables) {
-  return variables?.saveTemplates.find(template => template.index === variables.activeTemplateIndex)
+  return variables?.saveTemplates.find(template => template.index === variables.activeTemplateIndex && template.entries.length)
 }
 
-export function saveSpec(template, entry) {
+export function saveSpec(template) {
+  const entry = template?.entries[0]
+  if (!entry) return undefined
   return {
-    entityType: 'PlayerSelf', name: saveVariableName(template.index, entry.index),
+    entityType: 'PlayerSelf', name: saveVariableName(template.index),
     type: 'StructList', struct: entry.struct, fields: entry.fields, maxRows: entry.maxRows,
   }
 }
@@ -19,8 +21,7 @@ function saveSchema(template) {
   }))
 }
 
-// A template change renames the generated player variables. The entry number
-// still identifies the same data, provided its schema only grew.
+// The local save has one list; mirror saves can compare several named lists.
 export function incompatibleEntries(previous, current) {
   return previous.filter(old => {
     const entry = current.find(item => item.index === old.index)
@@ -43,36 +44,34 @@ export function readPlayerSave(template, slot, saved, log) {
       saved = undefined
     }
   }
-  const entries = {}
-  for (const entry of template.entries) {
-    const spec = saveSpec(template, entry)
-    const rows = saved?.entries[saveVariableName(saved.templateIndex, entry.index)]
-    // An explicitly saved [] is different from a new player or an added entry.
-    entries[spec.name] = rows === undefined ? newSaveRows(entry) : validateValue(spec, rows, `${slot}.${spec.name}`)
-  }
+  const spec = saveSpec(template)
+  if (!spec) return {}
+  const rows = saved?.entries[saveVariableName(saved.templateIndex)]
+  // An explicitly saved [] is different from a new player.
+  const entries = { [spec.name]: rows === undefined ? newSaveRows(template.entries[0]) : validateValue(spec, rows, `${slot}.${spec.name}`) }
   checkSaveBytes(template, entries)
   return entries
 }
 
 // Never shorten live lists. Only the serialized copy is subject to both limits.
 export function saveEntries(template, values, onTruncate) {
-  const entries = {}
-  for (const entry of template.entries) {
-    const name = saveVariableName(template.index, entry.index)
-    const rows = values[name]
-    if (rows.length > entry.maxRows) onTruncate?.(name, rows.length, entry.maxRows)
-    const lists = entry.fields.filter(field => field.maxLength)
-    entries[name] = rows.slice(0, entry.maxRows).map((row, i) => {
-      const copy = { ...row }
-      for (const field of lists) {
-        const list = row[field.name]
-        if (list.length <= field.maxLength) continue
-        copy[field.name] = list.slice(0, field.maxLength)
-        onTruncate?.(`${name}[${i + 1}].${field.name}`, list.length, field.maxLength)
-      }
-      return copy
-    })
-  }
+  const spec = saveSpec(template)
+  if (!spec) return {}
+  const { name, maxRows, fields } = spec
+  const rows = values[name]
+  if (rows.length > maxRows) onTruncate?.(name, rows.length, maxRows)
+  const lists = fields.filter(field => field.maxLength)
+  const saved = rows.slice(0, maxRows).map((row, i) => {
+    const copy = { ...row }
+    for (const field of lists) {
+      const list = row[field.name]
+      if (list.length <= field.maxLength) continue
+      copy[field.name] = list.slice(0, field.maxLength)
+      onTruncate?.(`${name}[${i + 1}].${field.name}`, list.length, field.maxLength)
+    }
+    return copy
+  })
+  const entries = { [name]: saved }
   checkSaveBytes(template, entries)
   return entries
 }
