@@ -194,7 +194,7 @@ test('notification actions deliver notificationSent and notificationsReceived wi
         actions: [{
           kind: 'sendNotification',
           eventName: 'sent',
-          from: 'PlayerSelf',
+          from: 'A',
           to: 'A',
           configId: 2,
           content: { Text: 'hello' },
@@ -217,7 +217,7 @@ test('notification actions deliver notificationSent and notificationsReceived wi
         actions: [{
           kind: 'requestNotifications',
           eventName: 'inboxReady',
-          to: 'PlayerSelf',
+          to: 'A',
           configId: 2,
         }],
       },
@@ -351,6 +351,7 @@ test('center actions validate eventName, result references and require a configu
 
   assert.throws(() => normalizeServerLogic(logic([{
     signalName: 'Ask',
+    entityType: 'Player1',
     eventName: 'asked',
     actions: [callbackAction('MirrorCount')],
   }])), /callback rules/)
@@ -389,6 +390,25 @@ test('center actions validate eventName, result references and require a configu
     actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'MirrorKey',
       value: { fromResult: 'count', index: 0 } }],
   }])), /index is only supported/)
+
+  // Level listeners have no sending player: notifications must use an explicit credential seat.
+  assert.throws(() => normalizeServerLogic(logic([{
+    signalName: 'Notify',
+    entityType: 'Level',
+    actions: [{
+      kind: 'sendNotification',
+      eventName: 'sent',
+      from: 'PlayerSelf',
+      to: 'A',
+      configId: 2,
+      content: { Text: 'hello' },
+    }],
+  }])), /Level signal has no PlayerSelf/)
+  assert.throws(() => normalizeServerLogic(logic([{
+    signalName: 'Check',
+    entityType: 'Level',
+    actions: [{ kind: 'requestNotifications', eventName: 'inboxReady', to: 'PlayerSelf', configId: 2 }],
+  }])), /Level signal has no PlayerSelf/)
 
   assert.doesNotThrow(() => normalizeServerLogic(logic([{
     event: 'entityCreated',

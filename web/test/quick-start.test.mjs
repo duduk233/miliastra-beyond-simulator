@@ -70,6 +70,8 @@ test('quick start downloads a validated example into one isolated, resumable ses
   assert.deepEqual((await call('user', 'get')).value, before)
   assert.deepEqual(readdirSync(directory), ['original.save.json'], 'opening a lesson does not write files')
   assert.equal((await call(id, 'save', { path: tutorial.quickStart.savePath, expectedRevision: tutorial.version })).ok, true)
+  const reloaded = await call(id, 'load-archive', { path: tutorial.quickStart.savePath, reload: true })
+  assert.equal(reloaded.value.snapshot.quickStart.originalId, 'user', 'reloading the lesson keeps the route back to the original')
   assert.equal(JSON.parse(readFileSync(join(directory, tutorial.quickStart.savePath))).meta.name, 'My lesson')
   assert.deepEqual(JSON.parse(readFileSync(join(directory, 'original.save.json'))), original)
 })

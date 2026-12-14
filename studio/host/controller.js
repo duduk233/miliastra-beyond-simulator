@@ -95,14 +95,24 @@ export class SimulatorController {
   }
 
   importData(format, data, filename) {
+    return this.commitImport(this.prepareImport(format, data, filename))
+  }
+
+  prepareImport(format, data, filename) {
     // Partial-asset imports can fail after replacing a tree. Commit the prepared
     // Studio only when all validation succeeds, keeping both data and storage.
     const next = createStudio(this.studio.archiveData(), { workspacePath: this.activeWorkspacePath(), restoreSession: true })
     const result = next.importData(format, data, filename)
+    return { next, result }
+  }
+
+  commitImport({ next, result, path = '', stamp = '' }) {
     this.studio = next
     if (result.metadata?.format === 'qxqy-simulator-save') this.exportBaseline = next.exportBaseline()
-    this.archivePath = ''; this.archiveStamp = ''; this.savedArchive = ''
-    this.savedContentHash = null // Imported content has no workspace file until explicitly saved.
+    this.archivePath = path
+    this.archiveStamp = stamp
+    this.savedArchive = path ? JSON.stringify(next.archiveData()) : ''
+    this.savedContentHash = path ? next.contentHash() : null
     this.scriptSync.plan = null
     this.scriptSync.lastResult = null
     this.controlGuidSync.plan = null
@@ -171,17 +181,29 @@ export class SimulatorController {
     return listWorkspaceArchives(this.workspacePath)
   }
 
-  loadArchive(path) {
+  prepareArchive(path) {
     const workspacePath = this.activeWorkspacePath()
     if (!workspacePath) throw new Error('workspace is not bound')
     const absolute = resolveWorkspaceFile(workspacePath, path)
     const bytes = readFileSync(absolute)
-    const result = this.importData('archive', bytes.toString('base64'), basename(absolute))
-    this.archivePath = String(path).trim().replaceAll('\\', '/')
-    this.archiveStamp = contentHash(bytes)
-    this.savedArchive = JSON.stringify(this.studio.archiveData())
-    this.savedContentHash = this.studio.contentHash()
-    return { ...result, snapshot: this.get() }
+    const prepared = this.prepareImport('archive', bytes.toString('base64'), basename(absolute))
+    return { ...prepared, path: String(path).trim().replaceAll('\\', '/'), stamp: contentHash(bytes) }
+  }
+
+  loadArchive(path) {
+    return this.commitImport(this.prepareArchive(path))
+  }
+
+  // Interactive switches run under the session lock. Validate once, then end
+  // the old round and install exactly the bytes that passed validation.
+  async openArchive(path, { reload = false, discard = false } = {}) {
+    if (reload) {
+      if (!this.archivePath || path !== this.archivePath) throw new Error('当前存档已切换，请重新选择。')
+      if (!discard && this.storageStatus().dirty) return { needsConfirmation: true }
+    }
+    const prepared = this.prepareArchive(path)
+    await this.play('stop')
+    return this.commitImport(prepared)
   }
 
   saveArchive(path = this.archivePath || 'qxqy-simulator.save.json') {

@@ -32,7 +32,7 @@ test('keyed dictionary actions preserve sibling keys, validate the key and retai
   const variables = variableDefs([{ entityType: 'Level', name: 'Rewards', type: 'Dict', keyType: 'Int', valueType: 'IntList', default: { 1: [4] } }])
   const write = { kind: 'setCustomVariable', entityType: 'Level', name: 'Rewards', key: 2, value: { fromSignalParam: 0 } }
   const read = { kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Gold', value: { fromVariable: { entityType: 'Level', name: 'Rewards', key: '2', index: 1 } } }
-  const logic = { variables, rules: [{ signalName: 'Set', actions: [write, read] }] }
+  const logic = { variables, rules: [{ signalName: 'Set', entityType: 'PlayerSelf', actions: [write, read] }] }
   const server = createServer({ logic })
   server.initializeEntities()
   server.receiveFromClient('Set', [[6, 8]])
@@ -117,6 +117,7 @@ test('fromVariable reads whole variables, list elements at index 0, and struct f
     rules: [{
       id: 'copy',
       signalName: 'Copy',
+      entityType: 'PlayerSelf',
       actions: [
         { kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'CopyInt', value: { fromVariable: { entityType: 'Level', name: 'Scores', index: 1 } } },
         { kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'CopyList', value: { fromVariable: { entityType: 'Level', name: 'Scores' } } },
@@ -146,21 +147,21 @@ test('fromVariable reads whole variables, list elements at index 0, and struct f
 
   const mismatch = (targetName, source) => normalizeServerLogic({
     variables: variableDefs(),
-    rules: [{ signalName: 'Bad', actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: targetName, value: { fromVariable: source } }] }],
+    rules: [{ signalName: 'Bad', entityType: 'PlayerSelf', actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: targetName, value: { fromVariable: source } }] }],
   })
   assert.throws(() => mismatch('CopyInt', { entityType: 'Level', name: 'Scores' }), /fromVariable type mismatch/)
   assert.throws(() => mismatch('CopyConfig', { entityType: 'Level', name: 'Bag', index: 0 }), /fromVariable type mismatch/)
   assert.throws(() => normalizeServerLogic({
     variables: variableDefs(),
-    rules: [{ signalName: 'Bad', actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'CopyInt', value: { fromVariable: { entityType: 'Level', name: 'Config', index: 0 } } }] }],
+    rules: [{ signalName: 'Bad', entityType: 'PlayerSelf', actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'CopyInt', value: { fromVariable: { entityType: 'Level', name: 'Config', index: 0 } } }] }],
   }), /不是列表/)
   assert.throws(() => normalizeServerLogic({
     variables: variableDefs(),
-    rules: [{ signalName: 'Bad', actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'CopyInt', value: { fromVariable: { entityType: 'Level', name: 'Bag', field: 'Gold' } } }] }],
+    rules: [{ signalName: 'Bad', entityType: 'PlayerSelf', actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'CopyInt', value: { fromVariable: { entityType: 'Level', name: 'Bag', field: 'Gold' } } }] }],
   }), /需要先指定结构体列表下标/)
   assert.throws(() => normalizeServerLogic({
     variables: variableDefs(),
-    rules: [{ signalName: 'Bad', actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'CopyInt', value: { fromEvent: 'after' } }] }],
+    rules: [{ signalName: 'Bad', entityType: 'PlayerSelf', actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'CopyInt', value: { fromEvent: 'after' } }] }],
   }), /only available on customVariableChanged/)
   assert.throws(() => normalizeServerLogic({
     variables: variableDefs(),
@@ -188,6 +189,8 @@ test('makeStruct connects typed inputs, fills defaults and replaces only the sel
   assert.deepEqual(changes, ['Bag', 'Bag'])
   action.value.makeStruct.Note = action.value.makeStruct.Gold
   assert.throws(() => normalizeServerLogic(logic), /type mismatch/)
+  action.value.makeStruct = { Gold: { fromVariable: { entityType: 'PlayerSelf', name: 'Gold' } } }
+  assert.throws(() => normalizeServerLogic(logic), /makeStruct.Gold: Level signal has no PlayerSelf/)
   action.value.makeStruct = { Missing: 1 }
   assert.throws(() => normalizeServerLogic(logic), /找不到字段 Missing/)
 })
@@ -198,7 +201,7 @@ test('modifyStruct rejects over-budget save writes before committing the member'
       saveStructs: [{ name: 'Notes', fields: [{ name: 'Lines', type: 'StringList', maxLength: 10 }] }],
       saveTemplates: [{ index: 1, entries: [{ index: 1, struct: 'Notes', maxRows: 1 }] }],
     },
-    rules: [{ signalName: 'Fill', actions: [{ kind: 'modifyStruct', entityType: 'PlayerSelf', name: '1_chip_1', index: 0,
+    rules: [{ signalName: 'Fill', entityType: 'PlayerSelf', actions: [{ kind: 'modifyStruct', entityType: 'PlayerSelf', name: '1_chip_1', index: 0,
       field: 'Lines', value: Array(10).fill('x'.repeat(1000)) }] }],
   } })
   server.initializeEntities()
@@ -215,10 +218,11 @@ test('modifyStruct uses a 0-based list index, supports direct Struct rows, valid
         {
           id: 'modify',
           signalName: 'Modify',
+          entityType: 'Level',
           actions: [
             { kind: 'modifyStruct', entityType: 'Level', name: 'Bag', index: 0, field: 'Gold', value: 9 },
             { kind: 'modifyStruct', entityType: 'Level', name: 'Config', field: 'Threshold', value: { fromVariable: { entityType: 'Level', name: 'Total' } } },
-            { kind: 'sendClientScriptSignal', target: 'PlayerSelf', signalName: 'Modified', params: [{ fromVariable: { entityType: 'Level', name: 'Bag', index: 0, field: 'Gold' } }] },
+            { kind: 'sendClientScriptSignal', target: 'Player1', signalName: 'Modified', params: [{ fromVariable: { entityType: 'Level', name: 'Bag', index: 0, field: 'Gold' } }] },
           ],
         },
         {
@@ -352,11 +356,13 @@ test('save-entry variables fire change rules and can be modified by index 0 with
       {
         id: 'write',
         signalName: 'Write',
+        entityType: 'PlayerSelf',
         actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: '1_chip_1', row: 1, field: 'Gold', value: { fromSignalParam: 0 } }],
       },
       {
         id: 'write-silent',
         signalName: 'WriteSilent',
+        entityType: 'PlayerSelf',
         actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: '1_chip_1', row: 2, field: 'Gold', value: { fromSignalParam: 0 }, notify: false }],
       },
       {
@@ -372,6 +378,7 @@ test('save-entry variables fire change rules and can be modified by index 0 with
       {
         id: 'modify-save',
         signalName: 'ModifySave',
+        entityType: 'PlayerSelf',
         actions: [{ kind: 'modifyStruct', entityType: 'PlayerSelf', name: '1_chip_1', index: 0, field: 'Gold', value: 50 }],
       },
     ],
@@ -382,7 +389,7 @@ test('save-entry variables fire change rules and can be modified by index 0 with
   server.initializeEntities()
 
   const extra = { kind: 'setCustomVariable', entityType: 'Player1', name: '1_chip_2', value: [] }
-  const compile = action => normalizeServerLogic({ variables, rules: [{ signalName: 'Bad', actions: [action] }] })
+  const compile = action => normalizeServerLogic({ variables, rules: [{ signalName: 'Bad', entityType: 'PlayerSelf', actions: [action] }] })
   assert.throws(() => compile(extra), /1_chip_2/)
   assert.throws(() => compile({ ...extra, name: 'Mirror', value: { fromVariable: { entityType: 'PlayerSelf', name: '1_chip_2' } } }), /1_chip_2/)
   assert.throws(() => server.setVar('Player1', '1_chip_2', []), /1_chip_2/)

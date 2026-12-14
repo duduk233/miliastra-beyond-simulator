@@ -137,11 +137,10 @@ export class WebSession {
     return this.controller.exclusive(async () => {
       if (this.disposed || (reason === 'external-change' && expectedGeneration !== this.openGeneration)) return this.state()
       try {
-        await this.controller.play('stop')
-        this.playState = playSummary(this.playState, { running: false, logs: [] }, 'stop')
         // Stamp before reading: a concurrent disk write must trigger another reload.
         const stamp = fileStamp(this.workspace, requestedPath)
-        const value = this.controller.loadArchive(requestedPath)
+        const value = await this.controller.openArchive(requestedPath)
+        this.playState = playSummary(this.playState, { running: false, logs: [] }, 'stop')
         this.activePath = requestedPath
         this.activeStamp = stamp
         this.initialPath = ''

@@ -95,7 +95,7 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
   const option = (value, label) => e('option', { key: value, value }, label)
   function Entity({ value, label, onChange, choices, selfLabel }) {
     return e('select', { value, 'aria-label': label, onChange: event => onChange(event.target.value) },
-      !choices.includes(value) && value && e('option', { value, disabled: true }, `${entityLabel(value)} · ${t('未参局')}`),
+      !choices.includes(value) && value && value !== 'PlayerSelf' && e('option', { value, disabled: true }, `${entityLabel(value)} · ${t('未参局')}`),
       choices.map(id => option(id, id === 'PlayerSelf' && selfLabel ? selfLabel : entityLabel(id))))
   }
   function Literal({ value, label, onChange }) {
@@ -228,8 +228,8 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
   }
   function Graph({ rule, ruleIndex, active, vars, signalSchemas, playerCount, center, mirror, openCenter, openSignals, onChange }) {
     const schema = isSignal(rule) && signalSchemas.find(item => item.name === rule.signalName)
-    const levelOnly = !isSignal(rule) && rule.entityType === 'Level'
-    const selfLabel = isSignal(rule) && rule.entityType === 'Level' ? t('信号来源玩家') : undefined
+    const levelOnly = rule.entityType === 'Level'
+    const credential = center?.players?.[0]?.credential || ''
     const seats = PLAYER_SLOTS.slice(0, playerCount)
     const entities = ['PlayerSelf', 'Level', ...seats]
     const targets = ['PlayerSelf', 'AllPlayers', ...seats]
@@ -249,7 +249,7 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
       e('option', { key: def.name, value: def.name, disabled: !isActive(def) }, `${def.name} · ${variableType(def)}${isActive(def) ? '' : ` · ${t('未启用')}`}`))]
     function setEvent(event, entityType = rule.entityType) {
       const updated = rule.actions.map(action => {
-        const source = event !== 'signal' && entityType === 'Level' ? 'Level' : 'PlayerSelf'
+        const source = entityType === 'Level' ? 'Level' : 'PlayerSelf'
         const clean = value => {
           if (value?.makeStruct) return { makeStruct: Object.fromEntries(Object.entries(value.makeStruct).map(([key, input]) => [key, clean(input)])) }
           if ((event !== 'signal' && value?.fromSignalParam !== undefined) || (event !== 'customVariableChanged' && value?.fromEvent)) return 0
@@ -257,6 +257,8 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
           if (value?.fromVariable?.entityType === 'PlayerSelf' && source === 'Level') return { fromVariable: { ...value.fromVariable, entityType: 'Level' } }
           return value
         }
+        if (source === 'Level' && action.kind === 'sendNotification' && action.from === 'PlayerSelf') return { ...action, from: credential }
+        if (source === 'Level' && action.kind === 'requestNotifications' && action.to === 'PlayerSelf') return { ...action, to: credential }
         if (action.kind === 'sendClientScriptSignal') return event === 'entityCreated'
           ? { kind: 'setCustomVariable', entityType: source, name: '', value: 0 }
           : { ...action, target: source === 'Level' && action.target === 'PlayerSelf' ? 'AllPlayers' : action.target, params: action.params.map(clean) }
@@ -270,10 +272,10 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
       if (kind === 'requestMirrors') return { kind, eventName: '', mode: 'random', count: 1, min: 0, max: 0 }
       const template = center?.notificationTemplates?.[0]
       if (kind === 'sendNotification') {
-        return { kind, eventName: '', from: 'PlayerSelf', to: center?.players?.[0]?.credential || '', configId: template?.id ?? 0,
+        return { kind, eventName: '', from: levelOnly ? credential : 'PlayerSelf', to: credential, configId: template?.id ?? 0,
           content: contentForTemplate(template, vars) }
       }
-      if (kind === 'requestNotifications') return { kind, eventName: '', to: 'PlayerSelf', configId: template?.id ?? 0 }
+      if (kind === 'requestNotifications') return { kind, eventName: '', to: levelOnly ? credential : 'PlayerSelf', configId: template?.id ?? 0 }
       if (kind === 'modifyStruct') {
         const def = specs.find(row => isActive(row) && row.entityType === choices[0] && isStruct(row.type)) || specs.find(row => isActive(row) && isStruct(row.type) && choices.includes(row.entityType))
         return makeModification(def?.entityType || choices[0], def)
@@ -297,7 +299,7 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
       return e('div', { className: 'qxsim-query-chain' },
         e(NodeLabel, { title: t('获取自定义变量'), glyph: Variable }),
         e('div', { className: 'qxsim-logic-fields' },
-          e(Entity, { label: t('读取实体'), value: ref.entityType, choices, selfLabel, onChange: entityType => update({ entityType, name: available(entityType).find(isActive)?.name || '' }) }),
+          e(Entity, { label: t('读取实体'), value: ref.entityType, choices, onChange: entityType => update({ entityType, name: available(entityType).find(isActive)?.name || '' }) }),
           e('select', { value: ref.name, 'aria-label': t`${label}读取变量`, onChange: event => update({ entityType: ref.entityType, name: event.target.value }) }, variableOptions(available(ref.entityType)))),
         source?.type === 'Dict' && e(DictKey, { spec: source, value: ref.key, label: t('字典取值'), onChange: key => update(key === undefined
           ? { entityType: ref.entityType, name: ref.name } : { ...ref, key }) }),
@@ -407,7 +409,7 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
       return e('div', { className: 'qxsim-logic-fields' },
         modify && e('div', { className: 'wide qxsim-query-route' }, e(NodeLabel, { title: t('获取自定义变量'), glyph: Variable }),
           isList(spec?.type) && e(NodeLabel, { title: t('获取列表对应值'), glyph: ListOrdered })),
-        e(Field, { label: t('目标实体') }, e(Entity, { value: action.entityType, label: t('目标实体'), choices, selfLabel, onChange: et => pick(et, modify ? available(et).find(item => isActive(item) && isStruct(item.type))?.name || '' : action.name) })),
+        e(Field, { label: t('目标实体') }, e(Entity, { value: action.entityType, label: t('目标实体'), choices, onChange: et => pick(et, modify ? available(et).find(item => isActive(item) && isStruct(item.type))?.name || '' : action.name) })),
         e(Field, { label: t('变量名') }, modify ? e('select', { value: action.name, 'aria-label': t('目标结构体'), onChange: event => pick(action.entityType, event.target.value) }, variableOptions(allowed)) :
           e(React.Fragment, null, e('input', { type: 'text', list: listId, 'aria-label': t('变量名'), placeholder: 'Gold', value: action.name, onChange: event => pick(action.entityType, event.target.value) }),
             e('datalist', { id: listId }, allowed.filter(isActive).map(def => e('option', { key: def.name, value: def.name, label: variableType(def) }))))),
@@ -444,7 +446,7 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
         update({ signalName, params })
       }
       return e('div', { className: 'qxsim-logic-fields' },
-        e(Field, { label: t('发送目标') }, e(Entity, { choices: levelOnly ? targets.slice(1) : targets, selfLabel, label: t('发送目标'), value: action.target, onChange: target => update({ target }) })),
+        e(Field, { label: t('发送目标') }, e(Entity, { choices: levelOnly ? targets.slice(1) : targets, label: t('发送目标'), value: action.target, onChange: target => update({ target }) })),
         e(SignalField, { name: action.signalName, schemas: signalSchemas, openSignals, onSelect: select }),
         action.params.map((value, n) => e('div', { key: n, className: 'wide qxsim-param-row' },
           valuePort(value, next => update({ params: action.params.with(n, next) }), output?.params[n] ? paramLabel(output.params[n]) : t`参数 ${n}`, output?.params[n]),
@@ -460,7 +462,7 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
         e('div', { className: 'qxsim-node-body' },
           e(Field, { label: t('触发事件') }, e('select', { value: rule.event, 'aria-label': t`规则 ${ruleIndex + 1} 触发事件`, onChange: event => setEvent(event.target.value) }, Object.keys(eventLabels).map(key => option(key, t(eventLabels[key]))))),
           e(Field, { label: t('挂载实体') }, e(Entity, { value: rule.entityType, choices: entities, selfLabel: t('玩家实体'), label: t`规则 ${ruleIndex + 1} 挂载实体`,
-            onChange: entityType => isSignal(rule) ? change({ entityType }) : setEvent(rule.event, entityType) })),
+            onChange: entityType => setEvent(rule.event, entityType) })),
           isSignal(rule) && e(SignalField, { name: rule.signalName, schemas: signalSchemas, listen: true, openSignals, onSelect: signalName => change({ signalName }) }),
           isChange(rule) && e(Field, { label: t('变量名') }, e('select', { value: rule.name, 'aria-label': t('监听变量'), onChange: event => change({ name: event.target.value }) }, variableOptions(matching))),
           isCallback(rule) && e(Center.EventName, { value: rule.eventName,
@@ -478,8 +480,8 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
         const update = patch => replace(i, { ...action, ...patch })
         const body = action.kind === 'sendClientScriptSignal' ? sendAction(action, i)
           : action.kind === 'requestMirrors' ? e(Center.RequestMirrors, { action, onChange: update, center, openCenter })
-            : action.kind === 'sendNotification' ? e(Center.SendNotification, { action, onChange: update, center, openCenter, vars, DefaultInput })
-              : action.kind === 'requestNotifications' ? e(Center.RequestNotifications, { action, onChange: update, center, openCenter })
+            : action.kind === 'sendNotification' ? e(Center.SendNotification, { action, onChange: update, center, openCenter, vars, DefaultInput, allowSelf: !levelOnly })
+              : action.kind === 'requestNotifications' ? e(Center.RequestNotifications, { action, onChange: update, center, openCenter, allowSelf: !levelOnly })
                 : variableAction(action, i)
         return e('div', { className: 'qxsim-logic-action', key: i },
           e('div', { className: 'qxsim-node-bar' }, icon(Zap), e('select', { value: action.kind, 'aria-label': t`规则 ${ruleIndex + 1} 动作 ${i + 1} 类型`, onChange: event => replace(i, newAction(event.target.value)) }, kinds.map(kind => option(kind, t(actions[kind])))),

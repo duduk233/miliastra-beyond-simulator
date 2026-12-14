@@ -117,7 +117,7 @@ export const SCRIPT_SYNC_CSS = `
 export function createScriptSyncPanel(React) {
   const e = React.createElement
   const { icon } = createTools(React)
-  return function ScriptSyncPanel({ snap, defaultPath, request, patch, prepare, refresh, onStatus, forceOpen = false }) {
+  return function ScriptSyncPanel({ snap, defaultPath, request, patch, prepare, refresh, onStatus, onDraft, forceOpen = false }) {
     const empty = { version: 1, workspaceDir: '', clientImportRoot: '', clientSubdir: '' }
     const fallbackPath = defaultPath || snap.storage?.path || ''
     const [config, setConfig] = React.useState(snap.scriptSync || empty)
@@ -161,6 +161,10 @@ export function createScriptSyncPanel(React) {
       setSelected(next.rows.filter(row => !row.error && row.status !== '未变化').map(row => row.id))
     }
     const configDirty = JSON.stringify(config) !== JSON.stringify(snap.scriptSync || empty)
+    React.useLayoutEffect(() => {
+      onDraft(configDirty || archivePath !== fallbackPath)
+      return () => onDraft(false)
+    }, [onDraft, configDirty, archivePath, fallbackPath])
     const bound = Boolean(snap.scriptSync)
     const unchanged = plan?.rows.length > 0 && plan.rows.every(row => row.status === '未变化')
     const syncStatus = busy || error || configDirty || !bound || archivePath !== snap.storage?.path ? ''

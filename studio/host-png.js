@@ -2,7 +2,7 @@ import { createRequire } from 'node:module'
 import { EDITOR_CHECKER } from './constants.js'
 import { clipImageFill, imageFillClip } from './play/image-fill.js'
 import { imageMaskSpec, createMaskSampler, groupMaskedPaint, isHardRectMask } from './play/image-mask.js'
-import { applyMatrix, invertMatrix, multiplyMatrix } from './ui/layout.js'
+import { applyMatrix, depthPolygon, invertMatrix, multiplyMatrix } from './ui/layout.js'
 import { tintedImage } from './assets/raster.js'
 import { rasterizeSlices, resolveImageType } from './assets/image-stretch.js'
 import { imageAssetKey } from './assets/catalog.js'
@@ -228,6 +228,16 @@ function drawPrimitive(ctx, item, width, height, assets) {
   ctx.fillRect(-width / 2, -height / 2, width, height)
 }
 
+function clipDepth(ctx, width, height, plane) {
+  // Only the cut should intersect the artwork. A coincident second edge
+  // multiplies antialias coverage and dims even the uncut end of the ruler.
+  const polygon = depthPolygon(width * 2, height * 2, plane)
+  ctx.beginPath()
+  polygon.forEach(({ x, y }, i) => i ? ctx.lineTo(x, -y) : ctx.moveTo(x, -y))
+  ctx.closePath()
+  ctx.clip()
+}
+
 function drawPaintItem(ctx, item, canvasHeight, assets) {
   if (item.clipPolygons?.some(polygon => polygon.length < 3)) return
   const width = Math.max(0, finite(item.sourceWidth, finite(item.width)))
@@ -240,6 +250,7 @@ function drawPaintItem(ctx, item, canvasHeight, assets) {
     ctx.clip()
   }
   applyItemTransform(ctx, item, canvasHeight)
+  if (item.depthClip) clipDepth(ctx, width, height, item.depthClip)
   if (item.kind === 'textbox' || item.kind === 'textwindow') drawTextItem(ctx, item, width, height)
   else if (item.kind === 'keyhint') {
     ctx.translate(0, -height / 2)
@@ -469,6 +480,7 @@ function drawEditorItem(ctx, item, canvasHeight, assets) {
   if (box.width <= 0 || box.height <= 0) return
   ctx.save()
   applyItemTransform(ctx, box, canvasHeight)
+  if (item.depthClip) clipDepth(ctx, box.width, box.height, item.depthClip)
   const x = -box.width / 2
   const y = -box.height / 2
   if (item.kind === 'image') {

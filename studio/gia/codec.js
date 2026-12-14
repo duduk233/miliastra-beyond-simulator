@@ -117,6 +117,7 @@ message FooterSlot { int32 field505 = 505; }
 
 const { root: protobufRoot } = protobuf.parse(GIA_PROTO, { keepCase: false })
 const RootType = protobufRoot.lookupType('Root')
+const WrapperGuid = protobufRoot.lookupType('WrapperGuid')
 const UIEffectConfig = protobufRoot.lookupType('UIEffectConfig')
 const HEADER_BYTES = 20
 const TAIL_BYTES = 4
@@ -287,6 +288,8 @@ function commonData(node, guid, isGroup) {
   ]
 }
 
+const isDecimalTemplateIndex = value => /^\d+$/u.test(String(value).trim())
+
 function typeData(node, guid, guidById, warnings) {
   const ref = (field501, field502, outerKey, detailsKey, value) => ({
     [outerKey]: '', field501, field502,
@@ -432,9 +435,19 @@ function typeData(node, guid, guidById, warnings) {
   }
   if (node.kind === 'reference') {
     const opaque = raw.templateRefSlotBase64
-    if (opaque || raw.templateRefOuterBase64) warnings.push(`${node.name}: 模板引用的非空二进制配置尚未解析，已原样保留；不会自动展开被引用模板。`)
-    const slot = ref(66, 89, 'empty76', 'templateRefSlot', opaque
-      ? Buffer.from(opaque, 'base64') : Buffer.from(raw.templateRefSlot ?? '', 'utf8'))
+    const value = raw.templateRefSlot || node.referencedPrefabId || ''
+    let bytes
+    if (opaque || raw.templateRefOuterBase64) {
+      warnings.push(`${node.name}: 模板引用的非空二进制配置尚未解析，已原样保留；不会自动展开被引用模板。`)
+      bytes = opaque ? Buffer.from(opaque, 'base64') : Buffer.from(String(value), 'utf8')
+    } else if (isDecimalTemplateIndex(value)) {
+      if (isValidGuid(value)) bytes = WrapperGuid.encode({ value: Number(value) }).finish()
+      else {
+        warnings.push(`${node.name} 的模板索引 ${value} 超出有效范围。GIA 已留空，请校准模板索引。`)
+        bytes = Buffer.alloc(0)
+      }
+    } else bytes = Buffer.from(String(value), 'utf8')
+    const slot = ref(66, 89, 'empty76', 'templateRefSlot', bytes)
     slot.empty76 = Buffer.from(raw.templateRefOuterBase64 || '', 'base64')
     return [generic, slot, footer]
   }
@@ -474,7 +487,7 @@ function typeData(node, guid, guidById, warnings) {
 }
 
 function infoIndex(node, isGroup) {
-  if (isGroup) return 1
+  if (isGroup) return isValidAssetIndex(node.giaInfoIndex) ? node.giaInfoIndex : 1
   if (!isValidAssetIndex(node.giaInfoIndex)) throw new Error(`${node.name}: 缺少合法的客户端资产编号`)
   return node.giaInfoIndex
 }
@@ -944,14 +957,38 @@ function encodeAnimationConfig(node) {
   return UIEffectConfig.encode(config).finish()
 }
 
-function templateReferenceFields(unit) {
-  const entry = unit.ui?.content?.data?.find(row => (row.field501 === 66 && row.field502 === 89)
+// 7.2.0: Details.77 contains just field 501 with the template GUID. Only
+// promote exact matches so editing cannot drop extensions or unknown bytes.
+function nativeTemplateGuid(bytes) {
+  if (bytes.length !== 7) return ''
+  try {
+    const { value } = WrapperGuid.decode(bytes)
+    if (isValidGuid(value) && bytes.equals(WrapperGuid.encode({ value }).finish())) return String(value)
+  } catch { /* Malformed or unknown payloads stay opaque. */ }
+  return ''
+}
+
+export function restoreStoredTemplateReference(node) {
+  const raw = node.giaRaw
+  if (node.kind !== 'reference' || !raw?.templateRefSlotBase64 || raw.templateRefOuterBase64) return
+  const target = nativeTemplateGuid(Buffer.from(raw.templateRefSlotBase64, 'base64'))
+  if (!target) return
+  node.referencedPrefabId = raw.templateRefSlot = target
+  delete raw.templateRefSlotBase64
+}
+
+function templateReferenceEntry(unit) {
+  return unit.ui?.content?.data?.find(row => (row.field501 === 66 && row.field502 === 89)
     || Object.hasOwn(row.details || {}, 'templateRefSlot'))
+}
+
+function templateReferenceFields(unit) {
+  const entry = templateReferenceEntry(unit)
   const bytes = Buffer.from(entry?.details?.templateRefSlot || [])
+  const target = !entry?.empty76?.length && nativeTemplateGuid(bytes)
+  if (target) return { referencedPrefabId: target, raw: { templateRefSlot: target } }
   const text = bytes.toString('utf8')
-  // Only empty/legacy plain-text slots have an established simulator meaning.
-  // A non-empty native reference may be a nested message: preserve its bytes,
-  // not a guessed GUID or a lossy replacement-character string.
+  // Keep legacy text readable, including saves produced by the old ASCII encoder.
   const isText = Buffer.from(text, 'utf8').equals(bytes) && !/[\u0000-\u001f\u007f-\u009f]/u.test(text)
   return {
     referencedPrefabId: isText ? text : '',
@@ -1252,6 +1289,7 @@ export function importGia(input) {
     if (!clientRoot) throw new Error('GIA 未找到客户端根控件')
     const server = createNode('server-container', {
       id: 'sc1', guid: graphGroup?.id?.id || 0, name: graphGroup?.name || '客户端控件容器',
+      giaInfoIndex: graphGroup?.ui?.content?.info?.find(entry => entry.field501 === 2 && entry.field502 === 6)?.index?.value,
       giaRelatedGuids: (graphGroup?.ui?.content?.info || [])
         .find((entry) => entry.field501 === 4 && entry.field502 === 4)?.related?.value || [],
     })
@@ -1340,6 +1378,14 @@ export function inspectGia(input) {
   }
 }
 
+function validateTemplateReference(unit, prefix, errors) {
+  const entry = templateReferenceEntry(unit)
+  const text = Buffer.from(entry?.details?.templateRefSlot || []).toString('utf8')
+  if (!entry?.empty76?.length && isDecimalTemplateIndex(text)) {
+    errors.push(`${prefix} 的 Details.77 含十进制文本索引 ${text}，请用新版模拟器重新导出。`)
+  }
+}
+
 export function validateGiaCompatibility(input) {
   const payload = decodeEnvelope(input)
   const decoded = RootType.toObject(RootType.decode(payload), {
@@ -1403,6 +1449,7 @@ export function validateGiaCompatibility(input) {
     if (!isTemplate && relatedInfo) errors.push(`${prefix}: 附件控件不应写 Info.related`)
 
     const expectedSchema = CLIENT_DATA_SCHEMA[kind]
+    if (kind === 'reference') validateTemplateReference(unit, prefix, errors)
     const data = content.data || []
     const signatures = data.map((entry) => `${entry.field501}/${entry.field502}`)
     const expectedSignatures = expectedSchema?.map(([signature]) => signature) || []
@@ -1531,8 +1578,8 @@ export function validateServerGiaCompatibility(input) {
   if (groupInfos.find((entry) => entry.field501 === 1 && entry.field502 === 5)?.guid?.value !== groupGuid) {
     errors.push(`${groupPrefix}: Info.self GUID 缺失或不一致`)
   }
-  if (groupInfos.find((entry) => entry.field501 === 2 && entry.field502 === 6)?.index?.value !== 1) {
-    errors.push(`${groupPrefix}: Info.index 必须为 1`)
+  if (!isValidAssetIndex(groupInfos.find((entry) => entry.field501 === 2 && entry.field502 === 6)?.index?.value)) {
+    errors.push(`${groupPrefix}: Info.index 必须是正整数`)
   }
   const groupRelatedInfo = groupInfos.find((entry) => entry.field501 === 4 && entry.field502 === 4)
   if (!groupRelatedInfo) errors.push(`${groupPrefix}: 缺少显式 Info.related 记录`)
@@ -1542,6 +1589,7 @@ export function validateServerGiaCompatibility(input) {
   const validateData = (unit, kind, schema, isGroup = false) => {
     const guid = unit.id?.id || 0
     const prefix = `${unit.name || '<unnamed>'}(${guid})`
+    if (kind === 'reference') validateTemplateReference(unit, prefix, errors)
     const data = unit.ui.content.data || []
     const signatures = data.map((entry) => `${entry.field501}/${entry.field502}`)
     const expectedSignatures = schema.map(([signature]) => signature)

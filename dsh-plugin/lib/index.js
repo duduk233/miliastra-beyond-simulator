@@ -57,11 +57,10 @@ export class SimulatorController extends SharedSimulatorController {
     return super.exportData(format, assetType, options)
   }
 
-  importData(format, data, filename) {
+  commitImport(prepared) {
     this.touch()
-    const result = super.importData(format, data, filename)
-    this.quickStart = null
-    return { ...result, snapshot: this.get() }
+    if (!this.archivePath || prepared.path !== this.archivePath) this.quickStart = null
+    return super.commitImport(prepared)
   }
 
   listArchives() {
@@ -69,12 +68,11 @@ export class SimulatorController extends SharedSimulatorController {
     return listWorkspaceArchives(this.studio.get().workspace?.path || '')
   }
 
-  loadArchive(path) {
+  prepareArchive(path) {
     this.touch()
     const workspace = this.studio.get().workspace?.path || ''
     const abs = resolveWorkspaceArchive(workspace, path)
-    const result = super.loadArchive(relative(realpathSync(workspace), abs))
-    return { ...result, snapshot: this.get() }
+    return super.prepareArchive(relative(realpathSync(workspace), abs))
   }
 
   async play(action, rawArgs = {}, signal) {
@@ -524,23 +522,24 @@ function registerApi(ctx, registry, checkUpdates) {
         let value
         if (action === 'updates') value = await checkUpdates()
         else if (action === 'asset-catalogs') value = await controller.resolveCatalogs(body)
-        else if (action === 'get') value = controller.get()
-        else if (action === 'patch') value = controller.patch(body.op)
-        else if (action === 'export-list') value = controller.exportAction('list', body)
-        else if (action === 'export-preview') value = controller.exportAction('preview', body)
-        else if (action === 'export') value = controller.exportData(body.format, body.assetType, body)
-        else if (action === 'import') value = controller.importData(body.format, body.data, body.filename)
-        else if (action === 'archives') value = controller.listArchives()
-        else if (action === 'load-archive') value = controller.loadArchive(body.path)
-        else if (action === 'save') value = controller.saveArchiveChecked(body.path, body.expectedRevision)
-        else if (action === 'script-sync') value = controller.scriptSyncAction(body.action, body.args || {})
-        else if (action === 'script-sync-apply') value = controller.scriptSync.apply(body)
         else if (action === 'image-refresh') {
           await controller.imageAssets.refresh(body.imageId, { imageSource: body.imageSource })
           value = { imageId: body.imageId, imageSource: body.imageSource || 'StaticReference', refreshed: true }
-        }
-        else if (action === 'play') value = await controller.play(body.action, body.args || {}, abort.signal)
-        else throw new Error('unknown API action')
+        } else value = await controller.exclusive(() => {
+          if (action === 'get') return controller.get()
+          if (action === 'patch') return controller.patch(body.op)
+          if (action === 'export-list') return controller.exportAction('list', body)
+          if (action === 'export-preview') return controller.exportAction('preview', body)
+          if (action === 'export') return controller.exportData(body.format, body.assetType, body)
+          if (action === 'import') return controller.importData(body.format, body.data, body.filename)
+          if (action === 'archives') return controller.listArchives()
+          if (action === 'load-archive') return controller.openArchive(body.path, body)
+          if (action === 'save') return controller.saveArchiveChecked(body.path, body.expectedRevision)
+          if (action === 'script-sync') return controller.scriptSyncAction(body.action, body.args || {})
+          if (action === 'script-sync-apply') return controller.scriptSync.apply(body)
+          if (action === 'play') return controller.play(body.action, body.args || {}, abort.signal)
+          throw new Error('unknown API action')
+        })
         sendJson(response, 200, { ok: true, value, error: null })
       } catch (error) {
         sendJson(response, 400, { ok: false, value: null, error: error?.message || String(error) })

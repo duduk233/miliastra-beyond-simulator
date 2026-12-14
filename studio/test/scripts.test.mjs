@@ -11,7 +11,7 @@ test('full saves keep both UI assets, scripts and server logic independent acros
     source.patch({ op: 'set', id: 'n2', key: 'text', value: assetType })
     source.patch({ op: 'addScript', path: `${assetType}.lua`, source: `print("${assetType}")`, controlId: 'n1', controlAsset: assetType })
   }
-  source.patch({ op: 'setServerLogic', logic: { rules: [{ signalName: 'EarnGold',
+  source.patch({ op: 'setServerLogic', logic: { rules: [{ entityType: 'PlayerSelf', signalName: 'EarnGold',
     actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Gold', value: { fromSignalParam: 0 } }],
   }] } })
   const exported = source.exportData('save'), target = createStudio()

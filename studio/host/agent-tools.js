@@ -45,8 +45,8 @@ export async function runProjectTool(controller, name, input, signal, host) {
       if (replaceSession && controller.storageStatus().dirty) {
         throw new Error('当前工程有未保存的修改，请先保存工程再打开其他存档。')
       }
+      if (path) return replaceSession ? controller.openArchive(path) : controller.loadArchive(path)
       if (replaceSession) await controller.play('stop')
-      if (path) return controller.loadArchive(path)
       const empty = createStudio().exportData('save')
       return controller.importData('archive', empty.data, empty.filename)
     }

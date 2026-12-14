@@ -56,8 +56,8 @@ async function gold(controller, seat = 'Player1') {
   return (await controller.play('serverGet', { entityType: seat, name: '1_chip_1' })).value
 }
 
-// The first complete `logic` example in server/README.md: two player seats,
-// maxRows 2, a list field, and a signal rule that writes one row's Gold.
+// Adapted from the first complete `logic` example in server/README.md: two player
+// seats, maxRows 2, a list field, and a Player1 signal rule that writes one row's Gold.
 const README_LOGIC = {
   variables: {
     version: 1,
@@ -82,6 +82,7 @@ const README_LOGIC = {
     }],
   },
   rules: [{
+    entityType: 'Player1',
     signalName: 'SetGold',
     actions: [{
       kind: 'setCustomVariable', entityType: 'PlayerSelf', name: '1_chip_1',

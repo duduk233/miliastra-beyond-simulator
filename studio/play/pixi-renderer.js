@@ -3,7 +3,7 @@ import { imageFillClip } from './image-fill.js'
 import { imageMaskSpec, isHardRectMask, paintMaskCanvas, maskedPaintScene } from './image-mask.js'
 import { maskRasterSize } from './image-mask-raster.js'
 import { scrollBarGeometry, visibleTextLines, intersectClipPolygons, rectClipPolygon } from './scroll-geometry.js'
-import { applyMatrix, hasPlaneArea, identityMatrix, invertMatrix } from '../ui/layout.js'
+import { applyMatrix, depthPolygon, hasPlaneArea, identityMatrix, invertMatrix } from '../ui/layout.js'
 import { loadBrowserImageAsset, subscribeImageRefresh } from '../assets/browser.js'
 import { sliceRegions, resolveImageType } from '../assets/image-stretch.js'
 import { imageAssetKey, imageSourceName } from '../assets/catalog.js'
@@ -25,6 +25,29 @@ import 'pixi.js/unsafe-eval'
 // have already been composed in 3D; the tree still owns z-order and clipping.
 const PAINT_KINDS = new Set(['image', 'textbox', 'textwindow', 'button', 'grid', 'keyhint'])
 const IDENTITY = identityMatrix()
+
+function depthPath(width, height, plane) {
+  return depthPolygon(width, height, plane).flatMap(p => [p.x, -p.y])
+}
+
+// A depth cut is local to this visual. Clipping the outer container would
+// incorrectly remove descendants that turn back through the near plane.
+function updateDepthClip(visual, plane, width, height) {
+  const key = plane ? [width, height, ...plane].join(',') : ''
+  if (visual.__depthKey === key) return
+  visual.__depthKey = key
+  const polygon = plane && depthPath(width, height, plane)
+  visual.visible = !polygon || polygon.length >= 6
+  if (!polygon || !visual.visible) {
+    visual.mask = null
+    visual.__depthMask?.destroy({ context: true })
+    visual.__depthMask = null
+    return
+  }
+  const mask = visual.__depthMask ||= visual.addChild(new Graphics())
+  mask.clear().poly(polygon).fill(0xffffff)
+  visual.mask = mask
+}
 
 function argb(value, fallback = 0xffffffff) {
   const raw = Number(value == null ? fallback : value) >>> 0
@@ -514,6 +537,7 @@ export class PixiPlayRenderer {
     if (root.__visual) {
       if (projected || root.__projected) this.setPlaneMatrix(root.__visual, projected || IDENTITY, true, pressedScale)
       else root.__visual.scale.set(pressedScale)
+      if (item.depthClip || root.__visual.__depthKey) updateDepthClip(root.__visual, item.depthClip, width, height)
     }
     const circle = root.__visual?.__circle
     if (circle) {
@@ -552,7 +576,9 @@ export class PixiPlayRenderer {
     // translation/rotation alone must not invalidate its raster cache.
     if (spec) spec.matrix = IDENTITY
     const hard = spec !== null && isHardRectMask(spec)
-    const empty = !(width > 0 && height > 0) || (projected != null && !hasPlaneArea(projected)) || (hard && spec.reverseMaskArea)
+    const polygon = hard && spec.depthClip && depthPath(width, height, spec.depthClip)
+    const empty = !(width > 0 && height > 0) || (projected != null && !hasPlaneArea(projected))
+      || (hard && (spec.reverseMaskArea || polygon?.length === 0))
     const key = spec ? JSON.stringify([spec, empty]) : ''
     if (root.__maskKey === key) {
       const mask = root.__imageMask
@@ -594,7 +620,8 @@ export class PixiPlayRenderer {
       paintMaskCanvas(canvas, spec, asset, (w, h) => DOMAdapter.get().createCanvas(w, h))
       clip = new Sprite({ texture: new Texture({ source: new CanvasSource({ resource: canvas }) }), anchor: 0.5 })
     } else {
-      clip = new Graphics().rect(-width / 2, -height / 2, width, height).fill(0xffffff)
+      const shape = new Graphics()
+      clip = (polygon ? shape.poly(polygon) : shape.rect(-width / 2, -height / 2, width, height)).fill(0xffffff)
     }
     clip.eventMode = 'none'
     this.positionImageMask(clip, projected || IDENTITY, width, height)

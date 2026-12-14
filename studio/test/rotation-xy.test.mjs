@@ -224,3 +224,89 @@ test('editor projects an off-center child pivot through parent Z scale without c
   assert.equal(hitTest([box], 800, 630), 'face')
   assert.equal(hitTest([box], 800, 420), null)
 })
+
+test('TILE-DIE ruler clips only on the near side in editor, flat paint and scene deltas', async t => {
+  const { parent, session, scene, lua } = imageTiltFixture(t)
+  const bar = parent.GetChild('Face')
+  bar.SetSizeDelta(18, 240)
+  const editorBar = createNode('image', { id: 'bar', imageId: 100001, imageColor: 0xff37cbe7 })
+  const editorRoot = createNode('container', { children: [editorBar] })
+  const tr = editorBar.transformByPlatform.KEYBOARD
+  tr.size = { x: 18, y: 240 }
+  const ctx = createCanvas(240, 160).getContext('2d')
+  const pixels = async (png, cx, cy) => {
+    ctx.clearRect(0, 0, 240, 160)
+    ctx.drawImage(await loadImage(png.data), 120 - cx, 80 - cy)
+    return [-70, -54, -48, 0, 48, 54, 70].map(dy => {
+      const [r, g, b] = ctx.getImageData(120, 80 + dy, 1, 1).data
+      return r === 55 && g === 203 && b === 231
+    })
+  }
+  let previous = scene()
+  const nodes = new Map(previous.nodes.map(n => [n.id, n]))
+  let farEndAlpha
+  for (const [angle, scale, expected] of [
+    [51, 1, [true, true, true, true, true, false, false]],
+    [-51, 1, [false, false, true, true, true, true, true]],
+    [-51, .1, Array(7).fill(true)],
+    [51, .1, Array(7).fill(true)],
+    [51, 1, [true, true, true, true, true, false, false]],
+  ]) {
+    bar.SetLocalRotation(angle, 0, 0)
+    lua('SetDepth', scale)
+    previous = scene(previous.revision)
+    for (const n of previous.changed) nodes.set(n.id, n)
+    const opts = { background: 'transparent' }
+    const png = renderScenePng({ nodes: [...nodes.values()] }, 240, 160, opts)
+    assert.deepEqual(await pixels(png, 120, 80), expected, `scene ${angle}, ${scale}`)
+    // At 75.52 units the outer pixel is only partially covered. Clipping the
+    // opposite end must not antialias this edge a second time.
+    const alpha = ctx.getImageData(120, angle > 0 ? 4 : 155, 1, 1).data[3]
+    farEndAlpha ??= alpha
+    assert.ok(alpha > 0 && alpha < 255 && Math.abs(alpha - farEndAlpha) <= 1)
+    assert.deepEqual(await pixels(renderPaintPng(paintList(session), 240, 160, opts), 120, 80), expected)
+    tr.rotation.x = angle
+    editorRoot.transformByPlatform.KEYBOARD.scale.z = scale
+    const { canvas, boxes } = layoutTree(editorRoot, 'pc-16-9')
+    assert.equal(boxes.bar.height, 240)
+    assert.deepEqual(await pixels(renderEditorPng({ canvas, boxes: [boxes.bar] }), 800, 450), expected)
+  }
+})
+
+test('a hidden plane does not cull a child that turns back unless the parent is a mask', async t => {
+  const { parent, scene } = imageTiltFixture(t)
+  parent.SetLocalRotation(51, 0, 0)
+  const face = parent.GetChild('Face')
+  face.SetAnchoredPosition(0, -100)
+  face.SetSizeDelta(20, 20)
+  const child = face.GetChild('Left')
+  child.SetAnchoredPosition(0, 100)
+  const ctx = createCanvas(240, 160).getContext('2d')
+  for (const masked of [false, true]) {
+    face.enableMask = masked
+    face.markPlayDirty()
+    ctx.clearRect(0, 0, 240, 160)
+    ctx.drawImage(await loadImage(renderScenePng(scene(), 240, 160, { background: 'transparent' }).data), 0, 0)
+    assert.equal(ctx.getImageData(120, 143, 1, 1).data[3], 0)
+    assert.equal(ctx.getImageData(120, 80, 1, 1).data[3], masked ? 0 : 255)
+  }
+})
+
+test('combined parent Y and child X cut a diagonal even with an off-centre pivot', async t => {
+  const { parent, session, scene } = imageTiltFixture(t)
+  const face = parent.GetChild('Face')
+  parent.SetLocalRotation(0, 45, 0)
+  face.SetSizeDelta(240, 160)
+  face.SetPivot(.25, .5)
+  face.SetLocalRotation(45, 0, 0)
+  // At dx=45,dy=-25 from the pivot the surface is ~80 units towards
+  // the camera. At either offset alone it is within the near plane.
+  const options = { background: 'transparent' }
+  const ctx = createCanvas(240, 160).getContext('2d')
+  for (const png of [renderScenePng(scene(), 240, 160, options), renderPaintPng(paintList(session), 240, 160, options)]) {
+    ctx.clearRect(0, 0, 240, 160)
+    ctx.drawImage(await loadImage(png.data), 0, 0)
+    const alpha = (x, y) => ctx.getImageData(x, y, 1, 1).data[3]
+    assert.deepEqual([alpha(165, 105), alpha(165, 80), alpha(120, 105), alpha(120, 38)], [0, 255, 255, 255])
+  }
+})

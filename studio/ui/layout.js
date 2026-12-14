@@ -207,8 +207,9 @@ function rectPose(box, transform, centered, parentBox, forceSpatial) {
   const matrix = { a: clean(a), b: clean(b), c: clean(c), d: clean(d), tx: x, ty: y }
   matrix.tx += matrix.a * dx + matrix.c * dy
   matrix.ty += matrix.b * dx + matrix.d * dy
-  if (!forceSpatial && !(centered && (rx || ry))) return { matrix, spatial: null }
   const scaleZ = num(scale?.z, 1)
+  // A flat parent can still pull a tilted child back from the near plane.
+  if (!forceSpatial && !(centered && (rx || ry || scaleZ !== 1))) return { matrix, spatial: null }
   const zx = (-sy * cos + cy * sx * sin) * scaleX
   const zy = (sy * sin + cy * sx * cos) * scaleY
   const spatial = [
@@ -234,6 +235,40 @@ function multiplySpatial(outer, inner) {
 /** Orthographic projection of the input plane z=0. */
 export function projectRectSpace(spatial) {
   return { a: clean(spatial[0]), b: clean(spatial[4]), c: clean(spatial[1]), d: clean(spatial[5]), tx: clean(spatial[3]), ty: clean(spatial[7]) }
+}
+
+// TILE-DIE 01 (PC): the +/-51 degree ruler ends ~51 units from the centre
+// on the camera side. 51 * tan(51°) ~= 63. This is a preview estimate.
+const NEAR_DEPTH = 63
+
+// Signed distance in centred, Y-up face coordinates. Scene poses already use
+// this origin, while the editor and flat paint matrices use layout coordinates.
+export function depthClip(space, box, centered = false) {
+  if (!space) return null
+  const x = space[8], y = space[9]
+  const d = NEAR_DEPTH + space[11] + (centered ? 0 : x * box.centerX + y * box.centerY)
+  if (d >= (Math.abs(x * box.width) + Math.abs(y * box.height)) / 2) return null
+  return [x, y, d]
+}
+
+// Clip the original quad, leaving all texture, fill and border coordinates intact.
+export function depthPolygon(width, height, [a, b, d]) {
+  const w = width / 2, h = height / 2
+  if (d + Math.abs(a * w) + Math.abs(b * h) <= 0) return []
+  const out = []
+  let px = -w, py = h, previous = a * px + b * py + d
+  for (const [x, y] of [[-w, -h], [w, -h], [w, h], [-w, h]]) {
+    const current = a * x + b * y + d
+    if (previous * current < 0) {
+      const t = previous / (previous - current)
+      out.push({ x: px + (x - px) * t, y: py + (y - py) * t })
+    }
+    if (current >= 0) out.push({ x, y })
+    px = x
+    py = y
+    previous = current
+  }
+  return out
 }
 
 export function localRectMatrix(box, transform) {

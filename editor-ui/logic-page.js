@@ -167,7 +167,10 @@ export function createLogicPage(React) {
         return
       } else {
         const rule = newRule(event)
-        if (event === 'signal') rule.entityType = current?.entityType || 'Level'
+        if (event === 'signal') {
+          rule.entityType = current?.entityType || 'Level'
+          if (rule.entityType === 'Level') rule.actions[0].entityType = 'Level'
+        }
         if (event === 'customVariableChanged') {
           const def = vars.defs.find(item => item.entityType === 'PlayerSelf') || playerSaveDefs(vars)[0] || mirror || vars.defs[0]
           if (def) { rule.entityType = def.entityType; rule.name = def.name; rule.actions[0].entityType = def.entityType }

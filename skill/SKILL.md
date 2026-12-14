@@ -159,7 +159,7 @@ qxqy_studio_play { "action": "serverSend", "args": { "target": "PlayerSelf", "na
 
 要拼装并替换首行，可用 `{"kind":"setCustomVariable","entityType":"PlayerSelf","name":"1_chip_1","index":0,"value":{"makeStruct":{"Gold":{"fromSignalParam":0}}}}`，未接入的成员使用结构体默认值。列表序号和信号参数序号从 0 开始，Lua 列表从 1 开始。
 
-信号规则按信号名监听，顺序执行设置变量和向玩家发客户端脚本信号：
+以下示例把监听挂在玩家 1 上，任意客户端发送 `EarnGold` 都只修改玩家 1 的金币并通知玩家 1。
 
 ```json
 {
@@ -168,6 +168,7 @@ qxqy_studio_play { "action": "serverSend", "args": { "target": "PlayerSelf", "na
   "changes": {
     "rules": [{
       "id": "earn-gold",
+      "entityType": "Player1",
       "signalName": "EarnGold",
       "actions": [
         { "kind": "setCustomVariable", "entityType": "PlayerSelf", "name": "Gold", "value": { "fromSignalParam": 0 } },
@@ -179,7 +180,7 @@ qxqy_studio_play { "action": "serverSend", "args": { "target": "PlayerSelf", "na
 }
 ```
 
-`{ "fromSignalParam": 0 }` 引用监听信号的第一个参数（从 0 开始）；用在回传参数时会保留原信号参数类型。动作可写 `Level` / `PlayerSelf` / `Player1`–`Player16`；`sendClientScriptSignal.target` 为 `PlayerSelf`（监听所属玩家，关卡监听时是信号来源玩家）、`Player1`–`Player16` 或 `AllPlayers`。Lua 侧 `PlayerSelf` 始终相对当前客户端。
+`{ "fromSignalParam": 0 }` 引用监听信号的第一个参数（从 0 开始），回传时保留原参数类型。关卡监听（含省略挂载实体的信号规则）无法取得发信玩家。需要区分操作人时，在上行 `signalSchemas` 的参数末尾追加整数「玩家」，让 Lua 用 `AddInt` 传入本人的玩家序号，关卡用 `{"fromSignalParam":"玩家"}` 读取。`sendClientScriptSignal.target` 明确选 `Player1`–`Player16` 或 `AllPlayers`。玩家实体规则还可用 `PlayerSelf` 指监听所属玩家。Lua 侧 `PlayerSelf` 始终相对当前客户端。
 
 初始化规则使用 `{ "event": "entityCreated", "entityType": "PlayerSelf", "actions": [{ "kind": "setCustomVariable", "entityType": "PlayerSelf", "name": "Gold", "value": 10 }] }`，无需信号名。挂载实体可选 `Level` / `PlayerSelf` / `Player1`–`Player16`，值可取字面量或读取已声明变量；`PlayerSelf` 对每位参与玩家分别初始化，`Level` 一次。初始化发生在客户端 Lua 启动前，每次重建试玩重新执行，切换视角不重复。
 

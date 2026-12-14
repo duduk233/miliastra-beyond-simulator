@@ -460,6 +460,14 @@ function variableSourceSpec(ref, declarations, label) {
   return source
 }
 
+function checkPlayerScope(owner, event, label, entity) {
+  if (owner !== 'Level' || entity !== 'PlayerSelf') return
+  const hint = event === 'signal'
+    ? '关卡监听无法获取发信玩家。请在信号定义末尾追加玩家序号，由客户端传入并用 fromSignalParam 读取。'
+    : `use Level or Player1-${MAX_PLAYERS}`
+  throw new Error(`${label}: Level ${event} has no PlayerSelf. ${hint}`)
+}
+
 function validateValueReference(ref, label, { event, eventSpec, declarations, targetSpec, owner, schema, callback }) {
   if (ref.fromResult !== undefined) {
     if (!callback) throw new Error(`${label}.fromResult is only available on mirror-center callback rules`)
@@ -491,7 +499,7 @@ function validateValueReference(ref, label, { event, eventSpec, declarations, ta
     }
     return
   }
-  if (owner === 'Level' && ref.fromVariable.entityType === 'PlayerSelf') throw new Error(`${label}: Level ${event} has no PlayerSelf; use Level or Player1-${MAX_PLAYERS}`)
+  checkPlayerScope(owner, event, label, ref.fromVariable.entityType)
   const source = variableSourceSpec(ref.fromVariable, declarations, label)
   if (targetSpec && source && !typesMatch(targetSpec, source)) {
     throw new Error(`${label}.fromVariable type mismatch: ${typeSignature(targetSpec)} vs ${typeSignature(source)}`)
@@ -545,11 +553,9 @@ function normalizeLogicAction(raw, ruleIndex, actionIndex, context) {
   const { declarations, event, owner } = context
   const kind = String(raw.kind || raw.type || '')
   const label = `serverLogic.rules[${ruleIndex}].actions[${actionIndex}]`
-  if (owner === 'Level' && (raw.entityType === 'PlayerSelf' || raw.target === 'PlayerSelf')) {
-    throw new Error(`${label}: Level ${event} has no PlayerSelf; use Level or Player1-${MAX_PLAYERS}`)
-  }
   if (kind === 'setCustomVariable') {
     const entityType = requireLogicEntity(raw.entityType, label)
+    checkPlayerScope(owner, event, label, entityType)
     const name = requireName(raw.name)
     const hasValue = Object.prototype.hasOwnProperty.call(raw, 'value')
     if (!hasValue) throw new Error(`${label}.value is required`)
@@ -591,6 +597,7 @@ function normalizeLogicAction(raw, ruleIndex, actionIndex, context) {
   }
   if (kind === 'modifyStruct') {
     const entityType = requireLogicEntity(raw.entityType, label)
+    checkPlayerScope(owner, event, label, entityType)
     const name = requireName(raw.name)
     const hasValue = Object.prototype.hasOwnProperty.call(raw, 'value')
     if (!hasValue) throw new Error(`${label}.value is required`)
@@ -625,12 +632,14 @@ function normalizeLogicAction(raw, ruleIndex, actionIndex, context) {
   }
   if (kind === 'sendClientScriptSignal') {
     if (!Array.isArray(raw.params)) throw new Error(`${label}.params must be an array`)
+    const target = requireClientSignalTarget(raw.target)
+    checkPlayerScope(owner, event, `${label}.target`, target)
     const signalName = requireSignalName(raw.signalName)
     const output = context.catalog.signalSchemas?.find(item => item.name === signalName)
     checkSignalCount(output, raw.params)
     return {
       kind,
-      target: requireClientSignalTarget(raw.target),
+      target,
       signalName,
       params: raw.params.map((value, index) => {
         const targetSpec = output?.params[index]
@@ -643,7 +652,10 @@ function normalizeLogicAction(raw, ruleIndex, actionIndex, context) {
   }
   if (CENTER_ACTION_KINDS.has(kind)) {
     if (!context.mirrorCenter) throw new Error(`${label}: 未配置镜像存档中心（serverLogic.mirrorCenter）`)
-    return normalizeCenterAction(raw, context.mirrorCenter, context.variables)
+    const action = normalizeCenterAction(raw, context.mirrorCenter, context.variables)
+    checkPlayerScope(owner, event, `${label}.from`, action.from)
+    checkPlayerScope(owner, event, `${label}.to`, action.to)
+    return action
   }
   throw new Error(`${label}.kind must be setCustomVariable, modifyStruct, sendClientScriptSignal, requestMirrors, sendNotification, or requestNotifications`)
 }
@@ -747,7 +759,7 @@ export function normalizeServerLogic(raw) {
       const signalName = requireSignalName(rawRule.signalName)
       const entityType = rawRule.entityType === undefined ? undefined : requireLogicEntity(rawRule.entityType, label)
       const schema = catalog.signalSchemas?.find(item => item.name === signalName)
-      const actions = rawRule.actions.map((action, actionIndex) => normalizeLogicAction(action, ruleIndex, actionIndex, { ...shared, event, schema }))
+      const actions = rawRule.actions.map((action, actionIndex) => normalizeLogicAction(action, ruleIndex, actionIndex, { ...shared, event, schema, owner: entityType ?? 'Level' }))
       return {
         id: String(rawRule.id || `signal-${ruleIndex + 1}`),
         ...enabled,
@@ -959,15 +971,20 @@ export function createServer(options = {}) {
     return { ok: false, value: bags[entityType][name] }
   }
 
+  // Only manual operations omit the relative seat. Zero is the Level scope.
+  function relativeSeat(index) {
+    if (index === 0) throw new Error('Level has no PlayerSelf')
+    return index ?? viewPlayerIndex
+  }
+
   function resolveSlot(entityType, relativePlayerIndex) {
     const et = requireEntity(entityType)
-    const player = relativePlayerIndex || viewPlayerIndex
-    if (et === 'PlayerSelf') return playerEntity(player)
-    if (et === 'AvatarSelf') return avatarEntity(player)
+    if (et === 'PlayerSelf') return playerEntity(relativeSeat(relativePlayerIndex))
+    if (et === 'AvatarSelf') return avatarEntity(relativeSeat(relativePlayerIndex))
     return et
   }
 
-  function notifySlot(slot, name, before, after, writerIndex) {
+  function notifySlot(slot, name, before, after) {
     const luaEntity = luaEntityForSlot(slot)
     const snapshotBefore = structuredClone(before)
     const snapshotAfter = structuredClone(after)
@@ -983,7 +1000,6 @@ export function createServer(options = {}) {
         if (rt && typeof rt.notifyVarHandlers === 'function') rt.notifyVarHandlers(luaEntity, name, snapshotBefore, snapshotAfter)
       }
     }
-    const sourcePlayer = playerIndexOf(slot) || writerIndex || viewPlayerIndex
     const eventSpec = meta[slot][name]?.spec
     runLogic({
       event: 'customVariableChanged',
@@ -993,7 +1009,7 @@ export function createServer(options = {}) {
       after: snapshotAfter,
       beforeType: eventSpec?.type,
       afterType: eventSpec?.type,
-      playerIndex: sourcePlayer,
+      playerIndex: playerIndexOf(slot),
     })
   }
 
@@ -1075,7 +1091,7 @@ export function createServer(options = {}) {
   function deliveryPlayers(target, relativePlayerIndex) {
     const resolved = requireClientSignalTarget(target)
     if (resolved === 'AllPlayers') return Array.from({ length: playerCount }, (_, i) => i + 1)
-    if (resolved === 'PlayerSelf') return [relativePlayerIndex || viewPlayerIndex]
+    if (resolved === 'PlayerSelf') return [relativeSeat(relativePlayerIndex)]
     return [playerIndexOf(resolved)]
   }
 
@@ -1123,7 +1139,7 @@ export function createServer(options = {}) {
     if (CENTER_CALLBACK_EVENTS.includes(entry.event)) return entry.entityType
     if (rule.entityType === 'Level') return 'Level'
     if (PLAYER_SLOTS.includes(rule.entityType)) return rule.entityType
-    if (rule.entityType === 'PlayerSelf') return playerEntity(entry.playerIndex || viewPlayerIndex)
+    if (rule.entityType === 'PlayerSelf') return playerEntity(relativeSeat(entry.playerIndex))
     return 'Level'
   }
 
@@ -1350,7 +1366,7 @@ export function createServer(options = {}) {
           })
         }
         record(slot, key, next, spec.type, spec)
-        if (notify) notifySlot(slot, key, before, next, playerIndex)
+        if (notify) notifySlot(slot, key, before, next)
         return structuredClone(next)
       }
       const declared = type || meta[slot][key]?.type || inferType(value)
@@ -1364,7 +1380,7 @@ export function createServer(options = {}) {
         if (!ranged.ok) return next
       }
       record(slot, key, next, declared)
-      if (notify) notifySlot(slot, key, before, next, playerIndex)
+      if (notify) notifySlot(slot, key, before, next)
       return next
     },
 
@@ -1404,15 +1420,15 @@ export function createServer(options = {}) {
         from: playerEntity(sender),
       }
       inbound.push(entry)
-      runLogic(entry)
+      // The sending runtime belongs to the trace only. Player listeners bind their own seat.
+      runLogic({ direction: 'inbound', name: signalName, params: parameters, values: entry.values, playerIndex: 0 })
       return entry
     },
 
     sendToClient(name, params = [], { target = 'PlayerSelf', playerIndex } = {}) {
       const signalName = requireSignalName(name)
       const clientTarget = requireClientSignalTarget(target)
-      const relative = playerIndex || viewPlayerIndex
-      const players = deliveryPlayers(clientTarget, relative)
+      const players = deliveryPlayers(clientTarget, playerIndex)
       const parameters = typedParams(params, logic, signalName)
       const entry = {
         id: seq++,

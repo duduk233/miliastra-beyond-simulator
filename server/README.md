@@ -9,7 +9,7 @@ npm test
 
 ## 已文档契约
 
-- Lua `Enum.CustomVariableEntityType` 仍只有 `Level` / `PlayerSelf` / `AvatarSelf`。`PlayerSelf` / `AvatarSelf` 相对**发出 Get/Set/信号的那位客户端**。
+- Lua `Enum.CustomVariableEntityType` 仍只有 `Level` / `PlayerSelf` / `AvatarSelf`。`PlayerSelf` / `AvatarSelf` 相对执行变量操作的客户端。
 - 模拟器额外提供固定座位 `Player1`–`Player16` 与 `Avatar1`–`Avatar16`，供工具、服务端逻辑和快照区分玩家。
 - 变量按名索引，同一实体槽上不可重名。
 - `设置自定义变量` 即使新值等于旧值也会触发变化事件；`是否触发事件=否` 时不通知。
@@ -26,7 +26,7 @@ npm test
 | 容器从 Lua Get | 每次推一张新表（值拷贝） | 节点图引用语义未在 Lua API 证实 |
 | 未声明类型的 `setVar` | 按值推断并允许动态创建 | 节点图允许 `设置自定义变量` 动态建变量 |
 | 试玩人数 | `playerCount` 1–16；每位玩家一份独立 Lua Runtime | 官方是多客户端连同一关卡；模拟器在同一进程内并列 |
-| `PlayerSelf` | 绑定到发信号/读变量的那位玩家座位 | 与官方「玩家自身」一致，不是全局单槽 |
+| 节点中的 `PlayerSelf` | 仅在玩家挂载的规则中指该规则所属玩家 | 关卡没有当前玩家，见[信号定义](#信号定义) |
 
 试玩层通过 `attachRuntime(runtime, { playerIndex })` 或 `attachRuntimes(list)` 接到 `lua-runtime`，不要在本目录实现 Lua 绑定。服务端日志只存在 `server.snapshot().logs` / 试玩快照的 `serverLogs`，不会写入客户端脚本 `print`/`printerr` 通道。
 
@@ -68,9 +68,9 @@ MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRe
 }
 ```
 
-- 凭证唯一，座位可选。`PlayerSelf` 代表当前玩家座位绑定的凭证。每人至多一份镜像。序号 1 为整数主键，列表条目从 2 起，按序号保存行。通知模板引用基础结构体，不能包含实体、字典、嵌套结构体或其列表。
+- 凭证唯一，座位可选。玩家实体规则中的 `PlayerSelf` 代表该实体座位绑定的凭证。关卡规则需指定凭证。每人至多一份镜像。序号 1 为整数主键，列表条目从 2 起，按序号保存行。通知模板引用基础结构体，不能包含实体、字典、嵌套结构体或其列表。
 - 每个请求动作有自己的 `eventName`，对应同一实体的同名回调。`requestMirrors` → `mirrorReceived`。`mode` 可为 `random`（`count`）、`range`（`min`、`max` 含边界及 `count`）或 `players`（`credentials`）。回调提供 `count`、`credentials`、`mirrors`（凭证到镜像的字典），用 `index` 取对应镜像，`field:"key"` 读取主键。把 `{"fromResult":"mirrors","index":0}` 直接写入 `2_mirror_1` 时，模拟器按启用模板把序号映射为结构体成员名。
-- `sendNotification` 携带 `from`、`to`、`configId`、`content` → `notificationSent`；`requestNotifications` 携带 `to`、`configId` → `notificationsReceived`。领取返回 `count`、`senders` 和顺序对应的 `contents`，例如 `{"fromResult":"contents","index":0,"field":"Text"}`。通知发送者和领取人可以选 `PlayerSelf`。运行结果在 `server.centerResults`，本局数据在 `server.mirrorCenter`。
+- `sendNotification` 携带 `from`、`to`、`configId`、`content` → `notificationSent`。`requestNotifications` 携带 `to`、`configId` → `notificationsReceived`。领取返回 `count`、`senders` 和顺序对应的 `contents`，例如 `{"fromResult":"contents","index":0,"field":"Text"}`。玩家实体规则的通知发送者和领取人可以选 `PlayerSelf`。运行结果在 `server.centerResults`，本局数据在 `server.mirrorCenter`。
 
 多模板格式把 `entries` 和 `mirrors` 放进 `templates`，每套模板独立持有自己的条目和镜像数据：
 
@@ -94,18 +94,18 @@ MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRe
 
 ## 信号定义
 
-在「服务端逻辑 → 信号定义」创建信号，按顺序添加参数名和类型。在「服务端节点图」的「监听信号」和「发送客户端脚本信号」节点中，从下拉框选择信号名，节点会显示对应参数。下面的配置让关卡监听 `Pay`，按名称取金额并向来源玩家回传 `Paid`：
+在「服务端逻辑 → 信号定义」创建信号，按顺序添加参数名和类型。关卡监听 Lua 发来的信号时，无法自动取得发信玩家。若需要玩家序号，在已有请求参数末尾追加 `Player`，客户端按相同顺序调用 `AddInt`。在「服务端节点图」选择「引用监听信号参数 → Player」。以下示例把 `Pay(Amount, Player)` 广播成 `Paid(Total, Player)`。
 
 ```json
 {
   "playerCount": 3,
   "signalSchemas": [
-    { "name": "Pay", "params": [{ "name": "Amount", "type": "Int" }] },
-    { "name": "Paid", "params": [{ "name": "Total", "type": "Int" }] }
+    { "name": "Pay", "params": [{ "name": "Amount", "type": "Int" }, { "name": "Player", "type": "Int" }] },
+    { "name": "Paid", "params": [{ "name": "Total", "type": "Int" }, { "name": "Player", "type": "Int" }] }
   ],
   "rules": [{ "entityType": "Level", "signalName": "Pay", "actions": [
-    { "kind": "sendClientScriptSignal", "target": "PlayerSelf", "signalName": "Paid",
-      "params": [{ "fromSignalParam": "Amount" }] }
+    { "kind": "sendClientScriptSignal", "target": "AllPlayers", "signalName": "Paid",
+      "params": [{ "fromSignalParam": "Amount" }, { "fromSignalParam": "Player" }] }
   ] }]
 }
 ```
@@ -113,7 +113,8 @@ MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRe
 - `serverLogic.signalSchemas` 支持客户端 `Enum.ParamType` 的九种单值及对应列表。按名称匹配定义，先校验参数数量、类型和值。无效入站信号只记错误，不触发动作；无效出站信号不会投递。旧工程未声明的信号仍可按从 0 开始的参数序号取值。
 - 编辑器内改名会同步更新节点引用，移动参数时同步重排发送节点。Lua 收发按参数顺序，修改信号时也要核对 Lua 源码。
 - [千星沙箱《信号》](https://act.mihoyo.com/ys/ugc/tutorial/detail/mhlaj0r9bldi)说明发送和接收都是全局的。模拟器将 Lua `ServerSignal:SendSignal()` 记为一次入站，按规则顺序触发所有启用的同名监听，不按发信座位过滤。
-- `entityType` 是监听节点的挂载实体。`Level` 执行一次，动作中的 `PlayerSelf` 指信号来源玩家，旧工程未填挂载实体也按此处理。`PlayerSelf` 挂载在每位参局玩家上，按座位号各执行一次；`PlayerN` 只在该座位参局时执行一次。后两者的动作中 `PlayerSelf` 指该监听所属玩家。
+- `entityType` 是监听节点的挂载实体。`Level` 或省略挂载时执行一次。关卡规则不能用 `PlayerSelf` 读写变量、收发通知或回发信号。`PlayerSelf` 挂载在每位参局玩家上，按座位号各执行一次。`PlayerN` 只在该座位参局时执行一次。后两者的动作中 `PlayerSelf` 指该监听所属玩家。
+- 旧规则若依赖隐式发信玩家，保存或加载时会提示出错位置。转发序号请按上例显式传参。指定固定座位时，选择 `PlayerN`。关卡下发信号须填 `target`。`inbound.playerIndex` 和 `inbound.from` 只供调试记录使用。客户端传入的序号是普通参数，不能证明发送者身份。
 - `serverLogic.playerCount` 是工程默认试玩人数（1–16，未配置为 1）。显式试玩人数和回放用例人数优先；减员保留高座位的规则和存档。
 
 ## 自定义变量和局内存档
@@ -147,7 +148,7 @@ MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRe
     }]
   },
   "rules": [{
-    "signalName": "SetGold",
+    "entityType": "Player1", "signalName": "SetGold",
     "actions": [{
       "kind": "modifyStruct", "entityType": "PlayerSelf", "name": "1_chip_1",
       "index": 0, "field": "Gold", "value": { "fromSignalParam": 0 }
@@ -156,7 +157,7 @@ MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRe
 }
 ```
 
-玩家发出 `SetGold(42)` 后，只有该玩家第 1 行的 `Gold` 变成 42。节点图的列表序号 `index` 和信号参数序号都从 0 开始。Lua 读取：`game.GetGlobalCustomVariableValue(Enum.CustomVariableEntityType.PlayerSelf, "1_chip_1")[1].Gold`。不要在「实体创建时」无条件重写已恢复的进度。
+任意客户端发出 `SetGold(42)` 后，只有监听所属的玩家 1 第 1 行的 `Gold` 变成 42。节点图的列表序号 `index` 和信号参数序号都从 0 开始。玩家 1 的 Lua 用 `game.GetGlobalCustomVariableValue(Enum.CustomVariableEntityType.PlayerSelf, "1_chip_1")[1].Gold` 读取。不要在「实体创建时」无条件重写已恢复的进度。
 
 ### 声明校验
 
@@ -189,7 +190,7 @@ MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRe
 - `makeStruct`：「拼装结构体」按写入目标的结构体类型接收各成员的值，未连接的成员取声明默认值。例如 `{"kind":"setCustomVariable","entityType":"PlayerSelf","name":"1_chip_1","index":0,"value":{"makeStruct":{"Gold":{"fromSignalParam":0}}}}` 替换首行，`Items` 会恢复默认值。写单个结构体变量时省略 `index`。只想改金币并保留背包时用下面的「修改结构体」。
 - `modifyStruct`：直接修改结构体成员，不触发变量变化事件。目标为结构体列表时指定 `index`，直接修改单个结构体时省略 `index`。
 - `{"fromVariable":{"entityType":"PlayerSelf","name":"1_chip_1","index":0,"field":"Gold"}}` 用于值或信号参数，对应「获取自定义变量 → 获取列表对应值 → 拆分结构体」。省略 `index`、`field` 可读整个变量。
-- `sendClientScriptSignal`：`target` 为 `PlayerSelf`（当前玩家，关卡监听时为信号来源玩家）、`Player1`–`Player16` 或 `AllPlayers`（本局全部试玩玩家）。
+- `sendClientScriptSignal` 的 `target` 可选 `Player1`–`Player16` 或 `AllPlayers`（本局全部试玩玩家）。玩家实体规则还可选 `PlayerSelf`（监听所属玩家）。
 
 动作的 `value` 或 `params` 中，`{ "fromSignalParam": 0 }` 表示引用监听信号的第一个参数（从 0 开始）；用于转发时会保留原始参数类型。
 

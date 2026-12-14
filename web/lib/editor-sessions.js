@@ -32,7 +32,7 @@ export class EditorSessions {
     if (!this.sessions.has(id)) {
       const controller = new SimulatorController(this.workspace, this.controllerOptions)
       const row = { controller, inFlight: 0 }
-      if (this.initialPath) this.load(row, this.initialPath)
+      if (this.initialPath) controller.loadArchive(this.initialPath)
       this.sessions.set(id, row)
     }
     const row = this.sessions.get(id)
@@ -87,13 +87,6 @@ export class EditorSessions {
     return { ...row.controller.get(), ...(row.migrationWarnings ? { migrationWarnings: row.migrationWarnings } : {}), ...(row.quickStart ? { quickStart: row.quickStart } : {}) }
   }
 
-  load(row, path) {
-    const result = row.controller.loadArchive(path)
-    row.migrationWarnings = null
-    row.quickStart = null
-    return { ...result, snapshot: this.snapshot(row) }
-  }
-
   async agent(row, { name, input }, signal) {
     if (name === 'qxqy_studio_get') return this.snapshot(row)
     const value = await runProjectTool(row.controller, name, input, signal, 'web')
@@ -136,11 +129,17 @@ export class EditorSessions {
       if (action === 'play') return controller.play(body.action, body.args || {}, signal)
       if (action === 'test-logic') return controller.testServerLogic(body.expectedRevision, signal)
       if (action === 'load-archive' || action === 'import') {
-        await controller.play('stop')
-        if (action === 'load-archive') return this.load(row, body.path)
-        const result = controller.importData(body.format, body.data, body.filename)
+        const previousPath = controller.archivePath
+        let result
+        if (action === 'load-archive') {
+          result = await controller.openArchive(body.path, body)
+          if (result.needsConfirmation) return result
+        } else {
+          await controller.play('stop')
+          result = controller.importData(body.format, body.data, body.filename)
+        }
         row.migrationWarnings = null
-        row.quickStart = null
+        if (!previousPath || previousPath !== controller.archivePath) row.quickStart = null
         return { ...result, snapshot: this.snapshot(row) }
       }
       if (action === 'save') return controller.saveArchiveChecked(body.path, body.expectedRevision)

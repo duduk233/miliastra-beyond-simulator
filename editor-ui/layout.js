@@ -11,6 +11,9 @@ export const EDITOR_LAYOUT_CSS = `
 .qxsim-brand strong,.qxsim-brand small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .qxsim-brand strong{font-size:14px}.qxsim-brand small{color:var(--muted);font-size:11px}
 .qxsim-io>.qxsim-action{flex:none}
+.qxsim-io:has(.qxsim-reload) .qxsim-brand{flex-shrink:2;min-width:35px}
+.qxsim-io:has(.qxsim-reload) .qxsim-workspace-save{flex-shrink:1}
+.qxsim-reload-notice{position:absolute;top:calc(100% + 6px);left:10px;max-width:calc(100% - 20px);padding:7px 12px;border:1px solid var(--line);border-left:3px solid var(--blue);border-radius:6px;background:var(--panel);box-shadow:0 3px 12px #0002;overflow-wrap:anywhere;pointer-events:none}
 .qxsim-io .qxsim-action.qxsim-workspace-save{height:auto;min-height:32px;min-width:0;max-width:min(280px,calc(100% - 122px));justify-content:flex-start;gap:7px;padding:3px 8px;text-align:left;background:var(--panel2);border-color:var(--line)}
 .qxsim-workspace-text{display:flex;flex-direction:column;min-width:0;line-height:1.3;font-weight:400}
 .qxsim-workspace-file,.qxsim-workspace-dir{display:block;min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -113,7 +116,8 @@ export const EDITOR_LAYOUT_CSS = `
  .qxsim-toolbar .qxsim-action,.qxsim-editor-nav,.qxsim-brand strong{font-size:12px}.qxsim-editor-nav>button{padding-inline:5px}
  .qxsim-io{grid-column:1/-1}.qxsim-brand{margin-right:0;border:0}.qxsim-editor-nav{justify-self:start}
  .qxsim-io .qxsim-action:not(.qxsim-workspace-save){padding-inline:4px}
- .qxsim-io .qxsim-action.qxsim-workspace-save{max-width:min(300px,calc(100% - 118px));margin-right:auto;gap:7px;padding-inline:8px}
+ .qxsim-io .qxsim-action.qxsim-workspace-save{max-width:min(300px,calc(100% - 118px));gap:7px;padding-inline:8px}
+ .qxsim-io>.qxsim-action:last-child{margin-left:auto}
 }
 @container(max-width:705px){
  .qxsim-toolbar{grid-template-columns:minmax(0,1fr) auto;gap:5px;padding:5px 8px}
@@ -131,6 +135,7 @@ export const EDITOR_LAYOUT_CSS = `
 }
 @container(max-width:440px){
  .qxsim-workspace-dir{display:none}
+ .qxsim-io .qxsim-action.qxsim-reload span{display:none}
 }
 @container(max-width:490px){
  .qxsim-brand small{display:none}

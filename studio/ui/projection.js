@@ -1,4 +1,4 @@
-import { applyMatrix, canvasBox, composeRectSpace, computeRect, identityMatrix, invertMatrix, inspectorFromRect,
+import { applyMatrix, canvasBox, composeRectSpace, computeRect, depthClip, identityMatrix, invertMatrix, inspectorFromRect,
   platformOfPreset, projectRectSpace, transformedRectMetrics } from './layout.js'
 import { getPlatformTransform } from './transforms.js'
 import { centerMaskMatrix, imageMaskSpec } from '../play/image-mask.js'
@@ -16,8 +16,9 @@ export function projectTree(root, canvasId, platform = platformOfPreset(canvasId
     const matrix = space ? projectRectSpace(space) : identityMatrix()
     const render = transformedRectMetrics(box, matrix)
     const visibleInHierarchy = parentVisible && node.visible !== false
+    const clip = depthClip(space, box)
     const mask = node.kind === 'image' && node.enableMask === true
-      ? imageMaskSpec({ ...node, width: box.width, height: box.height }, centerMaskMatrix(matrix, box.centerX, box.centerY)) : null
+      ? imageMaskSpec({ ...node, width: box.width, height: box.height, depthClip: clip }, centerMaskMatrix(matrix, box.centerX, box.centerY)) : null
     const nextMasks = mask ? [...masks, mask] : masks
     boxes[node.id] = {
       ...describe(node, box), ...box, ...inspectorFromRect(box), id: node.id, kind: node.kind, name: node.name,
@@ -25,6 +26,7 @@ export function projectTree(root, canvasId, platform = platformOfPreset(canvasId
       rotationX: transform.rotation.x, rotationY: transform.rotation.y, rotationZ: transform.rotation.z,
       renderLeft: render.left, renderBottom: render.bottom, renderWidth: render.width, renderHeight: render.height,
       renderRotationZ: render.rotationZ, renderMatrix: matrix, ...(nextMasks.length ? { masks: nextMasks } : {}),
+      ...(clip ? { depthClip: clip } : {}),
     }
     for (const child of node.children || []) rec(child, bridge ? parentBox : box, space, visibleInHierarchy, nextMasks)
   }

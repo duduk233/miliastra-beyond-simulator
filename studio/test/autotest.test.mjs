@@ -104,6 +104,7 @@ test('saved server logic reacts to a client signal with PlayerSelf/Level writes 
     logic: {
       rules: [{
         id: 'earn-gold',
+        entityType: 'PlayerSelf',
         signalName: 'EarnGold',
         actions: [
           { kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Gold', value: { fromSignalParam: 0 } },
@@ -205,7 +206,7 @@ test('logic enable settings survive archive round trips and are applied on the n
     { id: 'init', enabled: false, event: 'entityCreated', entityType: 'PlayerSelf', actions: [
       { kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Gold', value: 10 },
     ] },
-    { id: 'earn', signalName: 'Earn', actions: [
+    { id: 'earn', entityType: 'PlayerSelf', signalName: 'Earn', actions: [
       { kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Gold', value: 99 },
     ] },
   ]
@@ -242,6 +243,7 @@ test('16 clients isolate PlayerSelf, receive targeted and broadcast signals, and
     logic: {
       rules: [{
         id: 'earn',
+        entityType: 'PlayerSelf',
         signalName: 'Earn',
         actions: [
           { kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Gold', value: { fromSignalParam: 0 } },
@@ -390,7 +392,7 @@ test('64-bit signal values survive rule forwarding, JSON snapshots and recorded 
     signalName: 'WideInput',
     actions: [
       { kind: 'setCustomVariable', entityType: 'Level', name: 'Score', value: { fromSignalParam: 0 } },
-      { kind: 'sendClientScriptSignal', signalName: 'WideReply', params: [{ fromSignalParam: 0 }, { fromSignalParam: 1 }] },
+      { kind: 'sendClientScriptSignal', target: 'AllPlayers', signalName: 'WideReply', params: [{ fromSignalParam: 0 }, { fromSignalParam: 1 }] },
     ],
   }] } })
   studio.patch({ op: 'addScript', controlId: 'n1', controlAsset: 'server-control-template', path: 'wide', source: `

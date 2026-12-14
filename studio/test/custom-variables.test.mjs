@@ -18,15 +18,18 @@ function sample() {
       ] }],
       activeTemplateIndex: 1,
     },
-    rules: [{ signalName: 'Deposit', actions: [{
+    rules: [{ entityType: 'PlayerSelf', signalName: 'Deposit', actions: [{
       kind: 'setCustomVariable', entityType: 'PlayerSelf', name: '1_chip_1', row: 1, field: 'Gold', value: { fromSignalParam: 0 },
     }] }],
   }
 }
 
-test('variable declarations survive archive import, initialize before Lua, and route field writes by sender', t => {
+test('variable declarations survive archive import, initialize before Lua, and write the mounted seat', t => {
   const author = createStudio()
-  const logic = author.patch({ op: 'setServerLogic', logic: sample() }).serverLogic
+  const spec = sample()
+  // A listener cannot learn who sent the signal, so the seat is mounted on the rule.
+  spec.rules[0].entityType = 'Player2'
+  const logic = author.patch({ op: 'setServerLogic', logic: spec }).serverLogic
   assert.ok(logic.variables.projectId)
   author.patch({ op: 'addScript', controlId: 'n1', controlAsset: 'server-control-template', path: 'wallet', source: `
 function OnStart()

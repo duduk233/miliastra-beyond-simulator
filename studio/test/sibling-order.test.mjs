@@ -79,6 +79,22 @@ test('out-of-range and non-integer sibling values do not change the tree', t => 
   assert.deepEqual(root.GetChildren(), initial)
 })
 
+test('moving and reordering a group sends shifted layers and independent child edits only', t => {
+  const { session, root, Front, Back, Middle, assertTop } = fixture(t)
+  Front.GetChild('FrontImage').SetAnchoredPosition(47.2, -11.25)
+  const base = playSnapshot(session, { view: true }).scene
+  root.SetAnchoredPosition(0.3, 0.25)
+  Back.SetAnchoredPosition(1 / 3, 2.5)
+  Middle.GetChild('MiddleImage').SetAnchoredPosition(17, 5)
+  Back.SetAsLastSibling()
+  const patch = playSnapshot(session, { view: true, sceneRev: base.revision }).scene
+  assert.deepEqual(patch.changed.map(n => n.name).sort(), ['Back', 'Front', 'Middle', 'MiddleImage', 'Root'])
+  const merged = applyScenePatch(base, patch)
+  assert.deepEqual(flattenScenePaint(merged).map(c => c.name), ['MiddleImage', 'FrontImage', 'BackImage'])
+  assert.equal(merged.nodes.find(n => n.name === 'MiddleImage').matrix.tx, 17)
+  assertTop('Back')
+})
+
 // 2026-09-28 accepted compatibility rule: each newly instantiated root is
 // above existing siblings. Expected colors/indices are fixed here; they are
 // not inferred from the old simulator or from unreadable device screenshots.

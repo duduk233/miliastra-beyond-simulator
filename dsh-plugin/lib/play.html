@@ -499,6 +499,24 @@
         // The parent checks the exact iframe WindowProxy and session id.
         parent.postMessage({ type: 'qxqy-play-close', sessionId }, location.origin === 'null' ? '*' : location.origin)
       }
+      function returnToEditor() {
+        if (location.pathname !== '/editor/play') {
+          // Harness owns the editor and has no standalone /editor route.
+          window.close()
+          return
+        }
+        try {
+          const editor = window.opener
+          if (editor && !editor.closed && editor.document.querySelector('[data-qxsim-session-id]')?.dataset.qxsimSessionId === sessionId) {
+            editor.focus()
+            window.close()
+            if (window.closed) return
+          }
+        } catch { /* The opener may have navigated to another origin. */ }
+        // Direct links and orphaned popups need to resume the played project in this tab.
+        sessionStorage.setItem('qxqy-editor-session', sessionId)
+        location.replace('/editor')
+      }
       addEventListener('keydown', event => {
         if (embedded && event.key === 'Escape') { event.preventDefault(); requestEmbeddedClose() }
       })
@@ -512,7 +530,7 @@
           const result = await api('stop', { driverId: play.driverId })
           if (result?.saveWarning) throw new Error(result.saveWarning)
           stopped = true
-          window.close()
+          returnToEditor()
         } catch (error) {
           closing = false
           document.querySelector('.app').inert = false

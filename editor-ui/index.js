@@ -453,6 +453,15 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       const [syncStatus, setSyncStatus] = React.useState('')
       React.useEffect(() => { setExportMode(''); setExported(''); setSyncStatus('') }, [sessionId])
       const [picker, setPicker] = React.useState(null)
+      const [reloading, setReloading] = React.useState(false)
+      const [reloadNotice, setReloadNotice] = React.useState('')
+      const [projectKey, resetProject] = React.useReducer(key => key + 1, 0)
+      React.useEffect(() => {
+        if (!reloadNotice) return
+        const timer = setTimeout(() => setReloadNotice(''), 4500)
+        return () => clearTimeout(timer)
+      }, [reloadNotice, projectKey])
+      const [syncDraft, setSyncDraft] = React.useState(false)
       const [pane, setPane] = React.useState('properties')
       const [adding, setAdding] = React.useState(false)
       const [page, setPage] = React.useState('ui'); const [inspectorTab, setInspectorTab] = React.useState('base')
@@ -462,17 +471,21 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       const [scriptDraft, setScriptDraft] = React.useState(null)
       const [logicDraft, setLogicDraft] = React.useState({ version: 1, rules: [], dirty: false })
       const hasDraft = React.useRef(false)
-      React.useLayoutEffect(() => { hasDraft.current = Boolean(logicDraft.dirty || scriptDraft?.dirty) }, [logicDraft, scriptDraft])
+      React.useLayoutEffect(() => { hasDraft.current = Boolean(logicDraft.dirty || scriptDraft?.dirty || syncDraft) }, [logicDraft, scriptDraft, syncDraft])
       const comparison = useComparison(snap, hiddenCanvasIds, setHiddenCanvasIds, patch, setNotice)
       const visible = React.useMemo(() => snap && visibleControls(snap.boxes, snap.tree, hiddenCanvasIds),
         [snap?.boxes, snap?.tree, hiddenCanvasIds])
-      function accept(next, { replaceProject = false } = {}) {
+      function accept(next, { replaceProject = false, keepPage = false } = {}) {
         snapRef.current = next; setSnap(next)
         if (replaceProject) {
+          // Different files (or two versions of one file) can share IDs and revisions.
+          resetProject(); setSyncDraft(false); setReloadNotice('')
           comparison.reset()
-          setExported(''); setSyncStatus('')
+          catalogChecks.current.clear()
+          setSavePath(null); setExportMode(''); setExported(''); setSyncStatus('')
           setScriptDraft(null); setSearch(''); setHiddenCanvasIds({}); setInspectorTab('base')
-          setPane(next.inspector ? 'properties' : 'tree'); setAdding(false); setPage('ui'); setExportWarnings([])
+          setPane(next.inspector ? 'properties' : 'tree'); setAdding(false); setExportWarnings([])
+          if (!keepPage) setPage('ui')
         }
         if (next?.scripts) {
           setSelectedScriptId((prev) => next.scripts.some((row) => row.id === prev) ? prev : (next.scripts[0]?.id || ''))
@@ -713,13 +726,37 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
           setError(''); setExportMode(format)
         } catch (reason) { setError(reason?.message || String(reason)) }
       }
-      async function loadWorkspaceArchive(path) {
+      function loadWorkspaceArchive(path, { reload = false, confirmed = false } = {}) {
         if (!path) return
-        await queueRef.current.catch(() => {})
-        const result = await callApi(sessionId, 'load-archive', { path })
-        accept(result.snapshot, { replaceProject: true }); setError('')
-        setNotice('')
-        setPicker(picker === 'guide' ? 'starting' : null)
+        const load = async () => {
+          const current = snapRef.current
+          // A click can commit the previous field on blur. Check after that patch.
+          if (reload && current.storage?.path !== path) throw new Error(t('当前存档已切换，请重新选择。'))
+          if (reload && !confirmed && (current.storage.dirty || hasDraft.current)) {
+            setPicker('reload')
+            return
+          }
+          const { snapshot, needsConfirmation } = await callApi(sessionId, 'load-archive', { path, reload, discard: confirmed })
+          if (needsConfirmation) { setPicker('reload'); return }
+          accept(snapshot, { replaceProject: true, keepPage: reload }); setError('')
+          setNotice('')
+          if (reload) {
+            const pending = snapshot.controlGuidChanges?.length || 0
+            setReloadNotice(pending || current.controlGuidChanges?.length
+              ? t`已从磁盘重载 ${path}，待同步索引 ${pending} 项` : t`已从磁盘重载 ${path}`)
+          }
+          setPicker(picker === 'guide' ? 'starting' : null)
+        }
+        const result = queueRef.current.then(load, load)
+        queueRef.current = result.catch(() => {})
+        return result
+      }
+      async function reloadArchive() {
+        if (reloading) return
+        setReloading(true); setReloadNotice('')
+        try { await loadWorkspaceArchive(snap.storage.path, { reload: true }) }
+        catch (reason) { setError(t`重载失败，已保留当前编辑内容。${reason.message || String(reason)}`) }
+        finally { setReloading(false) }
       }
       async function importFile(file) {
         if (!file) return
@@ -854,12 +891,12 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
         selectScript: id => { void saveScriptDraft().then(() => { setNotice(''); setSelectedScriptId(id) }).catch(() => {}) },
         saveScript: () => void saveScriptDraft().then(() => setNotice(t('Lua 脚本已保存到当前存档'))).catch(() => {}),
         addScript: () => void saveScriptDraft().then(() => addScript()).catch(() => {}) })
-      const syncPanel = e(ScriptSyncPanel, { snap, patch, onStatus: setSyncStatus, forceOpen: Boolean(tutorial.active && tutorialLocation?.target?.startsWith('sync-')), defaultPath: suggestedArchivePath(snap), request: (action, body) => callApi(sessionId, action, body),
+      const syncPanel = e(ScriptSyncPanel, { snap, patch, onStatus: setSyncStatus, onDraft: setSyncDraft, forceOpen: Boolean(tutorial.active && tutorialLocation?.target?.startsWith('sync-')), defaultPath: suggestedArchivePath(snap), request: (action, body) => callApi(sessionId, action, body),
         refresh: async () => accept(await callApi(sessionId, 'get')), prepare: async () => { await prepareTutorial(); return snapRef.current } })
       return e('div', { className: 'qxsim', 'data-qxqy-font-ui': '', lang: locale === 'zh' ? 'zh-CN' : 'en', 'data-theme': theme, 'data-qxsim-session-id': sessionId },
         tutorial.dialog,
-        picker && picker !== 'starting' ? e(WorkspacePicker, { workspace: snap.workspace, currentPath: snap.storage?.path, dirty: showSave,
-          list: () => callApi(sessionId, 'archives'), onLoad: loadWorkspaceArchive, onClose: () => setPicker(null) }) : null,
+        picker && picker !== 'starting' ? e(WorkspacePicker, { workspace: snap.workspace, currentPath: snap.storage?.path, dirty: showSave || syncDraft, reload: picker === 'reload',
+          list: () => callApi(sessionId, 'archives'), onLoad: path => loadWorkspaceArchive(path, { reload: picker === 'reload', confirmed: true }), onClose: () => setPicker(null) }) : null,
         playLauncher.overlay,
         exportMode ? e(PartialExportDialog, { sessionId, api: callApi, format: exportMode,
           initialId: clientTemplates ? snap.selectedId : '',
@@ -877,13 +914,12 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
         e('input', { ref: fileInputRef, hidden: true, type: 'file', accept: '.json,.gia,.lua,application/json,application/octet-stream,text/plain', onChange: event => void importFile(event.target.files?.[0]) }),
         e(Toolbar, { snap, page, onPage: leavePage, onWorkspace: () => setPicker('open'), onImport: () => fileInputRef.current?.click(),
           onExport: exportFile, onPartial: openPartialExport, onSave: showSave ? openSave : null, onPlay: startPlay,
-          opening: playLauncher.opening, onReload: reload, onFont: () => setFontSettingsOpen(true),
+          opening: playLauncher.opening, onRefresh: reload, onReloadArchive: reloadArchive, reloading, reloadNotice, onFont: () => setFontSettingsOpen(true),
           refreshingCatalogs, onCatalogs: () => syncCatalogs({}, true) }),
         tutorial.guide,
-        e('div', { className: 'qxsim-editor-body' },
+        e('div', { className: 'qxsim-editor-body', key: `project-${projectKey}`, inert: reloading },
         e(ControlGuidSyncPanel, { snap, patch, prepare: saveScriptDraft, copy: copyGuidChanges,
-          onScripts: () => leavePage('script'), onError: setError,
-          reloadArchive: () => loadWorkspaceArchive(snapRef.current.storage?.path) }),
+          onScripts: () => leavePage('script'), onError: setError, reloadArchive, reloading }),
         exportWarnings.length ? e('details', { className: 'qxsim-export-warnings' },
           e('summary', null, t`上次导出说明（${exportWarnings.length} 项，请核对导入后的效果）`),
           e('button', { className: 'qxsim-action', onClick: () => setExportWarnings([]) }, t('关闭导出说明')),
@@ -926,7 +962,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
               setPane('properties')
               void patch(id ? { op: 'select', id } : { op: 'pick', ...point }).catch(() => {})
             } }),
-            error ? e('div', { className: 'qxsim-status error' }, '⚠ ', t(error)) : e('div', { className: 'qxsim-status' }, e('span', null, t`● ${t(snap.asset?.label) || t('控件')}编辑`), e('span', null, notice || (selectedRow ? t`当前：${selectedRow.name}` : '')), e('span', { className: 'spacer' }), e('span', null, clientTemplates ? t('GIA 导出后可在 Lua 中按 prefabId 实例化') : t('字段在失焦或 Enter 时提交')))),
+            error ? e('div', { className: 'qxsim-status error', role: 'alert' }, '⚠ ', t(error)) : e('div', { className: 'qxsim-status' }, e('span', null, t`● ${t(snap.asset?.label) || t('控件')}编辑`), e('span', null, notice || (selectedRow ? t`当前：${selectedRow.name}` : '')), e('span', { className: 'spacer' }), e('span', null, clientTemplates ? t('GIA 导出后可在 Lua 中按 prefabId 实例化') : t('字段在失焦或 Enter 时提交')))),
           e('aside', { className: 'qxsim-inspector', 'data-quick-start-target': 'inspector' }, snap.inspector ? e(React.Fragment, null,
             e('div', { className: 'qxsim-inspector-head' },
               e('div', { className: 'qxsim-inspector-line' },

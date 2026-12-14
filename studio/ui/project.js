@@ -24,7 +24,7 @@ import {
 import { readCurrentTransform, syncPlatformTransforms } from './sync.js'
 import { hitTest, inspectorDto, layoutTree, painterBoxes, treeRows } from './inspector.js'
 import { IMAGE_FILL_ORIGINS, rawFieldDefinition, sanitizeRawFieldValue } from '../gia/raw-fields.js'
-import { assignGuids, restoreStoredAnimationLayer } from '../gia/codec.js'
+import { assignGuids, restoreStoredAnimationLayer, restoreStoredTemplateReference } from '../gia/codec.js'
 import { collectUsedGuids, nextFreeGuid } from '../gia/guid.js'
 import { migrateLayout } from './migrate-layout.js'
 import { ensureClientAssetIndices } from '../gia/asset-indices.js'
@@ -73,7 +73,10 @@ export function createProject(seed, { warnings = [] } = {}) {
     selectedId: seed.selectedId || base.selectedId,
     root: sanitizeNode(seed.root || base.root),
   }
-  walk(project.root, restoreStoredAnimationLayer)
+  walk(project.root, node => {
+    restoreStoredAnimationLayer(node)
+    restoreStoredTemplateReference(node)
+  })
   validateProjectReferences(project)
   ensureClientAssetIndices(project, { warnings })
   return project
@@ -447,6 +450,7 @@ function applyPatchMutating(project, op) {
       if (node.kind === 'keyhint' && rawKey === 'keyHintField502') normalizeKeyHintCode(rawValue, 'controller')
       node.giaRaw ||= {}
       node.giaRaw[rawKey] = rawValue
+      if (node.kind === 'reference' && rawKey === 'templateRefSlot') node.referencedPrefabId = rawValue
       if (rawKey === 'footerField505' && [0, 1].includes(node.giaRaw[rawKey])) node.canControllerFocus = node.giaRaw[rawKey] === 1
       if (node.kind === 'cursor' && rawKey === 'cursorField501' && [0, 1].includes(node.giaRaw[rawKey])) node.raycastTarget = node.giaRaw[rawKey] === 1
       if ((node.kind === 'textbox' || node.kind === 'textwindow') && rawKey === 'textAlign') {

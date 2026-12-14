@@ -215,6 +215,33 @@ renderer.ready.then(() => window.ready = true);
     assert.deepEqual(await sampleTilt(tiltScene), expected)
   }
 
+  // TILE-DIE 01: flipping the ruler moves the near cut, even when its XY
+  // projection stays the same. A planar ancestor's Z scale restores both ends.
+  const bar = tilted.parent.GetChild('Face')
+  bar.SetSizeDelta(18, 240)
+  const ends = [[120, 10], [120, 80], [120, 150]]
+  for (const [x, depth, expected] of [[51, 1, [cyan, cyan, clear]], [-51, 1, [clear, cyan, cyan]],
+    [-51, .1, [cyan, cyan, cyan]], [51, 1, [cyan, cyan, clear]]]) {
+    bar.SetLocalRotation(x, 0, 0)
+    tilted.lua('SetDepth', depth)
+    tiltScene = tilted.scene(tiltScene.revision)
+    const result = await browser.evaluate(`window.sample(${JSON.stringify(tiltScene)},false,${JSON.stringify(ends)})`)
+    assert.deepEqual(result, expected)
+  }
+  await check(tilted.scene(), [255, 255, 0], true, ends)
+
+  // A child turned back towards the screen spans the near cut. Only enabling
+  // the parent mask should trim the child too, for hard and feathered edges.
+  const stripe = bar.GetChild('Left')
+  stripe.SetLocalRotation(-51, 0, 0)
+  stripe.SetSizeDelta(14, 150)
+  stripe.SetAnchoredPosition(0, 0)
+  for (const [enabled, soft, alpha] of [[false, false, 255], [true, false, 0], [true, true, 0]]) {
+    Object.assign(bar, { enableMask: enabled, enableSoftEdge: soft, horizontalSoftRange: 0, verticalSoftRange: 1 })
+    bar.markPlayDirty()
+    for (const flat of [false, true]) await check(tilted.scene(), [255, 255, alpha], flat, ends)
+  }
+
   // Separate projected planes: viewport x=110..130, image mask x=85..125
   // with a 20-unit on-screen Pixel feather. The face behind them remains face-on.
   const projected = maskScenes().grid
@@ -291,6 +318,13 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
   const outer = project.root.children[0].children.find(n => n.id === 'mask')
   Object.assign(outer, { horizontalSoftRange: 20, verticalSoftRange: 0 })
   const inner = outer.children[0]
+  const ruler = createNode('image', { id: 'ruler', imageId: 100001, imageColor: 0xff37cbe7 })
+  for (const transform of Object.values(ruler.transformByPlatform)) {
+    transform.size = { x: 18, y: 240 }
+    transform.offset = { x: -400, y: 0 }
+    transform.rotation.x = 51
+  }
+  project.root.children[0].children.unshift(ruler)
   for (const image of [inner, ...inner.children]) for (const transform of Object.values(image.transformByPlatform)) transform.size.y = 100
   // Separate artwork exercises the editor path, not only the runtime renderer.
   for (const [id, x, imageId, fillType, origin] of [
@@ -331,6 +365,9 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
   await wait(`document.querySelector('.qxsim-stage').getBoundingClientRect().width === 1600`)
   assert.equal(await evaluate(`document.querySelectorAll('[data-mask-id="mask"] [data-control-id]').length`), 4)
   let pixel = await sample()
+  assert.deepEqual(pixel(400, 380), [55, 203, 231, 255], 'far end stays intact')
+  assert.deepEqual(pixel(400, 498), [55, 203, 231, 255], 'near end before the cut')
+  assert.deepEqual(pixel(400, 504), [0, 0, 0, 255], 'near end beyond the cut')
   assert.deepEqual(pixel(740, 450), [0, 0, 0, 255])
   assert.ok(Math.abs(pixel(760, 450)[0] - 123) <= 3, 'nested groups multiply; overlapping children share each feather')
   assert.deepEqual(pixel(800, 450), [255, 0, 0, 255])

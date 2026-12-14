@@ -43,6 +43,7 @@ export function imageMaskSpec(item, matrix) {
     matrix,
     width,
     height,
+    ...(item.depthClip ? { depthClip: item.depthClip } : {}),
     primitive: item.primitive ?? (item.imageId == null ? 'rect' : imagePrimitive(item.imageId, item.imageSource)),
     imageId: item.imageId,
     imageSource: imageSourceName(item.imageSource),
@@ -64,6 +65,8 @@ export function isHardRectMask(mask) {
 }
 
 export function imageMaskCoverage(localX, localY, mask, raster) {
+  const plane = mask.depthClip
+  if (plane && plane[0] * localX + plane[1] * localY + plane[2] < 0) return 0
   // A reversed mask only complements in local rectangle coordinates, never
   // outside the box (including the corners of a rotated box's screen bounds).
   if (!(Math.abs(localX) < mask.width / 2 && Math.abs(localY) < mask.height / 2)) return 0
@@ -118,6 +121,7 @@ export function maskedPaintScene(items) {
         nodes.push({ id, parent, z, group: false, kind: 'image', primitive: mask.primitive || 'rect', imageColor: 0,
           imageId: mask.imageId, imageSource: mask.imageSource, imageType: mask.imageType, reverseMaskArea: mask.reverseMaskArea,
           sourceWidth: mask.width, sourceHeight: mask.height, projectedMatrix: mask.matrix,
+          ...(mask.depthClip ? { depthClip: mask.depthClip } : {}),
           enableMask: true, enableSoftEdge: true, softEdgeMode: mask.softEdgeMode ?? 'Pixel',
           horizontalSoftRange: mask.width > 0 ? 100 * mask.featherX / mask.width : 0,
           verticalSoftRange: mask.height > 0 ? 100 * mask.featherY / mask.height : 0,
@@ -157,7 +161,7 @@ export function paintMaskCanvas(canvas, mask, asset, createCanvas = (w, h) => {
   const raster = mask.primitive && mask.primitive !== 'rect' ? rasterizeMask(mask, createCanvas, asset) : null
   // At the contour's own pixel centers, reading the source alpha is equivalent
   // to bilinear sampling, without four lookups per texel.
-  if (mask.width > 0 && mask.height > 0 && raster?.width === width && raster.height === height) {
+  if (!mask.depthClip && mask.width > 0 && mask.height > 0 && raster?.width === width && raster.height === height) {
     data.fill(255)
     for (let y = 0; y < height; y++) {
       const source = (y + 1) * (width + 2) + 1

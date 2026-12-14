@@ -137,7 +137,7 @@ export function createCenterNodes(React, { Field, Numeric, Switch }) {
         e(Field, { label: t('主键最大值') }, e(Numeric, { label: t('主键最大值'), value: action.max ?? 0, onChange: max => onChange({ max }) }))),
       mode === 'players' && e(PlayerChecks, { value: action.credentials, onChange: credentials => onChange({ credentials }), center, openCenter }))
   }
-  function SendNotification({ action, onChange, center, openCenter, vars, DefaultInput }) {
+  function SendNotification({ action, onChange, center, openCenter, vars, DefaultInput, allowSelf }) {
     const players = center?.players || []
     const templates = center?.notificationTemplates || []
     const template = templates.find(item => item.id === action.configId)
@@ -149,7 +149,7 @@ export function createCenterNodes(React, { Field, Numeric, Switch }) {
     }
     return e('div', { className: 'qxsim-logic-fields' },
       e(EventName, { value: action.eventName, placeholder: 'Sent', onChange: eventName => onChange({ eventName }) }),
-      e(PlayerSelect, { label: t('发送者'), value: action.from || 'PlayerSelf', allowSelf: true, center, onChange: from => onChange({ from }) }),
+      e(PlayerSelect, { label: t('发送者'), value: action.from, allowSelf, center, onChange: from => onChange({ from }) }),
       e(PlayerSelect, { label: t('接收者'), value: action.to || '', center, onChange: to => onChange({ to }) }),
       e(TemplateSelect, { value: action.configId, onChange: pickTemplate, center }),
       !players.length && e(CenterHint, { text: t('中心还没有玩家。'), openCenter }),
@@ -161,11 +161,11 @@ export function createCenterNodes(React, { Field, Numeric, Switch }) {
           e(DefaultInput, { spec: { ...field, default: content[field.name] ?? field.default }, label: `${t('通知内容')} ${field.name}`,
             onChange: value => onChange({ content: { ...content, [field.name]: value } }) }))))))
   }
-  function RequestNotifications({ action, onChange, center, openCenter }) {
+  function RequestNotifications({ action, onChange, center, openCenter, allowSelf }) {
     const templates = center?.notificationTemplates || []
     return e('div', { className: 'qxsim-logic-fields' },
       e(EventName, { value: action.eventName, placeholder: 'Inbox', onChange: eventName => onChange({ eventName }) }),
-      e(PlayerSelect, { label: t('接收对象'), value: action.to || 'PlayerSelf', allowSelf: true, center, onChange: to => onChange({ to }) }),
+      e(PlayerSelect, { label: t('接收对象'), value: action.to, allowSelf, center, onChange: to => onChange({ to }) }),
       e(TemplateSelect, { value: action.configId, onChange: configId => onChange({ configId }), center }),
       !templates.length && e(CenterHint, { text: t('中心还没有通知模板。'), openCenter }))
   }

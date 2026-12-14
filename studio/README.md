@@ -75,6 +75,8 @@ Authoring JSON、GIA、四平台布局、试玩编排、日志、回放与断言
 
 导出使用存档登记的源码，不会隐式读取磁盘 `path` 填入缺少的内联内容；仅路径脚本需另外确认文件交付。完整 JSON 存档继续作为工程备份格式，GIA 不包含模拟器的服务端逻辑或脚本同步配置。
 
+工程使用[模板引用控件](docs/control-support.md#模板引用-gia-导入)时，导出器按原生格式写入目标模板 GUID。建议把引用与目标模板一起导出，转存后核对引用是否指向对应模板。
+
 以上描述当前模拟器的导出与读取行为，不保证任意 GIA 无损往返或游戏导入结果。导入千星沙箱后核对实际脚本映射、挂载与控件索引，并查看导出警告。相关实现为 `exportGia`、`exportCombinedGia`、`exportScriptGia` 和 `withScriptMounts`。
 
 验证入口为 `test/scripts.test.mjs`、`test/partial-export.test.mjs` 和 `test/gia-loss-warnings.test.mjs`，检查整合包还原、脚本挂载、所选子树与源码损失提示；证据范围为源码核对及模拟器合成回归（`evidence_source=observed`、运行端 `simulator`、`device_status=not_required`），不新增游戏真机通过结论。

@@ -1,7 +1,7 @@
 import { t } from '../studio/i18n.js'
 export function createControlGuidSyncPanel(React) {
   const e = React.createElement
-  return function ControlGuidSyncPanel({ snap, prepare, patch, copy, onScripts, onError, reloadArchive }) {
+  return function ControlGuidSyncPanel({ snap, prepare, patch, copy, onScripts, onError, reloadArchive, reloading }) {
     const [busy, setBusy] = React.useState(false)
     const [plan, setPlan] = React.useState(null)
     const [result, setResult] = React.useState(null)
@@ -31,7 +31,7 @@ export function createControlGuidSyncPanel(React) {
         e('button', { className: 'qxsim-action', 'aria-label': t('关闭索引同步提示'), title: t('收起提示，保留待同步记录'), disabled: busy,
           onClick: () => { if (pending.length) setCollapsed(true); else setResult(null) } }, t('关闭'))),
       prompt ? e('details', { open: true }, e('summary', null, t('同步任务（粘贴给当前项目的 AI）')), e('textarea', { 'aria-label': t('AI 索引同步任务'), readOnly: true, value: prompt, rows: 5, style: { width: '100%', boxSizing: 'border-box' } }),
-        e('button', { className: 'qxsim-action', disabled: busy, onClick: run(reloadArchive) }, t('AI 已处理，重新载入存档'))) : null,
+        e('button', { className: 'qxsim-action', disabled: busy || reloading, onClick: reloadArchive }, t('AI 已处理，重新载入存档'))) : null,
       !pending.length ? e('div', null, t('核对替换结果后，在「Lua 脚本」顶部展开「实机脚本同步」更新游戏里的脚本。')) : null,
       pending.length ? e(React.Fragment, null,
         e('div', { role: 'group', 'aria-label': t('索引同步方式'), 'data-quick-start-target': 'guid-sync', style: { display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 5 } },
@@ -53,11 +53,14 @@ export function createControlGuidSyncPanel(React) {
           e('ul', null, pending.slice(0, 20).map(row => e('li', { key: row.id }, `${row.controlName}：${row.oldGuid} → ${row.newGuid}`))),
           pending.length > 20 ? e('div', null, t('这里显示前 20 项；完整映射随存档保存，复制的任务会引导 AI 读取全部。')) : null)) : null,
       plan ? e('div', { 'aria-label': t('Lua 索引同步问题') },
-        e('p', null, t('源码文件或索引映射存在冲突，本次没有修改脚本。可复制提示词给 AI 处理。')),
-        plan.issues.map((issue, i) => e('div', { key: i }, issue)),
+        e('p', null, t('源码文件或索引映射存在冲突，本次没有修改脚本。')),
+        snap.storage?.path && snap.workspace?.bound ? e('div', null,
+          t('如果 AI 已更新存档，请从磁盘重载。'), ' ',
+          e('button', { className: 'qxsim-action', disabled: busy || reloading, onClick: reloadArchive }, t('从磁盘重载'))) : null,
+        plan.issues.map((issue, i) => e('div', { key: i }, t(issue))),
         plan.rows.filter(row => row.issues.length).map(row => e('details', { key: row.id, open: true },
           e('summary', null, row.path || t('内联脚本')),
-          row.issues.slice(0, 12).map((issue, i) => e('div', { key: `i${i}` }, `${issue.line ? t`第 ${issue.line} 行：` : ''}${issue.reason}`)),
+          row.issues.slice(0, 12).map((issue, i) => e('div', { key: `i${i}` }, `${issue.line ? t`第 ${issue.line} 行：` : ''}${t(issue.reason)}`)),
           row.issues.length > 12 ? e('div', null, t('其余问题请由 AI 核对。')) : null))) : null,
       result && !pending.length ? e(React.Fragment, null,
         e('div', null, t`已替换 ${result.scripts} 个脚本的 ${result.replacements} 处文本，更新 ${result.projectFiles} 个项目文件。备份：${result.backupRoot}`),

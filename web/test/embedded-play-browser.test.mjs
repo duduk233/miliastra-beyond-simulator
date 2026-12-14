@@ -96,7 +96,7 @@ test('blocked play popup falls back to an owned iframe with saved drafts, keyboa
   assert.equal((await api('get')).ok, false)
 
   // The normal browser path still uses a separate tab, not the fallback.
-  await evaluate(`window.open = openOriginal`)
+  await evaluate(`window.open = (...args) => window.playTab = openOriginal(...args)`)
   await click('试玩')
   await wait(`!document.querySelector('.qxsim-actions button[disabled]')`)
   let popup
@@ -111,7 +111,22 @@ test('blocked play popup falls back to an owned iframe with saved drafts, keyboa
   assert.ok(popup, 'Normal play must still open its own tab')
   assert.equal(new URL(popup.url).searchParams.get('audio'), '0', 'automated play starts muted')
   assert.equal(await evaluate(`!!document.querySelector('.qxsim-play-overlay')`), false)
-  await browser.send('Target.closeTarget', { targetId: popup.targetId })
+  await wait(`playTab.document.querySelector('#state')?.textContent.includes('试玩运行中')`)
+  await evaluate(`playTab.document.querySelector('#close').click()`)
+  await wait(`playTab.closed`)
+  assert.equal((await api('get')).ok, false)
+  assert.equal(await evaluate(`document.querySelector('.qxsim-script-editor textarea').value`), source)
+
+  // A direct link has no editor window to close back to. The previous editor
+  // session in this tab must not override the session identified by the link.
+  await browser.navigate(`${app.url}/editor/play#direct-link`)
+  await wait(`document.querySelector('#state')?.textContent.includes('试玩运行中')`)
+  await evaluate(`document.querySelector('#close').click()`)
+  await wait(`location.pathname === '/editor' && !!document.querySelector('.qxsim-editor-nav')`)
+  assert.equal(await evaluate(`document.querySelector('.qxsim').dataset.qxsimSessionId`), 'direct-link')
+  await click('Lua 脚本')
+  await wait(`!!document.querySelector('.qxsim-script-editor textarea')`)
+  assert.equal(await evaluate(`document.querySelector('.qxsim-script-editor textarea').value`), '-- original')
 
   // Harness can destroy/recreate the view or change its session prop without
   // a full browser navigation. Cleanup must keep using the old session id.

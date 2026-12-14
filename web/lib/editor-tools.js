@@ -17,7 +17,7 @@ async function execute({ request, accept, hasDraft }, name, input) {
   if (name === 'qxqy_preview_status' || name === 'qxqy_preview_open') return preview(name === 'qxqy_preview_open', input.path)
   const listing = name === 'qxqy_studio_load' && !input.path
   if (hasDraft && !readOnly.has(name) && !listing && !(name === 'qxqy_studio_play' && ['get', 'stop'].includes(input.action))) {
-    throw new Error('当前有未提交的 Lua 或服务端逻辑草稿。请先在编辑器保存草稿，再重新读取。')
+    throw new Error('当前有未保存的草稿。请在编辑器检查 Lua、服务端逻辑和实机脚本同步设置，保存后再重新读取。')
   }
   const value = await request('agent', { name, input })
   if (name === 'qxqy_studio_get' || name === 'qxqy_studio_patch' || (name === 'qxqy_script_sync' && input.action === 'configure')) {

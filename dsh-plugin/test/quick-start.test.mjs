@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -109,6 +109,21 @@ test('DSH downloads an isolated lesson and keeps HTTP, AI tools, save and play o
   assert.equal((await app.post('get')).value.save.name, 'My practice copy')
   assert.equal((await app.post('save', { path: lesson.quickStart.savePath, expectedRevision: modified.version })).ok, true)
   assert.equal((await app.tool('qxqy_studio_play', { action: 'start', args: { clockMode: 'manual' } })).running, true)
+  const reload = { path: lesson.quickStart.savePath, reload: true }
+  const file = join(app.directory, reload.path), data = readFileSync(file)
+  writeFileSync(file, '{broken')
+  assert.equal((await app.post('load-archive', reload)).ok, false)
+  assert.equal((await app.post('play', { action: 'get' })).value.running, true)
+  writeFileSync(file, data)
+  await app.tool('qxqy_studio_patch', { op: { op: 'renameSave', name: 'Edit from the host' } })
+  assert.equal((await app.post('load-archive', reload)).value.needsConfirmation, true)
+  assert.equal((await app.post('get')).value.save.name, 'Edit from the host')
+  assert.equal((await app.post('play', { action: 'get' })).value.running, true)
+  const restored = (await app.post('load-archive', { ...reload, discard: true })).value.snapshot
+  assert.equal(restored.quickStart.originalId, 'conversation')
+  assert.equal(restored.save.name, 'My practice copy')
+  assert.match((await app.post('play', { action: 'get' })).error, /not started/)
+  assert.equal((await app.post('play', { action: 'start', args: { clockMode: 'manual' } })).value.running, true)
   assert.deepEqual((await app.post('quick-start-back')).value, original)
   assert.deepEqual(await app.tool('qxqy_studio_get'), original)
   assert.equal((await app.post('play', { action: 'get' })).ok, false, 'the old lesson Worker is stopped and the original has no active play')

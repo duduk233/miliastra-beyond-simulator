@@ -11,7 +11,7 @@ test('entity creation rules can be edited, saved and reloaded alongside legacy s
   const temp = mkdtempSync(join(tmpdir(), 'qxqy-server-logic-'))
   const studio = createStudio()
   const signalRule = { id: 'earn', signalName: 'Earn', actions: [
-    { kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Reward', value: { fromSignalParam: 0 } },
+    { kind: 'setCustomVariable', entityType: 'Level', name: 'Reward', value: { fromSignalParam: 0 } },
   ] }
   studio.patch({ op: 'setServerLogic', logic: { rules: [signalRule] } })
   writeFileSync(join(temp, 'game.save.json'), JSON.stringify(studio.archiveData()))
@@ -41,6 +41,8 @@ test('entity creation rules can be edited, saved and reloaded alongside legacy s
   const folders = () => evaluate(`[...document.querySelectorAll('.qxsim-rule-folder')].map(el => [el.dataset.folder, Number(el.querySelector('.qxsim-folder-toggle small').textContent)])`)
   const toggle = id => evaluate(`document.querySelector('[data-folder="${id}"] .qxsim-folder-toggle').click()`)
   assert.deepEqual(await folders(), [['Level', 1]])
+  const options = label => evaluate(`Array.from(document.querySelector('.qxsim-logic-rule:not([hidden]) [aria-label="${label}"]').options, option => option.value)`)
+  assert.deepEqual(await options('目标实体'), ['Level', 'Player1'])
   await toggle('Level')
   assert.equal(await evaluate(`document.querySelector('.qxsim-folder-toggle').ariaExpanded`), 'false')
   assert.ok(await evaluate(`document.querySelector('.qxsim-logic-title button').disabled`), 'folding does not edit the project')
@@ -90,6 +92,7 @@ test('entity creation rules can be edited, saved and reloaded alongside legacy s
   await evaluate(`document.querySelector('[aria-label="启用规则 2"]').click()`)
   await evaluate(`document.querySelector('[data-folder="Level"] .qxsim-folder-rules button').click()`)
   await set('[aria-label="规则 1 挂载实体"]', 'PlayerSelf')
+  await set('.qxsim-logic-rule:not([hidden]) [aria-label="目标实体"]', 'PlayerSelf')
   assert.ok(await evaluate(`!!document.querySelector('[data-folder="PlayerSelf"] button[title="Earn"][aria-current=true]')`))
   await set('[aria-label="玩家人数"]', '3')
   await click('保存服务端逻辑')
@@ -177,4 +180,13 @@ test('entity creation rules can be edited, saved and reloaded alongside legacy s
   const listener = (await getLogic()).rules[4]
   assert.equal(listener.entityType, 'Player2')
   assert.equal(listener.signalName, 'Signal1')
+  // Reparenting must also remove self from variable queries and replies.
+  await set(`${current} [aria-label="目标实体"]`, 'PlayerSelf')
+  await set(`${current} [aria-label="变量值来源"]`, 'variable')
+  assert.ok((await options('读取实体')).includes('PlayerSelf'))
+  await set(`${current} [aria-label="规则 5 挂载实体"]`, 'Level')
+  assert.deepEqual(await options('读取实体'), ['Level', 'Player1', 'Player2'])
+  assert.deepEqual(await options('目标实体'), ['Level', 'Player1', 'Player2'])
+  await set(`${current} [aria-label="规则 5 动作 1 类型"]`, 'sendClientScriptSignal')
+  assert.deepEqual(await options('发送目标'), ['AllPlayers', 'Player1', 'Player2'])
 })

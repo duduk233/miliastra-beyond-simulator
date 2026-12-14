@@ -11,7 +11,7 @@ test('variable definitions, save templates and row-field rules survive edit and 
   const temp = mkdtempSync(join(tmpdir(), 'qxqy-variables-'))
   const studio = createStudio()
   studio.patch({ op: 'setServerLogic', logic: { rules: [{
-    id: 'earn', signalName: 'Earn',
+    id: 'earn', entityType: 'PlayerSelf', signalName: 'Earn',
     actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Reward', value: { fromSignalParam: 0 } }],
   }] } })
   writeFileSync(join(temp, 'game.save.json'), JSON.stringify(studio.archiveData()))

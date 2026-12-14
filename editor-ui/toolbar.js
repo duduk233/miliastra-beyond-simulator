@@ -37,11 +37,12 @@ export function createToolbar(React) {
         e('strong', { className: 'qxsim-workspace-file' }, file || t('工作区存档')),
         directory ? e('small', { className: 'qxsim-workspace-dir', title: path }, directory.slice(0, -1)) : null))
   }
-  return function Toolbar({ snap, page, onPage, onWorkspace, onImport, onExport, onPartial, onSave, onPlay, opening, onReload, onFont, onCatalogs, refreshingCatalogs }) {
+  return function Toolbar({ snap, page, onPage, onWorkspace, onImport, onExport, onPartial, onSave, onPlay, opening, onRefresh, onReloadArchive, reloading, reloadNotice, onFont, onCatalogs, refreshingCatalogs }) {
     const workspace = snap.workspace?.bound ? snap.workspace.name : t('工作区未绑定')
     const name = snap.save?.name || snap.meta?.name || t('未命名存档')
     const path = snap.storage?.path || ''
-    return e('header', { className: 'qxsim-toolbar' },
+    return e('header', { className: 'qxsim-toolbar', inert: reloading },
+      reloadNotice ? e('div', { className: 'qxsim-reload-notice', role: 'status' }, reloadNotice) : null,
       e('div', { className: 'qxsim-io', 'data-quick-start-target': 'files' },
         e('button', { className: 'qxsim-brand', 'data-quick-start-target': 'project', onClick: onWorkspace,
           title: [name, snap.workspace?.path || workspace, path || snap.meta?.sourceFile].filter(Boolean).join('\n'),
@@ -49,12 +50,15 @@ export function createToolbar(React) {
           e('img', { src: brandIcon, width: 31, height: 31, alt: '', draggable: false }),
           e('span', null, e('strong', null, name), e('small', null, e('bdi', null, workspace)))),
         e(WorkspaceSave, { path, onWorkspace }),
+        path && snap.workspace?.bound ? e('button', { className: 'qxsim-action qxsim-reload', type: 'button',
+          title: `${t('从磁盘重载')}\n${path}`, 'aria-label': t('从磁盘重载'), 'aria-busy': reloading, disabled: reloading, onClick: onReloadArchive },
+          !reloading && icon(RotateCw), e('span', null, t('重载'))) : null,
         e('button', { className: 'qxsim-action', 'aria-label': t('导入'), title: t('导入存档、单项 UI 资产或 Lua'), onClick: onImport }, icon(Import), e('span', null, t('导入')))),
       e('nav', { className: 'qxsim-editor-nav', 'aria-label': t('编辑页面'), 'data-quick-start-target': 'navigation' },
         pages.map(([id, glyph, label]) => e('button', { key: id, className: page === id ? 'active' : '', title: t(label), 'aria-label': t(label), 'aria-pressed': page === id, onClick: () => onPage(id) }, icon(glyph), e('span', null, t(label))))),
       e('div', { className: 'qxsim-actions' },
         e(Dropdown, { compact: true, name: 'settings', label: t('设置'), trigger: icon(Settings) },
-          e('button', { onClick: onReload, 'aria-label': t('重新载入') }, icon(RotateCw), t('重新载入')),
+          e('button', { onClick: onRefresh, title: t('刷新当前会话，不读取磁盘存档') }, icon(RotateCw), t('刷新会话')),
           e('button', { onClick: onCatalogs, disabled: refreshingCatalogs }, icon(Blocks), t('刷新素材目录')),
           e('button', { onClick: onFont, 'aria-label': t('字体设置') }, icon(Type), t('字体设置')),
           e('select', { className: 'qxsim-control qxsim-language', 'aria-label': t('界面语言'), title: t('界面语言'), value: getLanguagePreference(), onChange: event => setLanguagePreference(event.target.value) },

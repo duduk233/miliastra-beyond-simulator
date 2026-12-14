@@ -34,8 +34,10 @@ test('invalid disk updates report a persistent error and recover without switchi
   const { workspace, controller, app } = await fixture(t)
   controller.saveArchive('current.json')
   await app.session.open('current.json')
+  await app.session.play('start', { clockMode: 'manual' })
   writeFileSync(join(workspace, 'current.json'), '{broken')
   assert.equal(await app.session.refreshFromDisk(), false)
+  assert.equal((await app.session.play('get')).running, true)
   assert.ok(app.session.lastError)
   assert.equal(app.session.activePath, 'current.json')
   controller.patch({ op: 'renameSave', name: 'Recovered file' })
@@ -43,6 +45,7 @@ test('invalid disk updates report a persistent error and recover without switchi
   await app.session.refreshFromDisk()
   assert.equal(app.session.lastError, '')
   assert.equal(app.session.state().snapshot.save.name, 'Recovered file')
+  await assert.rejects(app.session.play('get'), /not started/)
 })
 
 test('a queued disk refresh cannot undo an explicit preview switch', async t => {

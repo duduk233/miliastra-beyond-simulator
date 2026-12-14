@@ -325,10 +325,14 @@ export class Control {
     if (i < 0) return false
     const max = arr.length - 1
     if (!Number.isInteger(index) || index < 0 || index > max) return false
+    const target = max - index
+    if (target === i) return true
     arr.splice(i, 1)
-    arr.splice(max - index, 0, this)
-    this._parent.markPlayDirty(true)
-    this.markPlayDirty()
+    arr.splice(target, 0, this)
+    // Only the moved sibling and those it crossed have new z positions.
+    // Their children keep their local transforms and any pending edits.
+    const last = Math.max(i, target)
+    for (let j = Math.min(i, target); j <= last; j += 1) arr[j].markPlayDirty()
     return true
   }
 

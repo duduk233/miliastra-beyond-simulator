@@ -8,6 +8,70 @@ import { createNode } from '../../studio/ui/authoring.js'
 import { createWebServer } from '../server.js'
 import { startTestBrowser } from './browser-helper.mjs'
 
+test('disk reload resolves an externally fixed GUID conflict, protects drafts and never rewrites the save', { skip: !process.env.QXQY_BROWSER, timeout: 60_000 }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'qxqy-reload-'))
+  const file = join(directory, 'room.save.json')
+  const studio = createStudio()
+  const template = studio.archiveData().assets.client.root.children[0]
+  const source = `local prefab = ${template.guid}`
+  studio.patch({ op: 'addScript', path: 'main.lua', source })
+  studio.patch({ op: 'selectAsset', assetType: 'client-control-template' })
+  studio.patch({ op: 'setControlGuid', id: template.id, guid: 1073745123 })
+  const disk = studio.archiveData()
+  writeFileSync(file, JSON.stringify(disk))
+  const app = await createWebServer({ workspace: directory, initialPath: 'room.save.json', port: 0 })
+  let browser
+  t.after(async () => {
+    await browser?.close()
+    await app.close()
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  })
+  browser = await startTestBrowser(directory)
+  const { evaluate, wait } = browser
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`)
+  const reload = '.qxsim-toolbar [aria-label="从磁盘重载"]'
+  const lua = 'textarea[aria-label="Lua 源码"]'
+  const confirm = 'dialog[open][aria-label="从磁盘重载"]'
+  await browser.navigate(`${app.url}/editor`)
+  await wait(`!!document.querySelector('[aria-label="Lua 索引同步"]')`)
+
+  // An external edit can preserve the same project name, script ID and revision.
+  const fixed = 'local prefab = 1073745123'
+  disk.assets.scripts[0].source = fixed
+  disk.controlGuidChanges = []
+  writeFileSync(join(directory, 'main.lua'), fixed)
+  writeFileSync(file, JSON.stringify(disk))
+  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent === '全量替换脚本索引').click()`)
+  await wait(`document.querySelector('[aria-label="Lua 索引同步问题"]')?.innerText.includes('存档源码与项目文件不同')`)
+  await click('[aria-label="Lua 索引同步问题"] button')
+  await wait(`!document.querySelector('[aria-label="Lua 索引同步"]') && document.body.innerText.includes('待同步索引 0 项')`)
+  await click('button[aria-label="Lua 脚本"]')
+  await wait(`document.querySelector('${lua}')?.value === '${fixed}'`)
+
+  await evaluate(`document.querySelector('${lua}').select()`)
+  await browser.send('Input.insertText', { text: '-- unsaved' }, browser.sessionId)
+  await wait(`!!document.querySelector('[aria-label="保存存档"]')`)
+  await click(reload)
+  await wait(`!!document.querySelector('${confirm}')`)
+  await click(`${confirm} footer button:first-child`)
+  await wait(`!document.querySelector('${confirm}')`)
+  assert.equal(await evaluate(`document.querySelector('${lua}').value`), '-- unsaved')
+
+  writeFileSync(file, '{')
+  await click(reload)
+  await wait(`!!document.querySelector('${confirm}')`)
+  await click(`${confirm} footer button:last-child`)
+  await wait(`!!document.querySelector('${confirm} [role="alert"]')`)
+  assert.equal(await evaluate(`document.querySelector('${lua}').value`), '-- unsaved')
+  disk.assets.scripts[0].source = '-- from disk'
+  writeFileSync(file, JSON.stringify(disk))
+  await click(`${confirm} footer button:last-child`)
+  await wait(`!document.querySelector('${confirm}') && document.querySelector('${lua}')?.value === '-- from disk'`)
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="保存存档"]')`), false)
+  assert.equal(readFileSync(file, 'utf8'), JSON.stringify(disk))
+  assert.equal(readFileSync(join(directory, 'main.lua'), 'utf8'), fixed)
+})
+
 test('server index editor resolves a client autofill collision and persists both mappings', { skip: !process.env.QXQY_BROWSER, timeout: 60_000 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), 'qxqy-guid-browser-'))
   const archive = createStudio().archiveData()
@@ -36,6 +100,7 @@ test('server index editor resolves a client autofill collision and persists both
   const { evaluate, wait } = browser
   await browser.navigate(app.url + '/editor')
   await wait(`!!document.querySelector('[data-quick-start-target="load-archive"]')`)
+  assert.equal(await evaluate(`!!document.querySelector('.qxsim-reload')`), false, 'a detached project has no reload target')
   await evaluate(`document.querySelector('[data-quick-start-target="load-archive"]').click()`)
   await wait(`document.querySelector('.qxsim-archives button small')?.textContent === '${path}'`)
   await evaluate(`document.querySelector('.qxsim-archives button').click()`)

@@ -8,6 +8,7 @@ import {
   canvasBox,
   composeRectSpace,
   computeRect,
+  depthClip,
   invertMatrix,
   projectRectSpace,
   rectScenePose,
@@ -368,18 +369,19 @@ function compactPaint(control, box, transform) {
 
 export function paintList(session, boxes = runtimeLayout(session)) {
   const out = []
-  const transforms = runtimeTransforms(session, boxes)
-  function rec(control, clips = [], masks = []) {
+  function rec(control, parentSpace, clips = [], masks = []) {
     const box = boxes.get(control.Id)
     if (!box || control.visible === false || !box.activeInHierarchy) return
-    const matrix = transforms.get(control.Id)
-    if (!matrix) return
+    const space = composeRectSpace(parentSpace, box, control)
+    const matrix = projectRectSpace(space)
     const transform = paintTransform(box, matrix)
+    const clip = depthClip(space, box)
     const spec = control.kind === 'image' && control.enableMask === true
-      ? imageMaskSpec({ ...visualFields(control, box), id: control.Id }, centerMaskMatrix(matrix, box.centerX, box.centerY)) : null
+      ? imageMaskSpec({ ...visualFields(control, box), id: control.Id, depthClip: clip }, centerMaskMatrix(matrix, box.centerX, box.centerY)) : null
     const nextMasks = spec ? [...masks, spec] : masks
     const paint = () => out.push({
       ...compactPaint(control, box, transform),
+      ...(clip ? { depthClip: clip } : {}),
       ...(clips.length ? { clipPolygons: clips } : {}),
       ...(nextMasks.length ? { masks: nextMasks } : {}),
     })
@@ -389,11 +391,11 @@ export function paintList(session, boxes = runtimeLayout(session)) {
       const itemClips = control._gridItems?.includes(children[i])
         ? [...clips, rectClipPolygon(box.width, box.height, transform.matrix)]
         : clips
-      rec(children[i], itemClips, nextMasks)
+      rec(children[i], space, itemClips, nextMasks)
     }
     if (control.kind === 'grid') paint()
   }
-  for (const root of session.runtime.roots) rec(root)
+  for (const root of session.runtime.roots) rec(root, null)
   return out
 }
 
@@ -447,6 +449,7 @@ function sceneFingerprint(node) {
     node.parent, node.z, node.group ? 1 : 0,
     m.a, m.b, m.c, m.d, m.tx, m.ty,
     p ? [p.a, p.b, p.c, p.d, p.tx, p.ty].join(',') : '',
+    node.depthClip,
     node.kind, node.name, node.sourceWidth, node.sourceHeight, node.pressed,
     node.primitive, node.imageColor, node.imageId, node.imageSource, node.imageType,
     node.fillType, node.fillHorizontalType, node.fillVerticalType, node.fillRadial90Type, node.fillRadialType, node.fillAmount,
@@ -460,6 +463,7 @@ function sceneFingerprint(node) {
 }
 
 function sceneNode(control, parentId, box, pose, z, paintedChildren) {
+  const clip = PAINT_KINDS.has(control.kind) && depthClip(pose.spatial, box, true)
   // tree-v1 z is the stored front-to-back tree position, not Lua's numeric
   // sibling index. Keep this wire convention; renderers negate the position.
   return {
@@ -471,6 +475,7 @@ function sceneNode(control, parentId, box, pose, z, paintedChildren) {
     // Optional tree-v1 override in the nearest planar ancestor's coordinates.
     // A tilted node's hierarchy carrier stays untransformed; its face doesn't.
     ...(pose.spatial ? { projectedMatrix: projectRectSpace(pose.spatial) } : {}),
+    ...(clip ? { depthClip: clip } : {}),
     ...visualFields(control, box),
   }
 }

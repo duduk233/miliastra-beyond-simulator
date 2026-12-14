@@ -42,7 +42,7 @@ function serverLogic() {
         entityType: 'Level',
         signalName: 'Pay',
         actions: [{
-          kind: 'modifyStruct', entityType: 'PlayerSelf', name: '1_chip_1',
+          kind: 'modifyStruct', entityType: 'Player1', name: '1_chip_1',
           index: 0, field: 'Gold', value: { fromSignalParam: 0 },
         }],
       },
@@ -154,6 +154,7 @@ end`,
   // The mounted Lua script sends the declared Pay signal during OnStart, so the
   // Level signal rule has already filled row 1 of the save template.
   assert.deepEqual(byName('Player1', '1_chip_1').value, [{ Gold: 42, Items: [1] }, { Gold: 5, Items: [1] }])
+  assert.equal(byName('Player2', '1_chip_1').value[0].Gold, 5)
   assert.equal(byName('Player1', 'Ready').value, true)
 
   await play('serverSet', { entityType: 'Level', name: 'Score', value: 8 })

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, realpathSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createWebServer } from '../server.js'
@@ -47,6 +47,21 @@ test('editor isolates tabs, preserves sessions on reload, and protects disk save
   assert.equal((await call('a', 'play', { action: 'pause' })).value.paused, true)
   await call('a', 'get')
   assert.equal((await call('a', 'play', { action: 'get' })).value.paused, true)
+  const reload = { path: saved.value.path, reload: true }
+  assert.equal((await call('a', 'load-archive', { ...reload, discard: true })).status, 400, 'an import detached this tab from the original file')
+  assert.equal((await call('a', 'play', { action: 'get' })).value.paused, true)
+  await call('b', 'play', { action: 'start', args: { clockMode: 'manual' } })
+  writeFileSync(path, '{broken')
+  assert.equal((await call('b', 'load-archive', reload)).status, 400)
+  assert.equal((await call('b', 'play', { action: 'get' })).value.running, true)
+  assert.equal((await call('b', 'get')).value.save.name, b.save.name)
+  writeFileSync(path, latest)
+  const updated = (await call('b', 'load-archive', reload)).value.snapshot
+  assert.equal(updated.save.name, 'Editor A2')
+  assert.equal(updated.storage.dirty, false)
+  assert.match((await call('b', 'play', { action: 'get' })).error, /not started/)
+  assert.equal((await call('b', 'save', { expectedRevision: updated.version })).status, 200, 'the new disk fingerprint is used')
+  assert.equal((await call('a', 'play', { action: 'get' })).value.paused, true, 'the other tab keeps its own round')
   for (const route of ['/editor', '/editor.js', '/editor.css', '/editor/play', '/editor/play.js', '/editor/play.css', '/editor/play-renderer.js']) {
     const response = await fetch(app.url + route)
     assert.equal(response.status, 200, route)
