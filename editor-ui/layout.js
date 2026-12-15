@@ -86,6 +86,7 @@ export const EDITOR_LAYOUT_CSS = `
 .qxsim .qxsim-asset-switch button,.qxsim .qxsim-tabs button{border-radius:5px}
 @container(max-width:1420px){
  .qxsim:lang(en) .qxsim-io .qxsim-action:not(.qxsim-workspace-save) span{display:none}
+ .qxsim:lang(en) .qxsim-tree .qxsim-add-toggle svg{display:none}
 }
 @container(max-width:1180px){
  .qxsim-main{grid-template-columns:218px minmax(0,1fr) 295px}.qxsim-action{padding-inline:8px}

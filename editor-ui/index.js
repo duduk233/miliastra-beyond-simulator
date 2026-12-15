@@ -4,7 +4,7 @@ import { createLogicPage, LOGIC_PAGE_CSS } from './logic-page.js'
 import { UI_WORKBENCH_CSS } from './ui-workbench.js'
 import { createComparison, visibleControls, COMPARISON_CSS } from './comparison.js'
 import { createTools } from './tools.js'
-import { Search, Eye, EyeOff, Monitor, Smartphone, Plus, X, ChevronDown, Square, Layers, Image, Type, MousePointer2, Grid2X2, Link2, Keyboard, Sparkles, Maximize, RectangleHorizontal, Text, Copy, Check, Package, Trash2 } from 'lucide'
+import { Search, Eye, EyeOff, Monitor, Smartphone, Plus, X, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Square, Layers, Image, Type, MousePointer2, Grid2X2, Link2, Keyboard, Sparkles, Maximize, RectangleHorizontal, Text, Copy, Check, Package, Trash2 } from 'lucide'
 import { createToolbar } from './toolbar.js'
 import { createWorkspacePicker } from './workspace-picker.js'
 import { EDITOR_LAYOUT_CSS } from './layout.js'
@@ -467,6 +467,16 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       const [page, setPage] = React.useState('ui'); const [inspectorTab, setInspectorTab] = React.useState('base')
       const [tutorialLocation, setTutorialLocation] = React.useState(null)
       const [zoom, setZoom] = React.useState('fit'); const [hiddenCanvasIds, setHiddenCanvasIds] = React.useState({}); const [search, setSearch] = React.useState(''); const [addMode, setAddMode] = React.useState('template')
+      const [collapsedByAsset, setCollapsedByAsset] = React.useState({})
+      const query = search.trim().toLowerCase()
+      const treeList = React.useRef(null)
+      const revealRow = React.useRef(false)
+      React.useEffect(() => { setCollapsedByAsset({}) }, [sessionId])
+      React.useLayoutEffect(() => {
+        if (!revealRow.current || query || !treeList.current?.clientHeight) return
+        treeList.current.querySelector('.qxsim-row.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        revealRow.current = false
+      }, [snap, query, page, pane])
       const [selectedScriptId, setSelectedScriptId] = React.useState('')
       const [scriptDraft, setScriptDraft] = React.useState(null)
       const [logicDraft, setLogicDraft] = React.useState({ version: 1, rules: [], dirty: false })
@@ -475,17 +485,32 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       const comparison = useComparison(snap, hiddenCanvasIds, setHiddenCanvasIds, patch, setNotice)
       const visible = React.useMemo(() => snap && visibleControls(snap.boxes, snap.tree, hiddenCanvasIds),
         [snap?.boxes, snap?.tree, hiddenCanvasIds])
-      function accept(next, { replaceProject = false, keepPage = false } = {}) {
+      function accept(next, { replaceProject = false, keepPage = false, revealSelection = false } = {}) {
+        const previous = snapRef.current
         snapRef.current = next; setSnap(next)
         if (replaceProject) {
           // Different files (or two versions of one file) can share IDs and revisions.
           resetProject(); setSyncDraft(false); setReloadNotice('')
+          revealRow.current = false
           comparison.reset()
           catalogChecks.current.clear()
           setSavePath(null); setExportMode(''); setExported(''); setSyncStatus('')
-          setScriptDraft(null); setSearch(''); setHiddenCanvasIds({}); setInspectorTab('base')
+          setScriptDraft(null); setSearch(''); setHiddenCanvasIds({}); setCollapsedByAsset({}); setInspectorTab('base')
           setPane(next.inspector ? 'properties' : 'tree'); setAdding(false); setExportWarnings([])
           if (!keepPage) setPage('ui')
+        } else if (revealSelection || (previous?.asset.type === next.asset.type && previous.selectedId !== next.selectedId)) {
+          // Reveal only the path to the new selection. Editing a property or switching
+          // between assets should not reopen a branch the user just collapsed.
+          const type = next.asset.type
+          revealRow.current = true
+          setCollapsedByAsset(current => {
+            if (!current[type]?.size) return current
+            const ancestors = next.tree.find(row => row.id === next.selectedId)?.ancestorIds || []
+            if (!ancestors.some(id => current[type].has(id))) return current
+            const collapsed = new Set(current[type])
+            for (const id of ancestors) collapsed.delete(id)
+            return { ...current, [type]: collapsed }
+          })
         }
         if (next?.scripts) {
           setSelectedScriptId((prev) => next.scripts.some((row) => row.id === prev) ? prev : (next.scripts[0]?.id || ''))
@@ -545,7 +570,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
             const change = typeof op === 'function' ? op(current) : op
             if (!change) return current
             const next = await callApi(sessionId, 'patch', { op: { ...change, expectedRevision: current.version } })
-            setError(''); return accept(next)
+            setError(''); return accept(next, { revealSelection: ['select', 'pick', 'reparent'].includes(change.op) })
           } catch (reason) {
             setError(reason?.message || String(reason))
             if (/revision conflict/.test(String(reason?.message || reason))) await reload()
@@ -879,7 +904,26 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
           return next
         })
       }
-      const filteredRows = snap.tree.filter((row) => !search.trim() || `${row.name} ${row.label} ${t(row.label)}`.toLowerCase().includes(search.trim().toLowerCase()))
+      const assetType = snap.asset.type
+      const collapsed = collapsedByAsset[assetType]
+      const filteredRows = query
+        ? snap.tree.filter(row => `${row.name} ${row.label} ${t(row.label)}`.toLowerCase().includes(query))
+        : collapsed?.size ? snap.tree.filter(row => !row.ancestorIds.some(id => collapsed.has(id))) : snap.tree
+      const hasCollapsed = snap.tree.some(row => row.childCount && collapsed?.has(row.id))
+      const toggleAllLabel = hasCollapsed ? t('展开所有层级') : t('收起所有层级')
+      function toggleAll() {
+        const ids = hasCollapsed ? new Set() : new Set(snap.tree.filter(row => row.childCount).map(row => row.id))
+        setCollapsedByAsset(current => ({ ...current, [assetType]: ids }))
+      }
+      function toggleBranch(event, id) {
+        event.stopPropagation()
+        setCollapsedByAsset(current => {
+          const ids = new Set(current[assetType])
+          if (ids.has(id)) ids.delete(id)
+          else ids.add(id)
+          return { ...current, [assetType]: ids }
+        })
+      }
       const selectedRow = snap.tree.find((row) => row.id === snap.selectedId)
       const parentCandidates = clientTemplates && selectedRow
         ? snap.tree.filter((row) => row.id !== selectedRow.id && !(row.ancestorIds || []).includes(selectedRow.id))
@@ -930,18 +974,25 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
           e('aside', { className: 'qxsim-tree', 'data-quick-start-target': 'tree' },
             e('div', { className: 'qxsim-pane-head' }, e('div', { className: 'qxsim-pane-title' }, t('控件树')),
               e('span', { className: 'qxsim-muted', title: clientTemplates ? t`${snap.asset.templateCount} 个模板 / ${snap.tree.length} 个控件` : t`${snap.tree.length} 个节点` }, snap.tree.length),
+              !query && snap.tree.some(row => row.childCount) && e('button', { type: 'button', className: 'qxsim-tree-toggle-all', title: toggleAllLabel,
+                'aria-label': toggleAllLabel, onClick: toggleAll }, icon(hasCollapsed ? ChevronsUpDown : ChevronsDownUp, 16)),
               e('button', { className: 'qxsim-action qxsim-add-toggle', 'aria-expanded': adding, onClick: () => setAdding(!adding) }, icon(adding ? X : Plus, 14), t('添加'))),
             e('div', { className: 'qxsim-asset-switch', 'aria-label': t('编辑资源类型') },
               e('button', { className: clientTemplates ? '' : 'active', title: t('编辑存档内的服务端 UI 控件'), onClick: () => void selectAsset('server-control-template') }, t('UI控件-服务端')),
               e('button', { className: clientTemplates ? 'active' : '', title: t('编辑存档内的客户端控件模板'), onClick: () => void selectAsset('client-control-template') }, t('UI控件-客户端'))),
             e('label', { className: 'qxsim-search' }, icon(Search), e('input', { value: search, placeholder: clientTemplates ? t('搜索模板或控件') : t('搜索控件'), onChange: (event) => setSearch(event.target.value) }), search ? e('button', { onClick: () => setSearch('') }, '×') : null),
-            e('div', { className: 'qxsim-tree-scroll' }, filteredRows.length ? filteredRows.map((row) => {
+            e('div', { className: 'qxsim-tree-scroll', ref: treeList }, filteredRows.length ? filteredRows.map((row) => {
               const meta = KIND_META[row.kind] || [Square, row.label]
               const template = clientTemplates && row.depth === 0
               const canvasHidden = canvasHiddenIds.has(row.id)
               const selfHidden = Boolean(hiddenCanvasIds[row.id])
+              const closed = collapsed?.has(row.id)
+              const toggleLabel = closed ? t`展开 ${row.name}` : t`收起 ${row.name}`
               return e('div', { key: row.id, className: `qxsim-row${template ? ' template-root' : ''}${row.id === snap.selectedId ? ' active' : ''}${canvasHidden ? ' canvas-hidden' : ''}`, style: { paddingLeft: 6 + row.depth * 14 }, title: `${t(meta[1])} / ${row.name} / GUID ${row.guid ?? row.id}`, onClick: () => selectRow(row.id) },
-                e('span', { className: 'qxsim-chevron' }, row.childCount ? icon(ChevronDown, 12) : null), e('span', { className: 'qxsim-kind' }, icon(meta[0], 15)),
+                row.childCount && !query ? e('button', { className: 'qxsim-chevron', type: 'button', title: toggleLabel, 'aria-label': toggleLabel,
+                  'aria-expanded': !closed, onClick: event => toggleBranch(event, row.id) }, icon(closed ? ChevronRight : ChevronDown, 14))
+                  : e('span', { className: 'qxsim-chevron' }),
+                e('span', { className: 'qxsim-kind' }, icon(meta[0], 15)),
                 e('div', { className: 'qxsim-row-name' }, e('span', { className: 'qxsim-row-label' }, row.name), template && e('span', { className: 'qxsim-template-id' }, t('模板'), ` #${row.guid ?? row.id}`)),
                 e('span', { className: 'qxsim-row-end' }, row.incomplete ? e('span', { className: 'qxsim-incomplete' }, t('暂不支持')) : null,
                   e('button', { className: `qxsim-eye${selfHidden ? ' off' : ''}`, type: 'button', title: selfHidden ? t('在画布上显示（不影响控件初始可见性）') : t('在画布上隐藏（不影响控件初始可见性）'), 'aria-label': t`${row.name}画布可见性`, 'aria-pressed': !selfHidden, onClick: (event) => toggleCanvasVisible(event, row.id) }, icon(selfHidden ? EyeOff : Eye, 15))))
@@ -959,7 +1010,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
               [['auto', '按键：跟随画布'], ['keyboard', '按键：键鼠'], ['controller', '按键：手柄']].map(([value, label]) => e('option', { key: value, value }, t(label)))),
             e('select', { className: 'qxsim-control zoom', 'aria-label': t('画布缩放'), value: zoom, onChange: (event) => setZoom(event.target.value) }, [['fit', t('适应')], ['0.25', '25%'], ['0.5', '50%'], ['0.75', '75%'], ['1', '100%']].map(([value, label]) => e('option', { key: value, value }, label)))),
             e(Board, { snap, comparison, boxes: renderBoxes, renderStage, zoom, onPick: (point, id) => {
-              setPane('properties')
+              setPane('properties'); setSearch('')
               void patch(id ? { op: 'select', id } : { op: 'pick', ...point }).catch(() => {})
             } }),
             error ? e('div', { className: 'qxsim-status error', role: 'alert' }, '⚠ ', t(error)) : e('div', { className: 'qxsim-status' }, e('span', null, t`● ${t(snap.asset?.label) || t('控件')}编辑`), e('span', null, notice || (selectedRow ? t`当前：${selectedRow.name}` : '')), e('span', { className: 'spacer' }), e('span', null, clientTemplates ? t('GIA 导出后可在 Lua 中按 prefabId 实例化') : t('字段在失焦或 Enter 时提交')))),

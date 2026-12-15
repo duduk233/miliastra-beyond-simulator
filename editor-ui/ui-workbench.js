@@ -3,7 +3,7 @@ import { EDITOR_CHECKER } from '../studio/constants.js'
 export const UI_WORKBENCH_CSS = `
 :is(.qxsim-main,.qxsim-export-preview){--qwb-brand:var(--action-primary);--qwb-tint:color-mix(in srgb,var(--blue) 10%,var(--panel));--qwb-soft:color-mix(in srgb,var(--line) 62%,var(--panel));--qwb-fill:var(--panel2);--qwb-desk:#f1f3f5;--qwb-dot:#d6dbe0;--qwb-ring:color-mix(in srgb,var(--blue) 26%,transparent);--qwb-danger:#bc4242;--qwb-shadow:0 8px 24px #1223391f;font-variant-numeric:tabular-nums}
 .qxsim[data-theme=dark] :is(.qxsim-main,.qxsim-export-preview){--qwb-brand:#a5c8ff;--qwb-tint:color-mix(in srgb,var(--blue) 17%,var(--panel));--qwb-soft:color-mix(in srgb,var(--line) 66%,var(--panel));--qwb-desk:#12151b;--qwb-dot:#2f3745;--qwb-ring:color-mix(in srgb,var(--blue) 34%,transparent);--qwb-danger:#ff9797;--qwb-shadow:0 10px 28px #0006}
-.qxsim-main .qxsim-tree>.qxsim-pane-head{height:46px;flex:0 0 46px;justify-content:flex-start;gap:6px;padding:0 14px;border-bottom:0}
+.qxsim-main .qxsim-tree>.qxsim-pane-head{height:46px;flex:0 0 46px;justify-content:flex-start;gap:4px;padding:0 10px;border-bottom:0}
 .qxsim-main .qxsim-pane-title{font-size:13px;font-weight:650}
 .qxsim-main .qxsim-add-toggle{height:28px;background:var(--tint);border:0;color:var(--accent);padding:0 7px;margin-left:auto;gap:3px}
 .qxsim-main .qxsim-add button{display:flex;align-items:center;justify-content:center;gap:4px}
@@ -24,12 +24,16 @@ export const UI_WORKBENCH_CSS = `
 .qxsim-main .qxsim-row:hover{background:var(--qwb-fill)}
 .qxsim-main .qxsim-row.active{background:var(--qwb-tint);color:var(--qwb-brand);font-weight:600;box-shadow:inset 3px 0 var(--qwb-brand)}
 .qxsim-main .qxsim-row:not(.template-root):before{left:14px;border-left-color:var(--qwb-soft)}
+.qxsim-main .qxsim-row:first-child:before{display:none}
 .qxsim-main .qxsim-row.template-root{height:48px;margin-top:2px;border:0;font-weight:600}
 .qxsim-main .qxsim-row-name{min-width:0}.qxsim-main .qxsim-row-label{display:block}
 .qxsim-main .qxsim-template-id{display:block;font-size:11px;margin-top:2px}
 .qxsim-main .qxsim-row.template-root:not(:hover):not(.active){background:transparent}
 .qxsim-main .qxsim-row.template-root:first-child{margin-top:0}
-.qxsim-main .qxsim-chevron{width:12px;color:var(--muted);font-size:8px}
+.qxsim-main :is(.qxsim-chevron,.qxsim-tree-toggle-all){display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--muted)}
+.qxsim-main .qxsim-chevron{margin-inline:-6px}
+.qxsim-main :is(button.qxsim-chevron,.qxsim-tree-toggle-all):hover{background:var(--qwb-tint);color:var(--qwb-brand)}
+.qxsim-main :is(button.qxsim-chevron,.qxsim-tree-toggle-all):focus-visible{outline:2px solid var(--qwb-brand);outline-offset:-2px}
 .qxsim-main .qxsim-row .qxsim-kind{width:18px;height:18px;flex:0 0 18px;border:0;border-radius:0;background:transparent;color:var(--muted);font-size:12px}
 .qxsim-main .qxsim-row.active :is(.qxsim-chevron,.qxsim-kind){color:inherit}
 .qxsim-main .qxsim-eye{width:22px;height:22px;border-radius:5px;color:var(--muted);font-size:13px}
