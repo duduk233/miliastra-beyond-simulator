@@ -4,15 +4,17 @@
 
 ## 安装与更新
 
-插件需要 Node.js 22+。CLI 还要满足宿主要求，Harness 0.2.2 需要 Node.js 24.9+，[0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1) 要求 `^24.22.3 || >=26.13.1`。GitHub 源码安装另需 Git。以下为 CLI Web 安装示例，Desktop 内置命令与 profile 操作见[恢复指引](docs/session-recovery.md#用户恢复步骤)。任选一种：
+插件需要 Node.js 22+。CLI 还要满足宿主要求，Harness 0.2.2 需要 Node.js 24.9+，[0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1) 和 0.3.0-rc.2 要求 `^24.22.3 || >=26.13.1`。GitHub 源码安装另需 Git。以下为 CLI Web 安装示例，Desktop 内置命令与 profile 操作见[恢复指引](docs/session-recovery.md#用户恢复步骤)。任选一种：
 
 ```powershell
 dsh plugin --profile web add dsh-plugin-beyond-simulator
 dsh plugin --profile web add github:duduk233/miliastra-beyond-simulator
-dsh plugin --profile web add ./release/dsh-plugin-beyond-simulator-3.0.0.tgz
+dsh plugin --profile web add ./release/dsh-plugin-beyond-simulator-3.0.1.tgz
 ```
 
 更新也用`add`，之后重启Harness；`dsh --profile web --dump-config`检查加载，`dsh web`启动。tarball文件名以当次`release/manifest.json`为准，在其他目录安装时使用绝对路径。
+
+Desktop 安装或启用时若只看到 `Command failed with exit code 1`，先在托盘完整退出 Harness 再重试。Windows 会锁住已加载的 Canvas DLL，运行中的宿主可能让 pnpm 在替换 `node_modules` 时失败；这不是版本不兼容，重开后再装即可。安装成功后到 **插件** 页确认版本和启用状态，再重启会话。
 
 源码安装入口是仓库根，`prepare`负责构建；`dsh-plugin/`只是内部包。pnpm若拒绝构建，按实际错误批准本插件或精确Git依赖键。预构建包无需源码和构建工具；详见[分发说明](../DISTRIBUTION.md#harness-安装入口)。
 
@@ -46,9 +48,10 @@ DSH 通过当前会话使用[共享工具](../web/README.md#webmcp)中的工程�
 - 0.3 的 [Native / PTC 根注册表](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/docs/upgrade-guide/v0.2.3-alpha.2/tool-registry-roots/guide.zh.md) 由宿主选择。插件通过 `ctx.tools.register(defineTool(...))` 注册 14 个工具。Native 模式可直接调用，PTC 模式经 `run_code` 调用，后者的根列表只显示 `run_code`。检查预设工具时应使用实际会话作用域。
 - 0.3 的 [Web 路由](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/host/webserver/README.md) 需要宿主认证。模拟器只向所有者连接开放本地工程、试玩和资源，分享会话的访客没有这些权限。旧版由宿主处理登录。模拟器绑定本机的原始工程目录，进入其他工作树或使用 SSH 时，请核对编辑器显示的工程路径。
 - 新版默认使用声明式预设；构建从主维护源生成注册项与旧目录副本，更新旧 `.agent-presets` 不一定生效。Persona 变量与用户副本处理见[预设说明](../agent/wonderland-lua-builder/README.md#persona-工作目录变量兼容性)，`list-agents` 入口及持久化接口见[会话恢复](docs/session-recovery.md)。
+- 0.3.0-rc.2 移除了 `workflow-worker-thread`、`tool-subagent-control/list-agents` 子路径和 `backgroundMode` / `enableRunInBackground` 配置。预设按 `baseUrl`（缺失时回退 `process.argv[1]`）解析可选行：解析失败一律禁用该行；`workflow-worker-thread` 只有确认 PTC 不存在且自身包存在时才启用，避免 Electron 宿主因入口路径缺失而误加载已删除的包。
 - 嵌入预设的 `baseUrl` 可能来自合成 profile，Skill 须按安装包定位；旧目录预设才使用相邻 `skills/`。`test:harness` 验证正文及 `references/workflow.md` 可读，不能只检查菜单可见。
 - 子智能体选模使用官方 `modelSelection/modelDiscovery` 能力声明；白名单由 Host 管理，设置何时生效取决于宿主版本，见[预设模型选择](../agent/wonderland-lua-builder/README.md#子智能体模型选择)。
-- 模拟器绑定会话原始工程 cwd；Shell 切目录不切换编辑工程。工具定义、JSON 输出、附件、HTTP 路由、ModuleLoader 与 `conversation.view` 由适配层对接，共享 VM/存档不按宿主版本另建分支。子代理与 Agent Team 调度由官方插件处理，旧 `backgroundMode` 不构成新版同步等待承诺。
+- 模拟器绑定会话原始工程 cwd；Shell 切目录不切换编辑工程。工具定义、JSON 输出、附件、HTTP 路由、ModuleLoader 与 `conversation.view` 由适配层对接，共享 VM/存档不按宿主版本另建分支。子代理与 Agent Team 调度由官方插件处理；0.3.0 由 provider 决定子代理是否可继续，不再发送已退休的 `backgroundMode`，也不构成新版同步等待承诺。
 
 <a id="desktop-内嵌试玩208"></a>
 ## Desktop 内嵌试玩
@@ -74,8 +77,8 @@ Desktop 拒绝页面子窗口时，编辑器先将代码和逻辑草稿提交到
 
 ## 验证入口与边界
 
-构建和安装检查见[分发验收](../DISTRIBUTION.md#验收入口与证据范围)。`test:packages` 覆盖 dsh-tools 0.1.0-rc.6、0.2.0-rc.2、0.2.1-rc.2、0.2.2-rc.1、0.3.0-rc.1。`pnpm test:harness` 默认安装 0.3.0-rc.1，也可传入已安装 0.2 或 0.3 CLI 的 `lib/bin.js` 路径。请按所测 CLI 的 `engines.node` 选择 Node（Desktop 使用自带运行时）。浏览器语言验收另设 `QXQY_BROWSER`。
+构建和安装检查见[分发验收](../DISTRIBUTION.md#验收入口与证据范围)。`test:packages` 覆盖 dsh-tools 0.1.0-rc.6、0.2.0-rc.2、0.2.1-rc.2、0.2.2-rc.1、0.3.0-rc.1、0.3.0-rc.2。`pnpm test:harness` 默认安装 0.3.0-rc.1，也可传入已安装 0.2 或 0.3 CLI 的 `lib/bin.js` 路径。请按所测 CLI 的 `engines.node` 选择 Node（Desktop 使用自带运行时）。浏览器语言验收另设 `QXQY_BROWSER`。
 
 `test/plugin.test.mjs` 与 `test/lifecycle.test.mjs` 只维护宿主协议、注册工具、会话隔离和 Worker 生命周期；共享编辑、存档、GIA 与 PNG 的功能回归归 Studio，安装包与真实 Harness 检查继续验证交付边界。
 
-Windows 真实 Web 宿主已验证预设恢复、工具、附件、试玩和重启，覆盖 Node 24.21.0 / Harness 0.2.1-rc.2，以及 Node 24.22.3 / Harness 0.2.2-rc.1、0.2.2-rc.5、0.2.3-alpha.2、0.3.0-rc.1（`observed / simulator / not_required`）。0.3.0-rc.1 另用 Edge 验证模拟器标签、语言切换、脚本草稿、示例工程切换和独立试玩页。访客权限使用模拟身份测试。未覆盖真实模型、Agent Team、完整签名 Desktop、Linux/macOS、SSH 或子路径 public-url 部署。Windows 隔离 Git 安装可用 `npm_config_package_import_method=copy` 避免已加载 Canvas DLL 的 unlink/EPERM 冲突。
+Windows 真实 Web 宿主已验证预设恢复、工具、附件、试玩和重启，覆盖 Node 24.21.0 / Harness 0.2.1-rc.2，以及 Node 24.22.3 / Harness 0.2.2-rc.1、0.2.2-rc.5、0.2.3-alpha.2、0.3.0-rc.1、0.3.0-rc.2（`observed / simulator / not_required`）。0.3.0-rc.1 另用 Edge 验证模拟器标签、语言切换、脚本草稿、示例工程切换和独立试玩页；0.3.0-rc.2 已在临时 profile 完成安装、启动和预设声明加载。访客权限使用模拟身份测试。未覆盖真实模型、Agent Team、完整签名 Desktop、Linux/macOS、SSH 或子路径 public-url 部署。Windows 隔离 Git 安装可用 `npm_config_package_import_method=copy` 避免已加载 Canvas DLL 的 unlink/EPERM 冲突。

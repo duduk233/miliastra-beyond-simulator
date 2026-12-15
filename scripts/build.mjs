@@ -47,7 +47,9 @@ export async function buildProduct(product) {
     }
     // Older DSH releases do not ship this plugin. Keep the legacy copier active
     // there, and enable declarative registration only when DSH provides it.
-    const modernPresetUnavailable = "(()=>{try{process.getBuiltinModule('node:module').createRequire(process.argv[1]).resolve('@deepseek-ai/dsh-agent-preset');return false}catch{return true}})()"
+    // `baseUrl` is supplied by the patch loader; Electron and synthetic
+    // profiles do not guarantee a usable process.argv[1] anchor.
+    const modernPresetUnavailable = "(()=>{try{const m=process.getBuiltinModule('node:module'),a=typeof baseUrl!=='undefined'?baseUrl:(process.argv[1]||process.cwd()+'/package.json');m.createRequire(a).resolve('@deepseek-ai/dsh-agent-preset');return false}catch{return true}})()"
     const patch = [
       '- insert:',
       '    - id: qxqy-simulator',

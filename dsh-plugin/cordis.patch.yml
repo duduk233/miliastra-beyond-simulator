@@ -7,7 +7,7 @@
       name: dsh-plugin-beyond-simulator/preset
     - id: qxqy-simulator-preset
       name: '@deepseek-ai/dsh-agent-preset'
-      disabled: !!js "(()=>{try{process.getBuiltinModule('node:module').createRequire(process.argv[1]).resolve('@deepseek-ai/dsh-agent-preset');return false}catch{return true}})()"
+      disabled: !!js "(()=>{try{const m=process.getBuiltinModule('node:module'),a=typeof baseUrl!=='undefined'?baseUrl:(process.argv[1]||process.cwd()+'/package.json');m.createRequire(a).resolve('@deepseek-ai/dsh-agent-preset');return false}catch{return true}})()"
       config:
         id: wonderland-lua-builder
         name: "千星 2D+Lua 游戏制作"
@@ -169,12 +169,18 @@
             config:
               - id: tool-subagent-control
                 name: '@deepseek-ai/dsh-tool-subagent-control'
+                # 0.3.x exposes interrupt as an opt-in; keep the standard preset's
+                # smaller tool surface. Older hosts ignore the unknown field.
+                config:
+                  interrupt: false
 
               - id: tool-subagent-list-agents
                 name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
                 # 0.2.2 registers list_agents from the main control plugin and removes
                 # this subpath. Keep the row for older hosts and existing profile patches.
-                disabled: !!js "(()=>{try{process.getBuiltinModule('node:module').createRequire(process.argv[1]).resolve('@deepseek-ai/dsh-tool-subagent-control/list-agents');return false}catch{return true}})()"
+                # Resolve from the composition base URL, not process.argv[1]: Electron
+                # hosts and synthetic profiles do not always expose a JS entry there.
+                disabled: !!js "(()=>{try{const m=process.getBuiltinModule('node:module'),a=typeof baseUrl!=='undefined'?baseUrl:(process.argv[1]||process.cwd()+'/package.json');m.createRequire(a).resolve('@deepseek-ai/dsh-tool-subagent-control/list-agents');return false}catch{return true}})()"
 
               - id: tool-subagent
                 name: '@deepseek-ai/dsh-tool-subagent'
@@ -182,16 +188,16 @@
                   provider: spawn
                   toolName: subagent
                   # 0.2.2+: declare tool capabilities; Host owns Session authorization.
+                  # 0.3.0 derives continuability from the provider; the retired
+                  # backgroundMode field is intentionally omitted.
                   modelSelection: true
                   modelDiscovery: true
-                  backgroundMode: continuable
 
               - id: tool-subagent-fork
                 name: '@deepseek-ai/dsh-tool-subagent'
                 config:
                   provider: fork
                   toolName: subagent_fork
-                  backgroundMode: continuable
 
               - id: tool-subagent-codex
                 name: '@deepseek-ai/dsh-tool-subagent'
@@ -199,7 +205,6 @@
                 config:
                   provider: codex
                   toolName: subagent_codex
-                  enableRunInBackground: false
                   maxDepth: provider-managed
 
               - id: tool-subagent-claude-code
@@ -208,18 +213,19 @@
                 config:
                   provider: claude-code
                   toolName: subagent_claude_code
-                  enableRunInBackground: false
                   maxDepth: provider-managed
 
               - id: workflow-ptc
                 name: '@deepseek-ai/dsh-workflow-ptc'
-                disabled: !!js "(()=>{try{process.getBuiltinModule('node:module').createRequire(process.argv[1]).resolve('@deepseek-ai/dsh-workflow-ptc');return false}catch{return true}})()"
+                disabled: !!js "(()=>{try{const m=process.getBuiltinModule('node:module'),a=typeof baseUrl!=='undefined'?baseUrl:(process.argv[1]||process.cwd()+'/package.json');m.createRequire(a).resolve('@deepseek-ai/dsh-workflow-ptc');return false}catch{return true}})()"
                 config:
                   provider: spawn
 
               - id: workflow-worker-thread
                 name: '@deepseek-ai/dsh-workflow-worker-thread'
-                disabled: !!js "(()=>{try{process.getBuiltinModule('node:module').createRequire(process.argv[1]).resolve('@deepseek-ai/dsh-workflow-ptc');return true}catch{return false}})()"
+                # Enable only when PTC is absent AND this package is actually installed.
+                # A failed resolution must disable the row, never enable an absent package.
+                disabled: !!js "(()=>{try{const m=process.getBuiltinModule('node:module'),a=typeof baseUrl!=='undefined'?baseUrl:(process.argv[1]||process.cwd()+'/package.json'),r=m.createRequire(a);try{r.resolve('@deepseek-ai/dsh-workflow-ptc');return true}catch{}r.resolve('@deepseek-ai/dsh-workflow-worker-thread');return false}catch{return true}})()"
                 config:
                   provider: spawn
 
@@ -228,6 +234,8 @@
 
               - id: tool-ralph
                 name: '@deepseek-ai/dsh-tool-ralph'
+                # Present in 0.3.x; omit the row on older hosts that did not ship it.
+                disabled: !!js "(()=>{try{const m=process.getBuiltinModule('node:module'),a=typeof baseUrl!=='undefined'?baseUrl:(process.argv[1]||process.cwd()+'/package.json');m.createRequire(a).resolve('@deepseek-ai/dsh-tool-ralph');return false}catch{return true}})()"
                 config:
                   subagentProvider: spawn
                   maxRounds: 64
