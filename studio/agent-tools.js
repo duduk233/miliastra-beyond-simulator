@@ -141,8 +141,10 @@ export function agentTools(host) {
     },
     {
       name: 'qxqy_studio_play_screenshot',
-      description: '获取当前试玩画面的 PNG。必须先 start，截图不调用 step。manual 模式保持当前帧，realtime 模式在调用之间仍自动运行。回执含 frame/time/clockMode/fps。',
-      inputSchema: project(),
+      description: '获取当前试玩画面的 PNG。必须先 start，截图不调用 step。manual 模式保持当前帧，realtime 模式在调用之间仍自动运行。回执含 frame/time/clockMode/fps；inspect:true 时同一帧额外返回运行控件树。',
+      inputSchema: project({
+        inspect: { type: 'boolean', description: '同时返回运行控件树，与 get {inspect:true} 同结构；默认 false，避免大工程回执过大。' },
+      }),
     },
     {
       name: 'qxqy_studio_load',

@@ -73,7 +73,7 @@ execute_webmcp_tool({ pageId: 2, toolName: 'qxqy_studio_get', input: '{}' })
 | `qxqy_studio_import` | 传 `format`（gia、lua、json 或 archive）、`filename`、文件的 base64 `data` 和 `expectedRevision`。成功后检查 `snapshot` 和 `warnings`，另存时指定新路径。 |
 | `qxqy_studio_export` | `action` 为 list、preview 或 export。`args.format` 用 `gia-partial` 勾选 `controlIds`，用 `gia-changes` 勾选 `changeIds`。把 list 返回的 `revision` 原样传给 `args.expectedRevision`。`args.path` 可写工作区新文件。 |
 | `qxqy_studio_play` | `action` 用 start、step、get、click、runCase、stop 等，参数放 `args`。网页与 DSH 默认实时运行，逐帧测试在 start 传 `args.clockMode` 为 `manual`。 |
-| `qxqy_studio_ui_screenshot` / `qxqy_studio_play_screenshot` | 分别返回编辑舞台、当前试玩帧的 PNG，`data` 为 base64。试玩截图前先 start。 |
+| `qxqy_studio_ui_screenshot` / `qxqy_studio_play_screenshot` | 分别返回编辑舞台、当前试玩帧的 PNG，`data` 为 base64。试玩截图前先 start；`inspect:true` 时同一帧额外返回运行控件树。 |
 | `qxqy_script_sync` | 同一会话中配置、保存、预览并按计划复制脚本，详见[脚本同步](../studio/docs/script-sync.md)。 |
 | `qxqy_server_logic_get` | `{}`，读取已提交的 `serverLogic`、`version`、`storage` 和 `hasDraft`。 |
 | `qxqy_server_logic_patch` | 例如 `{"expectedRevision":3,"changes":{"playerCount":4}}`。传实际版本，返回更新后的配置与版本，页面同步刷新。可改分区见[增量配置](../server/README.md#增量配置)。 |
@@ -142,13 +142,15 @@ MCP 提供 `qxqy_preview_status()` 和 `qxqy_preview_open({ path: "game.save.jso
 
 试玩页可见时由页面逐帧驱动 Lua（目标 30 / 60 FPS，dt 取实测间隔；页面隐藏后由 Worker 继续推进），使用增量场景和 Pixi/WebGL。同一试玩只允许一个页面驱动，新打开的页面会接管，旧页面提示退出；预览工具栏或独立试玩底栏可直接切换，默认 30，浏览器记住选择。刷新预览页会接回已有 Worker，保留暂停、帧率和当前玩家。截图仍由 Host 根据统一场景输出 PNG。完整时钟与工具契约见 [30 / 60 FPS](../mcp/README.md#30--60-fps)。
 
-试玩工具栏「键位响应」默认开启，按官方文档转发键盘及鼠标左右键的 Down/Up；关闭后光标点击和滚动仍可用，失焦会释放已按键。映射、文档/回传差异及范围见 [浏览器键位响应](../studio/docs/browser-input.md)。
+试玩工具栏「键位」默认开启，按官方文档转发键盘及鼠标左右键的 Down/Up；关闭后光标点击和滚动仍可用，失焦会释放已按键。映射、文档/回传差异及范围见 [浏览器键位响应](../studio/docs/browser-input.md)。
+
+试玩工具栏「批注」会先暂停当前帧，打开截图批注层：默认框选，可点选控件、画箭头位移并在画布内输入文字；提示词默认直接显示在右侧，可复制含运行期控件身份、当前布局和位移建议的 AI 提示词。「复制 PNG」只写入系统剪贴板，不自动下载；右侧截图缩略图可右键另存。截图、运行树和场景由同一次 `capture` 返回，避免标注与控件状态错帧。详见[截图批注](../studio/docs/play-annotation.md)。
 
 静态图片、元件图标、音效和界面动效遇到未知 ID 时会[按需查询对应目录](../studio/docs/image-assets.md#按需更新素材目录)。在编辑器中点击「设置 → 刷新素材目录」可立即检查全部四类。
 
 静态图片通过同源 `/qxqy-assets/` 路由显示，浏览器复用 HTTP 缓存，Host 与 MCP 共用磁盘缓存。可用 `QXQY_IMAGE_CACHE_DIR` 指定目录。图片属性面板提供「重新下载此素材」。详见 [素材缓存与预览边界](../studio/docs/image-assets.md)。
 
-Lua `game.PlayAudio2D(id)` 触发白名单 MP3 按需缓存与播放，同源路由为 `/qxqy-audio/`，缓存目录可用 `QXQY_AUDIO_CACHE_DIR` 指定。首次自动播放被浏览器阻止时点击「开启声音」；支持停止、试玩暂停/继续和静音。参见 [音频说明](../studio/docs/audio-assets.md)。
+Lua `game.PlayAudio2D(id)` 触发白名单 MP3 按需缓存与播放，同源路由为 `/qxqy-audio/`，缓存目录可用 `QXQY_AUDIO_CACHE_DIR` 指定。首次自动播放被浏览器阻止时点击「声音」按钮；支持停止、试玩暂停/继续和静音。参见 [音频说明](../studio/docs/audio-assets.md)。
 
 界面动效和全屏动效通过 `/qxqy-vfx/ct-v1/` 按需缓存 C/T WebM、图标和声音。`/editor` 支持静音动态预览，两个试玩入口都支持 Lua 驱动的动效播放；`/` 编辑模式仍为静态 PNG。资源失败不停止编辑/试玩。参见 [动效播放、缓存与截图边界](../studio/docs/ui-vfx-playback.md)。
 

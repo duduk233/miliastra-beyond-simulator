@@ -406,6 +406,22 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
     }
   }
 
+  // One-shot still for annotation: the same request returns PNG, the logical
+  // runtime tree and the render scene so targets and pixels share a frame.
+  async function capture(args = {}) {
+    if (preempted) return null
+    const current = generation
+    try {
+      const value = await api('capture', withDriver({ inspect: true, scene: true, ...args }))
+      if (current !== generation) return value
+      if (value?.preempted) { handlePreempted(); return value }
+      return value
+    } catch (error) {
+      if (current === generation) emitError(error)
+      return null
+    }
+  }
+
   // A preempted page's stop is ignored by the Worker, so it cannot end the
   // game that replaced it.
   async function stop() {
@@ -443,6 +459,7 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
     stopPolling,
     reset,
     act,
+    capture,
     start,
     attach,
     device,

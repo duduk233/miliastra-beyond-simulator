@@ -834,3 +834,13 @@ export {
   keyEventName,
   stagePoint,
 } from './browser-session.js'
+
+export {
+  buildAnnotationPrompt,
+  buildControlIndex,
+  controlRef,
+  computeMovement,
+  openPlayAnnotation,
+  pickPlayControls,
+  pickPlayRect,
+} from './annotation.js'

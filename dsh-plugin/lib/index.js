@@ -80,8 +80,8 @@ export class SimulatorController extends SharedSimulatorController {
     return super.play(action, jsonParam(rawArgs) || {}, signal)
   }
 
-  async requestScreenshot(signal) {
-    const image = await super.playScreenshot(signal)
+  async requestScreenshot(options = {}, signal) {
+    const image = await super.playScreenshot(options, signal)
     return {
       ...image,
       capturedAt: new Date().toISOString(),
@@ -402,8 +402,10 @@ function registerTools(ctx, registry) {
 
   ctx.tools.register(defineTool({
     name: 'qxqy_studio_play_screenshot',
-    description: '获取当前试玩 Runtime 画面的 PNG。Host 与独立试玩页共用 Runtime scene 树（同级先出现的子节点在上）再画成 PNG，不需要打开试玩页或切换标签。仅在需要观察运行时画面、动画或交互结果时调用；若要看编辑器舞台，请改用 qxqy_studio_ui_screenshot。不会步进时间，也不替代 get {inspect:true} 的结构化断言。',
-    parameters: {},
+    description: '获取当前试玩 Runtime 画面的 PNG。Host 与独立试玩页共用 Runtime scene 树（同级先出现的子节点在上）再画成 PNG，不需要打开试玩页或切换标签。传 inspect:true 时同时返回运行控件树。仅在需要观察运行时画面、动画或交互结果时调用；若要看编辑器舞台，请改用 qxqy_studio_ui_screenshot。不会步进时间，也不替代 get {inspect:true} 的结构化断言。',
+    parameters: {
+      inspect: { type: 'boolean', description: '同时返回运行控件树（与 get {inspect:true} 同结构）' },
+    },
     output: {
       schema: { type: 'json' },
       render: (_args, value) => {
@@ -411,14 +413,15 @@ function registerTools(ctx, registry) {
           + (value.assetWarnings?.length ? `\n素材加载失败（画面中为占位框）：${JSON.stringify(value.assetWarnings)}` : '')
         const content = [{ type: 'text', text }]
         if (value.image) content.push({ type: 'image', attachment: value.image })
+        if (value.tree) content.push({ type: 'text', text: JSON.stringify({ tree: value.tree }, null, 2) })
         return content
       },
     },
     timeoutMs: SCREENSHOT_TIMEOUT_MS + 1_000,
     isConcurrencySafe: () => false,
-    async execute(_args, exec) {
+    async execute(args, exec) {
       const controller = registry.get(toolSessionId(exec), sessionWorkspace(exec))
-      const captured = await controller.requestScreenshot(exec.signal)
+      const captured = await controller.requestScreenshot({ inspect: args?.inspect === true }, exec.signal)
       const attachments = ctx.get?.('attachments')
       if (!attachments?.saveImage) throw new Error('Harness attachment service is unavailable; cannot return screenshot to AI')
       const ref = await attachments.saveImage({

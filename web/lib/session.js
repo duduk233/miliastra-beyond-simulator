@@ -12,6 +12,7 @@ const ASSET_TYPES = new Set(['server-control-template', 'client-control-template
 const PLAY_ACTIONS = new Set([
   'start', 'device', 'fps', 'view', 'get', 'step', 'pointer', 'key', 'click', 'pause', 'resume', 'stop',
   'serverGet', 'serverSet', 'serverSend', 'history', 'saveCase', 'runCase', 'frame', 'attach', 'release',
+  'capture',
 ])
 function normalizePath(value) {
   return String(value || '').trim().replaceAll('\\', '/')
@@ -217,8 +218,8 @@ export class WebSession {
     return this.controller.uiScreenshot(signal)
   }
 
-  playScreenshot(signal) {
-    return this.controller.exclusive(() => this.controller.playScreenshot(signal))
+  playScreenshot(options = {}, signal) {
+    return this.controller.exclusive(() => this.controller.playScreenshot(options, signal))
   }
 
   subscribe(listener) {

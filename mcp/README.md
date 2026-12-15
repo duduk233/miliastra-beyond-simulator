@@ -83,7 +83,7 @@ qxqy_preview_open({ path: "workspace/flappy-fish/flappy-fish.save.json" })
 
 `qxqy_studio_import` 传 `handle`、`expectedRevision`、`format`（gia、lua、json 或 archive）、`filename` 和文件原始字节的 base64 `data`。导入后核对 `snapshot`、`warnings`，另存到新路径。`qxqy_studio_export` 的 `gia-changes` 用 `changeIds` 选择改动项，`gia-partial` 用 `controlIds` 选择子树。两者都用相同 `format` 先 list，再向 preview 或 export 传入对应的 `args.expectedRevision`。
 
-截图工具以标准 MCP image content 返回 PNG；`qxqy_studio_play_screenshot` 需要先启动试玩，截图本身不调用 step。MCP 默认使用手动时钟：等待下一次工具调用、读取状态和截图都不推进游戏时间。
+截图工具以标准 MCP image content 返回 PNG；`qxqy_studio_play_screenshot` 需要先启动试玩，截图本身不调用 step。传 `inspect:true` 时，同一次截图请求还会返回该帧的运行控件树（与 `get {inspect:true}` 同结构），用于把像素和控件断言放在同一帧。MCP 默认使用手动时钟：等待下一次工具调用、读取状态和截图都不推进游戏时间。
 
 ### 新建控件、绑定按钮四态和挂载脚本
 
@@ -134,6 +134,7 @@ await patch({ op: 'addScript', path: 'test_button.lua', controlId: button,
 qxqy_studio_play({ handle: "project-1", action: "start" })
 qxqy_studio_play({ handle: "project-1", action: "step", args: { dt: 2 } })
 qxqy_studio_play_screenshot({ handle: "project-1" })
+qxqy_studio_play_screenshot({ handle: "project-1", inspect: true })
 ```
 
 上述操作停在游戏第 2 秒；两次调用之间等待多久都不再自动前进。若需连续运行，可显式启动实时时钟：

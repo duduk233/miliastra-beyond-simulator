@@ -68,7 +68,7 @@
       .status{padding:0 10px;gap:8px}.metric{padding-left:8px}.status #viewMode{display:none}
     }
     @media(max-width:600px){
-      #pause .lbl,#step .lbl,#stop .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+      #pause .lbl,#step .lbl,#annotate .lbl,#stop .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       .actions{gap:5px}.actions #theme{width:32px}.brand .playersel,.brand .viewsel{width:78px}
       .case-body{grid-template-columns:minmax(0,1fr) auto auto;padding:8px 10px;gap:6px}
       .status #state{flex:1 1 100%}.status .spacer{display:none}
@@ -78,6 +78,59 @@
       .actions{justify-content:flex-start}.actions button{padding:0 8px}.actions .back{padding:0 10px}
       .quick-start-hint{font-size:11.5px}.hint-steps li{height:20px;padding:0 7px}
       .status{font-size:10.5px}.status .metric{font-size:10px}
+    }
+    /* Screenshot annotation surface */
+    .anno-overlay{position:fixed;inset:0;z-index:30;display:grid;grid-template-rows:auto auto minmax(0,1fr);background:var(--bg);color:var(--text)}
+    .anno-bar{display:flex;align-items:center;gap:14px;min-width:0;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+    .anno-title{display:flex;align-items:baseline;gap:10px;min-width:0}.anno-title strong{font-size:15px;font-weight:650;white-space:nowrap}
+    .anno-state{color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .anno-actions{display:flex;align-items:center;gap:7px;margin-left:auto}.anno-actions button{height:34px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--text);font:inherit;cursor:pointer}
+    .anno-actions button:hover{border-color:var(--blue)}.anno-actions .anno-primary{color:#fff;border-color:var(--blue-strong);background:var(--blue-strong)}
+    .anno-toolbar{display:flex;align-items:center;gap:6px;min-width:0;padding:7px 16px;overflow:auto;border-bottom:1px solid var(--line);background:var(--panel2)}
+    .anno-body{display:grid;grid-template-columns:minmax(0,1fr) 310px;min-width:0;min-height:0}
+    .anno-tool{flex:none;height:32px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--text);font:inherit;cursor:pointer}
+    .anno-tool:hover:not(:disabled){border-color:var(--blue)}.anno-tool.active{color:#fff;border-color:var(--blue-strong);background:var(--blue-strong)}
+    .anno-tool:disabled{opacity:.4;cursor:default}.anno-sep{flex:none;width:1px;height:22px;margin:0 4px;background:var(--line)}
+    .anno-stage-wrap{display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;padding:22px;overflow:hidden;background-color:var(--workspace);background-image:radial-gradient(var(--dot) 1px,transparent 1.15px);background-size:22px 22px}
+    .anno-stage{position:relative;display:flex;max-width:100%;max-height:100%;line-height:0;filter:drop-shadow(0 18px 42px #0006)}
+    .anno-image{display:block;max-width:100%;max-height:100%;width:auto;height:auto;border-radius:8px}
+    .anno-svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+    .anno-shapes,.anno-preview{pointer-events:none}.anno-shape{fill:#3f82f733;stroke:#ffd166;stroke-width:2;vector-effect:non-scaling-stroke}
+    .anno-shape.selected{fill:#ffd16633;stroke:#fff;stroke-width:3}.anno-label{fill:#fff;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;paint-order:stroke;stroke:#000;stroke-width:3;stroke-linejoin:round}
+    .anno-draft{fill:none;stroke:#ffd166;stroke-width:2;stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
+    .anno-text-layer{position:absolute;inset:0;pointer-events:none}
+    .anno-bubble{position:absolute;max-width:230px;padding:5px 8px;border:1px solid #ffd16688;border-radius:7px;background:#0b111cd9;color:#fff;font:12px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;pointer-events:auto}
+    .anno-bubble:hover{border-color:#ffd166}
+    .anno-note-inline{position:absolute;z-index:3;min-height:52px;max-height:120px;padding:6px 8px;border:1px solid #ffd166;border-radius:8px;background:#0b111cf2;color:#fff;box-shadow:0 8px 24px #0008;font:12px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;resize:vertical;pointer-events:auto}
+    .anno-note-inline[hidden]{display:none}
+    .anno-hint{padding:8px 10px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);font-size:11px;line-height:1.5}
+    .anno-side{display:flex;flex-direction:column;min-width:0;min-height:0;border-left:1px solid var(--line);background:var(--panel)}
+    .anno-side>[hidden]{display:none}
+    .anno-list{flex:0 1 auto;max-height:24vh;min-height:0;overflow:auto;padding:9px;border-bottom:1px solid var(--line)}
+    .anno-item{display:flex;align-items:center;gap:8px;width:100%;padding:8px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+    .anno-item:hover{background:var(--input)}.anno-item.active{border-color:var(--blue);background:var(--blue-soft)}
+    .anno-item b{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%;background:var(--blue-strong);color:#fff;font-size:11px}
+    .anno-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .anno-detail{display:flex;flex:none;flex-direction:column;gap:10px;min-height:0;max-height:34vh;overflow:auto;padding:12px;border-bottom:1px solid var(--line)}
+    .anno-output{display:flex;flex:1 1 auto;flex-direction:column;gap:10px;min-height:0;overflow:auto;padding:10px;border-top:1px solid var(--line)}
+    .anno-panel-head{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.02em}
+    .anno-thumb-panel{display:flex;flex-direction:column;gap:6px;flex:none}.anno-thumb-panel[hidden]{display:none}
+    .anno-thumb{display:block;width:100%;max-height:150px;object-fit:contain;border:1px solid var(--line);border-radius:8px;background:var(--input);cursor:context-menu}
+    .anno-thumb-hint{color:var(--muted);font-size:10.5px;line-height:1.4}
+    .anno-prompt-panel{display:flex;flex-direction:column;gap:6px;min-height:0;flex:1 1 auto}
+    .anno-prompt{margin:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--text);font:11px/1.55 Consolas,"Microsoft YaHei UI",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+    .anno-card{display:flex;flex-direction:column;gap:3px;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--input);font-size:11px;line-height:1.45}
+    .anno-card strong{font-size:13px}.anno-card span{display:block;color:var(--muted);overflow-wrap:anywhere}.anno-card .anno-warn{color:var(--amber)}
+    .anno-select,.anno-delta input{width:100%;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font:12px/1.5 inherit}
+    .anno-select{height:32px;padding:0 8px}
+    .anno-delta{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11px}.anno-delta span{flex:none}.anno-delta input{width:76px;height:30px;padding:0 7px}
+    .anno-empty{padding:12px 8px;color:var(--muted);font-size:12px;line-height:1.6}
+    .anno-copy-fallback{position:fixed;left:-9999px;top:0}
+    @media(max-width:1100px){.anno-body{grid-template-columns:minmax(0,1fr) 270px}.anno-toolbar{padding:6px 10px}.anno-actions button{padding:0 9px}}
+    @media(max-width:760px){
+      .anno-overlay{grid-template-rows:auto auto minmax(0,1fr)}.anno-bar{flex-wrap:wrap;gap:7px;padding:7px 10px}.anno-actions{width:100%;justify-content:flex-end}
+      .anno-toolbar{flex-wrap:nowrap;padding:6px 8px}.anno-tool{height:30px;padding:0 9px}
+      .anno-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(180px,48vh)}.anno-side{border-left:0;border-top:1px solid var(--line)}.anno-list{max-height:18vh}.anno-detail{max-height:22vh}.anno-stage-wrap{padding:12px}
     }
 </style>
 </head>
@@ -100,12 +153,13 @@
     <symbol id="i-server" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="6" rx="1.6"/><rect x="3.5" y="13.5" width="17" height="6" rx="1.6"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
     <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3.5h6M10 3.5v5L5.6 17a2 2 0 0 0 1.8 3h9.2a2 2 0 0 0 1.8-3L14 8.5v-5"/><path d="M7.8 14h8.4"/></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.2c.9 4.2 1.8 5.1 6 6-4.2.9-5.1 1.8-6 6-.9-4.2-1.8-5.1-6-6 4.2-.9 5.1-1.8 6-6Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-annotate" viewBox="0 0 24 24"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><path d="m8 15 3-3 2 2 3-3 2 2"/><circle cx="9" cy="9" r="1"/></symbol>
   </svg>
   <div class="app">
     <header class="bar">
       <div class="brand"><img class="icon" alt="" draggable="false"><strong data-i18n="模拟器">模拟器</strong><select id="deviceSel" class="devsel hidden" aria-label="切换设备画布" data-i18n-aria-label="切换设备画布" title="切换设备画布：以新画布重建运行时，GetUICanvasSize 与预设像素一致" data-i18n-title="切换设备画布：以新画布重建运行时，GetUICanvasSize 与预设像素一致"></select><select id="playerCountSel" class="playersel hidden" aria-label="试玩人数" data-i18n-aria-label="试玩人数"></select><select id="playerViewSel" class="viewsel hidden" aria-label="当前玩家视角" data-i18n-aria-label="当前玩家视角" title="切换当前玩家视角：输入、画面和 PlayerSelf 都跟随该玩家" data-i18n-title="切换当前玩家视角：输入、画面和 PlayerSelf 都跟随该玩家"></select><span class="device"><span data-i18n="设备">设备 </span><b id="resolution" data-i18n="准备中…">准备中…</b></span></div>
       <div class="view-tabs" role="tablist" aria-label="试玩页面" data-i18n-aria-label="试玩页面"><button class="active" data-view="play" role="tab"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="试玩">试玩</span></button><button data-view="log" role="tab"><svg class="ico" aria-hidden="true"><use href="#i-terminal"/></svg><span data-i18n="日志">日志</span></button></div>
-      <div class="actions"><button id="keyInput" data-key-input-toggle aria-pressed="true" title="转发官方键位的按下/抬起事件（含鼠标左右键）；关闭不影响画布点击" data-i18n-title="转发官方键位的按下/抬起事件（含鼠标左右键）；关闭不影响画布点击"><svg class="ico" aria-hidden="true"><use href="#i-keyboard"/></svg><span class="lbl opt" data-i18n="键位响应：开">键位响应：开</span></button><button id="audio" data-audio-toggle title="点击解锁浏览器音效" data-i18n-title="点击解锁浏览器音效"><svg class="ico i-off" aria-hidden="true"><use href="#i-mute"/></svg><svg class="ico i-on" aria-hidden="true"><use href="#i-sound"/></svg><span class="lbl opt" data-i18n="开启声音">开启声音</span></button><button class="primary" id="pause"><svg class="ico i-pause" aria-hidden="true"><use href="#i-pause"/></svg><svg class="ico i-play" aria-hidden="true"><use href="#i-play"/></svg><span class="lbl" id="pauseLabel" data-i18n="Ⅱ 暂停运行">Ⅱ 暂停运行</span></button><button id="step" disabled title="暂停后可单帧调试" data-i18n-title="暂停后可单帧调试"><svg class="ico" aria-hidden="true"><use href="#i-step"/></svg><span class="lbl" data-i18n="▷ 单帧调试">▷ 单帧调试</span></button><button class="stop" id="stop"><svg class="ico" aria-hidden="true"><use href="#i-stop"/></svg><span class="lbl" data-i18n="■ 结束试玩">■ 结束试玩</span></button><button class="primary hidden" id="restart"><svg class="ico" aria-hidden="true"><use href="#i-restart"/></svg><span class="lbl" data-i18n="↻ 重新开始">↻ 重新开始</span></button><button id="theme" title="切换亮暗主题" aria-label="切换亮暗主题" data-i18n-title="切换亮暗主题" data-i18n-aria-label="切换亮暗主题"><svg class="ico i-sun" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ico i-moon" aria-hidden="true"><use href="#i-moon"/></svg></button><button class="back" id="close"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg><span data-i18n="返回编辑">返回编辑</span></button></div>
+      <div class="actions"><button id="keyInput" data-key-input-toggle aria-pressed="true" title="转发官方键位的按下/抬起事件（含鼠标左右键）；关闭不影响画布点击" data-i18n-title="转发官方键位的按下/抬起事件（含鼠标左右键）；关闭不影响画布点击"><svg class="ico" aria-hidden="true"><use href="#i-keyboard"/></svg><span class="lbl opt" data-i18n="键位">键位</span></button><button id="audio" data-audio-toggle title="点击解锁浏览器音效" data-i18n-title="点击解锁浏览器音效"><svg class="ico i-off" aria-hidden="true"><use href="#i-mute"/></svg><svg class="ico i-on" aria-hidden="true"><use href="#i-sound"/></svg><span class="lbl opt" data-i18n="声音">声音</span></button><button class="primary" id="pause"><svg class="ico i-pause" aria-hidden="true"><use href="#i-pause"/></svg><svg class="ico i-play" aria-hidden="true"><use href="#i-play"/></svg><span class="lbl" id="pauseLabel" data-i18n="暂停">暂停</span></button><button id="step" disabled title="暂停后可单帧调试" data-i18n-title="暂停后可单帧调试"><svg class="ico" aria-hidden="true"><use href="#i-step"/></svg><span class="lbl" data-i18n="单帧">单帧</span></button><button id="annotate" title="截图批注：暂停并标注当前画面，生成给 AI 的提示词" data-i18n-title="截图批注：暂停并标注当前画面，生成给 AI 的提示词"><svg class="ico" aria-hidden="true"><use href="#i-annotate"/></svg><span class="lbl" data-i18n="批注">批注</span></button><button class="stop" id="stop"><svg class="ico" aria-hidden="true"><use href="#i-stop"/></svg><span class="lbl" data-i18n="结束">结束</span></button><button class="primary hidden" id="restart"><svg class="ico" aria-hidden="true"><use href="#i-restart"/></svg><span class="lbl" data-i18n="重新开始">重新开始</span></button><button id="theme" title="切换亮暗主题" aria-label="切换亮暗主题" data-i18n-title="切换亮暗主题" data-i18n-aria-label="切换亮暗主题"><svg class="ico i-sun" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ico i-moon" aria-hidden="true"><use href="#i-moon"/></svg></button><button class="back" id="close"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg><span data-i18n="返回">返回</span></button></div>
     </header>
     <aside id="quickStartHint" class="quick-start-hint hidden" aria-label="快速上手试玩提示" data-i18n-aria-label="快速上手试玩提示"><strong><svg class="ico" aria-hidden="true"><use href="#i-spark"/></svg><span data-i18n="快速上手">快速上手</span></strong><ol class="hint-steps"><li><b>1</b><span data-i18n="试玩">试玩</span></li><li><b>2</b><span data-i18n="日志">日志</span></li><li><b>3</b><span data-i18n="返回编辑">返回编辑</span></li></ol><span class="quick-start-copy" data-i18n="可暂停后单帧调试；切到「日志」查看脚本输出、错误和变量。完成后点「返回编辑」。">可暂停后单帧调试；切到「日志」查看脚本输出、错误和变量。完成后点「返回编辑」。</span></aside>
     <div class="views">
@@ -122,7 +176,7 @@
       </select><span class="metric" id="frame">Frame 0</span><span class="metric" id="time">0.00s</span></footer>
   </div>
   <script type="module">
-    import { MAX_PLAYERS, PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand } from '/qxqy-simulator/play-renderer.js'
+    import { MAX_PLAYERS, PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand, openPlayAnnotation } from '/qxqy-simulator/play-renderer.js'
 
     (() => {
       'use strict'
@@ -160,6 +214,8 @@
       const logView = $('logView')
       let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
       let fittedCanvas = ''
+      let annotationOpen = false
+      let annotationSession = null
 
       function applyTheme() { document.body.dataset.theme = theme }
       applyTheme()
@@ -263,7 +319,7 @@
         $('frame').textContent = 'Frame ' + (next.frame || 0)
         $('time').textContent = Number(next.time || 0).toFixed(2) + 's'
         $('pause').dataset.paused = String(!!next.paused)
-        $('pauseLabel').textContent = plain(next.paused ? t('▶ 继续运行') : t('Ⅱ 暂停运行'))
+        $('pauseLabel').textContent = plain(next.paused ? t('继续') : t('暂停'))
         $('pause').disabled = false
         $('step').disabled = !next.paused
         if (!play.snapshot?.mountError) {
@@ -369,6 +425,7 @@
       // Another page or the AI took over the same play session: leave it running.
       function showPreempted() {
         if (closing) return
+        annotationSession?.close()
         stopped = true
         $('state').textContent = t('AI或其他进程开启了试玩，本试玩自动退出')
         $('state').className = 'error'
@@ -387,18 +444,18 @@
         onPreempted: showPreempted,
         onAudioStatus: status => {
           const label = $('audio').querySelector('.lbl')
-          label.textContent = status.muted ? t('声音已关闭') : !status.unlocked ? t('开启声音') : t('声音已开启')
+          label.textContent = status.muted ? t('声音：关') : !status.unlocked ? t('声音') : t('声音：开')
           $('audio').dataset.state = status.muted ? 'muted' : status.unlocked ? 'on' : 'off'
           $('audio').title = status.error || (status.muted || status.unlocked ? t('切换静音') : t('点击或在画布内操作以解锁音效'))
         },
         isActive: () => !closing,
-        isInputActive: () => !workspace.classList.contains('hidden'),
+        isInputActive: () => !workspace.classList.contains('hidden') && !annotationOpen,
       })
       play.bindInput(stage, { keysOn: window })
       $('keyInput').addEventListener('click', () => {
         play.setKeyInputEnabled(!play.keyInputEnabled)
         $('keyInput').setAttribute('aria-pressed', String(play.keyInputEnabled))
-        $('keyInput').querySelector('.lbl').textContent = play.keyInputEnabled ? t('键位响应：开') : t('键位响应：关')
+        $('keyInput').querySelector('.lbl').textContent = play.keyInputEnabled ? t('键位：开') : t('键位：关')
         if (play.keyInputEnabled) focusStage()
       })
       $('audio').addEventListener('click', () => play.audio?.toggle())
@@ -413,6 +470,39 @@
       })
       $('step').addEventListener('click', () => void play.act('step'))
       $('pause').addEventListener('click', () => void play.act(play.snapshot?.paused ? 'resume' : 'pause'))
+      async function openAnnotation() {
+        if (annotationOpen || !play.running) return
+        annotationOpen = true
+        $('annotate').disabled = true
+        const wasPaused = !!play.snapshot?.paused
+        try {
+          await play.releaseInputs()
+          if (!wasPaused) await play.act('pause')
+          const captured = await play.capture()
+          if (!captured || captured.preempted) throw new Error(t('试玩已被其他进程接管'))
+          if (!captured.tree || !captured.scene) throw new Error(t('截图未包含控件状态'))
+          annotationSession = openPlayAnnotation({
+            data: captured.data,
+            tree: captured.tree,
+            scene: captured.scene,
+            state: { ...play.snapshot, ...captured, paused: true },
+            canvasWidth: captured.width || play.snapshot?.canvasWidth,
+            canvasHeight: captured.height || play.snapshot?.canvasHeight,
+            onClose: () => {
+              annotationSession = null
+              annotationOpen = false
+              $('annotate').disabled = false
+              if (!wasPaused && !play.preempted && play.running) void play.act('resume')
+            },
+          })
+        } catch (error) {
+          annotationOpen = false
+          $('annotate').disabled = false
+          if (!wasPaused && !play.preempted && play.running) void play.act('resume')
+          showError(error)
+        }
+      }
+      $('annotate').addEventListener('click', () => void openAnnotation())
       $('stop').addEventListener('click', async () => {
         if (!play.running) return
         try { await play.stop() } catch (error) { showError(error); return }
@@ -518,6 +608,11 @@
         location.replace('/editor')
       }
       addEventListener('keydown', event => {
+        if (event.key === 'Escape' && annotationOpen) {
+          event.preventDefault()
+          annotationSession?.close()
+          return
+        }
         if (embedded && event.key === 'Escape') { event.preventDefault(); requestEmbeddedClose() }
       })
       $('close').addEventListener('click', async () => {

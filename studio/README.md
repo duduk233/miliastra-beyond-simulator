@@ -9,6 +9,7 @@ Authoring JSON、GIA、四平台布局、试玩编排、日志、回放与断言
 - **控件与渲染**
   - [控件支持矩阵](docs/control-support.md)：11 类控件、文字、旋转、遮罩、滚动及保真边界。
   - [Lua 图片进度填充](#图片填充渲染边界)：试玩和截图的显示规则。
+  - [截图批注](docs/play-annotation.md)：同帧截图、点选/框选/箭头标注与 AI 提示词。
   - [浏览器输入](docs/browser-input.md)：键鼠映射、输入队列与焦点释放。
   - 素材：[图片](docs/image-assets.md) · [音频](docs/audio-assets.md) · [界面／全屏动效](docs/ui-vfx-playback.md)。
 - **GIA 与脚本交付**
@@ -29,6 +30,7 @@ Authoring JSON、GIA、四平台布局、试玩编排、日志、回放与断言
 | `host/quick-start-source.js` | Web/DSH 共用教学示例下载、格式校验及路径清理；流程见 [快速上手](../web/README.md#快速上手) |
 | `play/session.js`、`play/compile.js` | Authoring → Runtime、输入及运行快照 |
 | `play/pixi-renderer.js`、`play/browser-session.js`、`play/browser-input.js` | Web/DSH 共用增量渲染、浏览器帧循环与输入绑定 |
+| `play/annotation.js` | 截图批注：场景命中、位移反算、提示词生成与批注层 |
 | `host-png.js` | 无浏览器的编辑器/试玩 PNG |
 | `log/`、`autotest/` | 日志、录制回放与断言 |
 

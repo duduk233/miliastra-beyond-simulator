@@ -461,6 +461,12 @@ export class SimulatorController {
       }
       return value
     }
+    if (action === 'capture') {
+      const image = await this.playScreenshot(args, signal)
+      // JSON transports cannot carry a Node Buffer; MCP/DSH keep the Buffer
+      // path through playScreenshot directly.
+      return { ...image, data: Buffer.isBuffer(image.data) ? image.data.toString('base64') : image.data }
+    }
     if (action === 'release' && !this.worker) return { running: false }
     if (!this.worker) throw new Error('play session has not started')
     if (action === 'fps') {
@@ -472,9 +478,19 @@ export class SimulatorController {
     return this.request(action, args, signal)
   }
 
-  async playScreenshot(signal) {
+  async playScreenshot(options = {}, signal) {
+    // Backwards-compatible call shape: playScreenshot(signal) from older hosts.
+    if (options && typeof options === 'object' && typeof options.addEventListener === 'function' && 'aborted' in options) {
+      signal = options
+      options = {}
+    }
     if (!this.worker) throw new Error('play session has not started')
-    const snapshot = await this.request('get', { view: true }, signal, SCREENSHOT_TIMEOUT_MS)
+    const inspect = options?.inspect === true
+    const includeScene = options?.scene === true
+    const snapshot = await this.request('get', {
+      view: true,
+      ...(inspect ? { inspect: true } : {}),
+    }, signal, SCREENSHOT_TIMEOUT_MS)
     const assets = await this.imageAssets.prepare(snapshot.scene?.nodes, signal)
     const image = renderScenePng(snapshot.scene, snapshot.canvasWidth, snapshot.canvasHeight, assets)
     return {
@@ -484,6 +500,11 @@ export class SimulatorController {
       time: Number.isFinite(Number(snapshot.time)) ? Number(snapshot.time) : 0,
       clockMode: snapshot.clockMode,
       fps: snapshot.fps,
+      paused: !!snapshot.paused,
+      playerCount: snapshot.playerCount || 1,
+      viewPlayerIndex: snapshot.viewPlayerIndex || 1,
+      ...(inspect ? { tree: snapshot.tree } : {}),
+      ...(includeScene ? { scene: snapshot.scene } : {}),
       width: image.width,
       height: image.height,
       pixelWidth: image.pixelWidth,

@@ -36,13 +36,14 @@ qxqy_studio_play { "action": "get" }          ← 日志 / 时间 / 历史；默
 qxqy_studio_play { "action": "get", "args": { "inspect": true } }  ← 按需拉完整运行树
 qxqy_studio_play { "action": "pointer", "args": { "type": "click", "x": 800, "y": 450 } }
 qxqy_studio_play_screenshot {}                    ← Host 按试玩页同一套 scene 树渲染当前试玩帧 PNG，无需打开试玩页
+qxqy_studio_play_screenshot { inspect: true }     ← 同一帧额外返回运行控件树，字段同 get {inspect:true}
 qxqy_studio_play { "action": "stop", "args": {} }
 ```
 
 截图必须按目标选择，不能互相替代；二者都由 Host 在进程内出图，**不需要用户切换页签**：
 
 - 要检查静态 UI 布局、选中项或控件图元，调用 `qxqy_studio_ui_screenshot`。它根据编辑器 `boxes` 渲染舞台 PNG，不含完整 Chrome DOM 工具栏/检视器。
-- 要检查 Lua Runtime 的实际画面、动画或输入后的结果，调用 `qxqy_studio_play_screenshot`。它与独立试玩页共用同一份 Runtime `tree-v1` 场景树（同级先出现的子节点在上），再在 Host 里画成 PNG；返回 `canvasId`、Runtime `frame/time`、逻辑画布大小与实际 PNG 像素大小。不会步进时间，也不替代 `get {inspect:true}` 的结构化断言。需要先 `start` 试玩会话。用户说试玩页空/全挡时，以这张截图为准，不要另走扁平 `paint` 列表来否定用户画面。
+- 要检查 Lua Runtime 的实际画面、动画或输入后的结果，调用 `qxqy_studio_play_screenshot`。它与独立试玩页共用同一份 Runtime `tree-v1` 场景树（同级先出现的子节点在上），再在 Host 里画成 PNG；返回 `canvasId`、Runtime `frame/time`、逻辑画布大小与实际 PNG 像素大小。传 `inspect: true` 时同一帧还会返回运行控件树，适合把像素和控件断言放在一起；不会步进时间，也不替代 `get {inspect:true}` 的结构化断言。需要先 `start` 试玩会话。用户说试玩页空/全挡时，以这张截图为准，不要另走扁平 `paint` 列表来否定用户画面。
 
 多设备试玩（`GetUICanvasSize` 与预设像素同一套，PC KEYBOARD：1600×900、2100×900；手机 TOUCHSCREEN：1280×720、1560×720、1280×960）：
 
@@ -198,7 +199,7 @@ qxqy_studio_play { "action": "serverSend", "args": { "target": "PlayerSelf", "na
 | `qxqy_studio_patch` | 编辑工程，参数 `{ "op": { ... } }` | 带 `expectedRevision`；成功后 revision +1 |
 | `qxqy_studio_export` | 单项 / 部分组合 / 原有格式导出 | list → preview → export；controlIds 是客户端 Authoring id，父子去重，path 不覆盖 |
 | `qxqy_studio_ui_screenshot` | 获取编辑器舞台 PNG | Host 根据 boxes 渲染；不需要打开模拟器标签；不含完整 DOM 工具栏 |
-| `qxqy_studio_play_screenshot` | 获取当前试玩 Runtime PNG | Host 根据 paint 渲染；需要已 start，不需要打开试玩页；不推进 Runtime |
+| `qxqy_studio_play_screenshot` | 获取当前试玩 Runtime PNG | Host 根据 scene 渲染；需要已 start，不需要打开试玩页；传 `inspect:true` 同帧返回运行树；不推进 Runtime |
 | `qxqy_studio_load` | 从会话工作区列出/拉取存档 | 不传 `path` 列出；传相对路径加载 |
 | `qxqy_studio_play` | 试玩控制，参数 `{ "action": "...", "args": {} }` | 见下 |
 

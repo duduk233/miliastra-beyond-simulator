@@ -323,9 +323,10 @@ test('MCP handshake exposes simulator tools and supports an edit/save round trip
     assert.equal(started.result.structuredContent.running, true)
     const playScreenshot = await server.request('tools/call', {
       name: 'qxqy_studio_play_screenshot',
-      arguments: { handle },
+      arguments: { handle, inspect: true },
     })
     assert.equal(playScreenshot.result.content[1].type, 'image')
+    assert.ok(Array.isArray(playScreenshot.result.structuredContent.tree))
     const stopped = await server.request('tools/call', {
       name: 'qxqy_studio_play',
       arguments: { handle, action: 'stop', args: {} },

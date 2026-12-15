@@ -24,7 +24,7 @@ export async function runProjectTool(controller, name, input, signal, host) {
     case 'qxqy_script_sync': return controller.scriptSyncAction(action, args)
     case 'qxqy_studio_play': return controller.play(action, agentPlayArgs(action, args), signal)
     case 'qxqy_studio_ui_screenshot': return controller.uiScreenshot(signal)
-    case 'qxqy_studio_play_screenshot': return controller.playScreenshot(signal)
+    case 'qxqy_studio_play_screenshot': return controller.playScreenshot(input, signal)
     case 'qxqy_server_logic_get': return logicSummary(controller.get())
     case 'qxqy_server_logic_patch':
       checkRevision(controller, expectedRevision)
