@@ -6,7 +6,9 @@
 
 默认选中可导出项。分类复选框控制整组，标题切换展开状态，点名称预览单个控件或脚本片段。子控件需要父级定位，因此选中子控件时一并保留祖先，取消已改动的父级会取消依赖它的子项。只写入选中的脚本；目标控件不在包内时需在导入后重新挂载。GIA 交付选中的资产，不会删除目标工程中其他对象。
 
-Web 与 Desktop 的 `export-list`、`export-preview`、`export` 传 `format: 'gia-changes'`。后两者还需传 `changeIds` 和清单的 `expectedRevision`。`studio/gia/changed-export.js` 在副本上筛选两棵树和脚本，再按实际选中类别使用现有 GIA 编码器。旧工具的 `save-gia` 多文件接口保留兼容。
+[新存档预置的模板与引用](control-support.md#模板引用-gia-导入)属于初始内容。仅修改引用时，预览和导出会提示目标模板在所选范围外。首次转存用整合包，后续只导出改动时请核对目标关卡已有对应模板。
+
+Web 与 Desktop 的 `export-list`、`export-preview`、`export` 传 `format: 'gia-changes'`。后两者还需传 `changeIds` 和清单的 `expectedRevision`。`studio/gia/changed-export.js` 在副本上筛选两棵树和脚本，再按实际选中类别使用现有 GIA 编码器。旧工具的 `save-gia` 多文件接口会保留服务端引用的默认客户端模板。
 
 ## 界面
 

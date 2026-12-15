@@ -741,7 +741,7 @@ test('all eleven client control types are authorable without exposing protocol f
   const studio = createStudio()
   const snap = studio.get()
   const kinds = snap.tree.filter((row) => row.kind !== 'server-container').map((row) => row.kind)
-  assert.deepEqual(kinds, ['container', 'textbox', 'cursor', 'reference', 'grid', 'button', 'textwindow', 'keyhint', 'image', 'animation', 'fullscreen'])
+  assert.deepEqual([...new Set(kinds)], ['container', 'textbox', 'cursor', 'reference', 'grid', 'button', 'textwindow', 'keyhint', 'image', 'animation', 'fullscreen'])
   studio.patch({ op: 'select', id: 'n5' })
   const grid = studio.get().inspector.fields
   assert.equal(grid.some((field) => field.key.startsWith('giaRaw.')), false)
@@ -750,6 +750,7 @@ test('all eleven client control types are authorable without exposing protocol f
 
 test('business fields edit GIA slots while unknown values remain hidden and lossless', () => {
   const source = createStudio()
+  source.patch({ op: 'newAsset', assetType: 'server-control-template' })
   source.patch({ op: 'set', id: 'n10', key: 'animationId', value: '10001017' })
   source.patch({ op: 'set', id: 'n4', key: 'referencedPrefabId', value: 'template-index-2008' })
   source.patch({ op: 'set', id: 'n5', key: 'previewCount', value: 12 })
@@ -801,7 +802,7 @@ test('JSON and GIA export-import round-trip supported control kinds in-process',
   const gia = studio.exportData('gia')
   const bytes = Buffer.from(gia.data, 'base64')
   assert.deepEqual(inspectGia(bytes), {
-    gameVersion: '7.1.0', graphName: '客户端控件容器', accessories: 11,
+    gameVersion: '7.1.0', graphName: '客户端控件容器', accessories: 16,
     assetType: 'server-control-template', templateCount: 0,
   })
   const imported = studio.importData('gia', gia.data, 'round-trip.gia')
@@ -876,8 +877,8 @@ test('server GIA writes image fill color and reverses sibling order to match off
   const compatibility = validateServerGiaCompatibility(Buffer.from(exported.data, 'base64'))
   assert.equal(compatibility.valid, true, compatibility.errors.join('\n'))
   assert.deepEqual(compatibility.controls[0].children.map((guid) => {
-    return compatibility.controls.find((control) => control.id === guid)?.kind
-  }), ['fullscreen', 'animation', 'image', 'keyhint', 'textwindow', 'button', 'grid', 'reference', 'cursor', 'textbox'])
+    return compatibility.controls.find((control) => control.id === guid)?.name
+  }), [...before].reverse())
 
   const target = createStudio()
   target.importData('gia', exported.data, 'color-order.gia')

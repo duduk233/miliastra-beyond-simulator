@@ -1,7 +1,76 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createStudio } from '../index.js'
+import { createDefaultClientTemplateProject, createDefaultProject, walk } from '../ui/authoring.js'
 import { importGia, exportGia, inspectGia, validateGiaCompatibility, validateScriptGiaCompatibility, validateServerGiaCompatibility } from '../gia/codec.js'
+
+test('new saves instantiate all six starter templates by reference after calibration, save and combined GIA import', () => {
+  const kinds = { Group: 'container', Pic: 'image', Text: 'textbox', Hit: 'cursor', KeyHint: 'keyhint', PawnFx: 'animation' }
+  const studio = createStudio()
+  const source = `function OnStart()
+    for _, name in ipairs({'Group', 'Pic', 'Text', 'Hit', 'KeyHint', 'PawnFx'}) do
+      local ref = script.object:GetChild(name .. 'Ref')
+      local index = ref.referencedPrefabIndex
+      assert(type(index) == 'number' and index > 0)
+      local instance = game.InstantiateClientUIControl(index, script.object)
+      assert(instance.name == name and instance.prefabIndex == index)
+    end
+    print('references-ready')
+  end`
+  studio.patch({ op: 'addScript', controlAsset: 'server-control-template', controlId: 'n1', path: 'main.lua', source })
+  function verify(current) {
+    const { assets: { server, client, scripts } } = current.archiveData()
+    const guids = [scripts[0].guid]
+    for (const project of [server, client]) walk(project.root, node => {
+      if (node !== client.root) guids.push(node.guid)
+    })
+    assert.equal(new Set(guids).size, guids.length)
+    assert.equal(scripts[0].source, source)
+    const refs = server.root.children[0].children.filter(n => n.kind === 'reference')
+    assert.equal(refs.length, 6)
+    for (const [name, kind] of Object.entries(kinds)) {
+      const template = client.root.children.find(n => n.name === name)
+      assert.equal(template.kind, kind)
+      const ref = refs.find(n => n.name === `${name}Ref`)
+      assert.equal(ref.active, true)
+      assert.equal(ref.visible, false)
+      assert.equal(Number(ref.referencedPrefabId), template.guid)
+      assert.equal(ref.giaRaw.templateRefSlot, String(template.guid))
+    }
+    const play = current.playStart({ inspect: true })
+    try {
+      assert.match(play.logs.map(row => row.text).join('\n'), /references-ready/)
+      assert.deepEqual(Object.fromEntries(play.tree[0].children.filter(n => n.instantiated).map(n => [n.name, n.kind])), kinds)
+    } finally { current.playStop() }
+  }
+  verify(studio)
+  const client = studio.patch({ op: 'selectAsset', assetType: 'client-control-template' })
+  const pic = client.root.children.find(n => n.name === 'Pic')
+  studio.patch({ op: 'setControlGuid', id: pic.id, guid: 1073745600, autoFillClientGuids: true })
+  const restored = createStudio(JSON.parse(Buffer.from(studio.exportData('save').data, 'base64')))
+  assert.equal(restored.archiveData().assets.client.root.children.find(n => n.name === 'Pic').guid, 1073745600)
+  verify(restored)
+  const bundle = restored.exportData('combined')
+  const report = validateServerGiaCompatibility(Buffer.from(bundle.data, 'base64'))
+  assert.ok(report.valid, report.errors.join('\n'))
+  const imported = createStudio()
+  imported.importData('gia', bundle.data, bundle.filename)
+  verify(imported)
+})
+
+test('opening an older complete save keeps the unbound showcase and its original templates', () => {
+  const legacy = createStudio().archiveData()
+  legacy.assets.server = createDefaultProject()
+  legacy.assets.client = createDefaultClientTemplateProject()
+  const studio = createStudio()
+  studio.importData('archive', Buffer.from(JSON.stringify(legacy)).toString('base64'))
+  const { server, client } = studio.archiveData().assets
+  assert.deepEqual(client.root.children.map(n => n.name), ['Lua实例化面板', 'imageWithFill', 'imageWithoutFill'])
+  const refs = server.root.children[0].children.filter(n => n.kind === 'reference')
+  assert.equal(refs.length, 1)
+  assert.ok(!refs[0].referencedPrefabId)
+  assert.equal(studio.exportData('save-gia').files.length, 1)
+})
 
 // Synthetic envelopes with the two exact Details.77 payloads observed in a
 // 7.2.0 device export. The corresponding Info.index values were 617 and 618.
@@ -135,19 +204,19 @@ test('legacy decimal targets export as native GUIDs in templates and combined pa
   assert.equal(legacy.giaRaw.templateRefSlot, text)
 
   const studio = createStudio()
-  studio.patch({ op: 'set', id: 'n4', key: 'name', value: 'PicRef' })
+  studio.patch({ op: 'set', id: 'n4', key: 'name', value: 'LegacyPicRef' })
   studio.patch({ op: 'set', id: 'n4', key: 'referencedPrefabId', value: text })
   for (const format of ['gia', 'combined']) {
     const out = studio.exportData(format, 'server-control-template')
     const units = all(Buffer.from(out.data, 'base64').subarray(20, -4), 2)
-    const unit = units.find(u => first(u, 3).toString() === 'PicRef')
+    const unit = units.find(u => first(u, 3).toString() === 'LegacyPicRef')
     const row = all(first(first(unit, 19), 1), 505).find(entry => first(entry, 501) === 66)
     assert.deepEqual(all(row, 76), [Buffer.alloc(0)])
     assert.deepEqual(all(first(row, 503), 77), [PIC])
     assert.ok(!out.warnings.some(line => line.includes('重新绑定')))
   }
   const saved = JSON.parse(Buffer.from(studio.exportData('save').data, 'base64'))
-  const ref = saved.assets.server.root.children[0].children.find(n => n.name === 'PicRef')
+  const ref = saved.assets.server.root.children[0].children.find(n => n.name === 'LegacyPicRef')
   assert.equal(ref.referencedPrefabId, text)
   assert.equal(ref.giaRaw.templateRefSlot, text)
 })

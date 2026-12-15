@@ -91,7 +91,34 @@
 <a id="模板引用-gia-导入2026-10-18"></a>
 ## 模板引用 GIA 导入
 
-在引用控件的「引用控件模板索引」中填目标模板 GUID。Lua 通过 `referencedPrefabIndex` 读回目标。导出整合包时请包含目标模板。单独导出服务端也会写入目标 GUID，目标模板需要在关卡中存在。
+新建完整存档时，模拟器在「UI控件-客户端」预置六个常用模板，在「UI控件-服务端 → 客户端控件容器 → 容器节点」下放好同名加 `Ref` 的模板引用。引用保持激活，初始不可见。打开旧存档、导入示例或重建单项资产时不会补入这组控件。
+
+| 模板 | 容器节点的直接子控件 | 用途 |
+|---|---|---|
+| `Group` | `GroupRef` | 容器节点 |
+| `Pic` | `PicRef` | 基础图片，默认白色矩形 |
+| `Text` | `TextRef` | 居中文本框 |
+| `Hit` | `HitRef` | 光标检测区域 |
+| `KeyHint` | `KeyHintRef` | 按键提示，初始未指定按键 |
+| `PawnFx` | `PawnFxRef` | 普通界面动效，初始隐藏，关闭伴音，播放时需设为可见 |
+
+把下面的 Lua 挂到**容器节点**，试玩时会创建一个文本框。`GetChild` 只查直接子控件。`referencedPrefabIndex` 读出目标模板的整数索引，引用控件本身不会创建实例。
+
+```lua
+function OnStart()
+    local host = script.object
+    local ref = host:GetChild("TextRef")
+    local index = ref and ref.referencedPrefabIndex
+    if type(index) ~= "number" or index <= 0 then
+        print("请检查 TextRef 是否绑定 Text")
+        return
+    end
+    local label = game.InstantiateClientUIControl(index, host)
+    if label then label.text = "模板引用已生效" end
+end
+```
+
+首次转存用「资产包 GIA 整合包（控件+脚本）」，让引用和目标模板一起导入。转存后核对引用指向，若绑定正确，按名称取引用的 Lua 就不需要手填该模板的新索引。引用为空或指错时，在千星沙箱中重新绑定对应模板。脚本里直接写入的其他索引仍需[按实际值校准](control-guid-sync.md)。单独导出服务端时，目标模板需要在关卡中存在。
 
 2026-12-13 的 Windows 千星沙箱样本 `模板引用.gia` 声明 `7.2.0`。`PicRef`、`TextRef` 的 `Details.77` 均为仅含 `501=目标模板 GUID` 的消息，另两个引用为空，外槽 `Data.76` 均为空。服务端组 `Info.index` 为 620。导入时保留有效的组资产编号，新建组默认用 1。证据为 `observed / device`，详见完整工作区 `probes/template-reference-20261213/README.md`。
 

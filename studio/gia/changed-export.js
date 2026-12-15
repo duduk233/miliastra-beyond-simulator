@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { walk } from '../ui/authoring.js'
 import { snapshotProject } from '../ui/project.js'
 import { exportCombinedGia, exportGia, exportScriptGia } from './codec.js'
+import { templateDependencyWarnings } from './partial-export.js'
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('base64url')
 const key = (group, id) => `${group}:${id}`
@@ -104,13 +105,13 @@ export function prepareChanges(archive, baseline, { changeIds, expectedRevision 
   }
   const server = selectedTree(assets.server, 'server', selected)
   const client = selectedTree(assets.client, 'client', selected)
+  const warnings = templateDependencyWarnings(server, client)
   if (preview) {
     const project = server || client
     const group = server ? 'server' : 'client'
     walk(project.root, node => { if (key(group, node.id) === changeIds[0]) project.selectedId = node.id })
-    return { snapshot: snapshotProject(project), warnings: [] }
+    return { snapshot: snapshotProject(project), warnings }
   }
-  const warnings = []
   for (const script of scripts) {
     const mount = available.get(key('scripts', script.id)).mount
     if (mount && !selected.has(mount)) {

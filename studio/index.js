@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { applyPatch, createProject, snapshotProject } from './ui/project.js'
 import { assertSaveVersion } from './ui/migrate-layout.js'
-import { createDefaultClientTemplateProject, createDefaultProject, findNode, sanitizeNode, walk } from './ui/authoring.js'
+import { createDefaultClientTemplateProject, createDefaultProject, createStarterProjects, findNode, sanitizeNode, walk } from './ui/authoring.js'
 import {
   startPlay,
   stepPlay,
@@ -32,7 +32,7 @@ import { exportGia, exportCombinedGia, importGia, inspectGia, validateGiaCompati
 import { GUID_MAX, GUID_MIN, collectUsedGuids, isStoredGuid, isValidGuid, nextFreeGuid } from './gia/guid.js'
 import { collectClientNodes } from './gia/client-order.js'
 import { scriptGuidSignature } from './control-guid-lua.js'
-import { clientExportChoices, prepareClientExport } from './gia/partial-export.js'
+import { clientExportChoices, prepareClientExport, templateDependencyWarnings } from './gia/partial-export.js'
 import { changedChoices, exportBaseline, prepareChanges } from './gia/changed-export.js'
 
 // 脚本与测试从 qxqy-studio 包入口直接消费这些 GIA 工具导出。
@@ -182,6 +182,27 @@ function defaultProject(assetType) {
     : createDefaultProject())
 }
 
+const starter = createStarterProjects()
+const factoryRoots = {
+  client: [starter.client.root, createDefaultClientTemplateProject().root].map(sanitizeNode),
+  server: [starter.server.root, createDefaultProject().root].map(sanitizeNode),
+}
+
+function isFactoryDefaultProject(project) {
+  // Normalize both trees as on import so a save/reload preserves the comparison.
+  const root = sanitizeNode(project.root)
+  return factoryRoots[assetKey(project.meta.assetType)].some(other => isDeepStrictEqual(root, other))
+}
+
+function usesClientTemplate(server, client) {
+  const guids = new Set(client.root.children.map(node => node.guid))
+  let found = false
+  walk(server.root, node => {
+    if (guids.has(Number(node.referencedPrefabId)) || guids.has(Number(node.itemPrefabId))) found = true
+  })
+  return found
+}
+
 const UNBOUND_WORKSPACE_NAME = '未绑定'
 const DEFAULT_SAVE_NAME = '未命名存档'
 const DEFAULT_PROJECT_NAME = '未命名界面'
@@ -234,14 +255,15 @@ export function createStudio(seed, options = {}) {
   const isSave = seed?.format === SAVE_FORMAT && seed.assets
   let controlGuidChanges = readControlGuidChanges(seed?.controlGuidChanges)
   let scriptSync = normalizeScriptSync(seed?.scriptSync)
-  const seededProject = isSave ? null : createProject(seed, { warnings: migrationWarnings })
+  const seededProject = seed && !isSave ? createProject(seed, { warnings: migrationWarnings }) : null
   // In-process Web hibernation restores our own archive verbatim. Import
   // normalization can change empty fields (null -> ''), invalidating a saved
   // fingerprint even though no edit occurred. Never use this for file imports.
   const restoring = Boolean(isSave && options.restoreSession)
-  const projects = restoring ? structuredClone({ server: seed.assets.server, client: seed.assets.client }) : {
-    server: isSave && seed.assets.server ? createProject(seed.assets.server, { warnings: migrationWarnings }) : defaultProject(SERVER_ASSET),
-    client: isSave && seed.assets.client ? createProject(seed.assets.client, { warnings: migrationWarnings }) : defaultProject(CLIENT_ASSET),
+  const assets = seed == null ? starter : isSave ? seed.assets : {}
+  const projects = restoring ? structuredClone({ server: assets.server, client: assets.client }) : {
+    server: assets.server ? createProject(assets.server, { warnings: migrationWarnings }) : defaultProject(SERVER_ASSET),
+    client: assets.client ? createProject(assets.client, { warnings: migrationWarnings }) : defaultProject(CLIENT_ASSET),
   }
   if (seededProject) projects[assetKey(seededProject.meta.assetType)] = seededProject
   let activeAssetType = isSave && seed.activeAssetType === CLIENT_ASSET
@@ -378,16 +400,6 @@ export function createStudio(seed, options = {}) {
     collect(projects.server, SERVER_ASSET)
     collect(projects.client, CLIENT_ASSET)
     return out
-  }
-
-  const factoryRoots = {
-    client: sanitizeNode(createDefaultClientTemplateProject().root),
-    server: sanitizeNode(createDefaultProject().root),
-  }
-
-  function isFactoryDefaultProject(project) {
-    // Normalize both trees as on import so a save/reload preserves the comparison.
-    return isDeepStrictEqual(sanitizeNode(project.root), factoryRoots[assetKey(project.meta.assetType)])
   }
 
   function safeFilePart(name, fallback) {
@@ -765,7 +777,8 @@ export function createStudio(seed, options = {}) {
         const project = projects[assetKey(assetType)]
         const visible = assetType === activeAssetType
         const mounted = scripts.some((script) => script.controlAsset === assetType && script.controlId)
-        if (!visible && isFactoryDefaultProject(project) && !mounted) {
+        const referenced = assetType === CLIENT_ASSET && usesClientTemplate(projects.server, project)
+        if (!visible && !mounted && !referenced && isFactoryDefaultProject(project)) {
           warnings.push(skipMessage)
           return
         }
@@ -785,12 +798,13 @@ export function createStudio(seed, options = {}) {
     }
     if (normalized === 'gia-combined' || normalized === 'combined-gia' || normalized === 'combined') {
       const result = buildCombinedControlProject()
+      const dependencies = templateDependencyWarnings(projects.server, projects.client)
       return toJson({
         filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} - 整合包.gia`,
         mimeType: 'application/octet-stream',
         encoding: 'base64',
         data: result.buffer.toString('base64'),
-        warnings: [...new Set(result.warnings || [])],
+        warnings: [...new Set([...result.warnings, ...dependencies])],
       })
     }
     if (normalized === 'scripts') {

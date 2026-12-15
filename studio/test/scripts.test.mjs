@@ -236,15 +236,16 @@ test('asset-package GIA exports the official three-file bundle', () => {
   assert.equal(empty.format, 'qxqy-gia-package')
   assert.deepEqual(empty.files.map((file) => file.filename), [
     '演示包 - 服务器控件模板.gia',
+    '演示包 - 客户端控件模板.gia',
   ])
-  assert.ok(empty.warnings.some((line) => /Lua实例化面板/.test(line)))
+  assert.ok(!empty.warnings.some((line) => /省略/.test(line)))
 
   studio.patch({ op: 'addScript', controlId: 'n2', controlAsset: 'server-control-template', path: 'lua/a.lua', source: 'print("a")' })
   const withScript = studio.exportData('save-gia')
-  assert.equal(withScript.files.length, 2)
-  assert.equal(withScript.files[1].filename, '演示包 - 脚本.gia')
+  assert.equal(withScript.files.length, 3)
+  assert.equal(withScript.files[2].filename, '演示包 - 脚本.gia')
   assert.ok(withScript.warnings.some((line) => /挂载关系不进入 GIA/.test(line)))
-  assert.ok(withScript.warnings.some((line) => /Lua实例化面板/.test(line)))
+  assert.ok(!withScript.warnings.some((line) => /省略/.test(line)))
 
   studio.patch({ op: 'selectAsset', assetType: 'client-control-template' })
   studio.patch({ op: 'set', id: 'n2', key: 'text', value: '改过的客户端模板' })
@@ -267,6 +268,7 @@ test('asset-package GIA exports the official three-file bundle', () => {
 
 test('asset-package GIA keeps an edited button on a hidden template and omits it after reverting', () => {
   const studio = createStudio()
+  studio.patch({ op: 'newAsset', assetType: 'server-control-template' })
   studio.patch({ op: 'selectAsset', assetType: 'client-control-template' })
   studio.patch({ op: 'set', id: 'n4', key: 'interactable', value: false })
   studio.patch({ op: 'selectAsset', assetType: 'server-control-template' })
@@ -295,7 +297,7 @@ test('current-view GIA is the on-screen tree, not the factory client template', 
   assert.deepEqual(project.root.children.map(node => node.name), ['GameRoot'])
 
   const packed = studio.exportData('save-gia')
-  assert.deepEqual(packed.files.map(file => file.filename), [current.filename])
+  assert.deepEqual(packed.files.map(file => file.filename), [current.filename, 'Flappy Fish - 客户端控件模板.gia'])
 })
 
 test('combined GIA keeps client templates as UIControlTemplate graphs', () => {
@@ -325,7 +327,7 @@ test('combined GIA keeps client templates as UIControlTemplate graphs', () => {
   assert.equal(names.includes('Lua实例化面板'), false)
   const info = inspectGia(bytes)
   assert.equal(info.assetType, 'server-control-template')
-  assert.equal(info.templateCount, 3)
+  assert.equal(info.templateCount, 9)
   assert.ok(info.accessories > 11)
 
   const target = createStudio()

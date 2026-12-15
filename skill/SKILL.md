@@ -83,6 +83,8 @@ qxqy_studio_play { "action": "view",  "args": { "playerIndex": 2 } }     ← 切
 
 ### 5. 导入后校准客户端控件索引并同步 Lua
 
+新建完整存档有 `Group`、`Pic`、`Text`、`Hit`、`KeyHint`、`PawnFx` 和根容器下对应的 `<模板名>Ref`。动态创建时优先用 `host:GetChild("PicRef")` 读取 `referencedPrefabIndex`，保留所需的直接子控件与目标模板。首次导出用整合包，转存后核对绑定。绑定有效且脚本不写死该索引时，无需索取这个模板的实机编号。旧存档先看实际结构。[示例与转存边界](../studio/docs/control-support.md#模板引用-gia-导入)
+
 真实编辑器导入 GIA 后可能重新分配客户端控件索引。以用户回传的实际索引为准，在模拟器选中对应客户端控件后修改「索引」，或对当前资产调用：
 
 ```json
