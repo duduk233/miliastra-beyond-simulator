@@ -34,7 +34,7 @@ function suggestedArchivePath(snap) {
   return snap.storage?.path || snap.quickStart?.savePath || 'qxqy-simulator.save.json'
 }
 
-export function createEditor(React, { api, playUrl, saveToWorkspace = false, version = '', quickStart = null, connectTools = null }) {
+export function createEditor(React, { api, playUrl, readOnly = false, subscribePreview, saveToWorkspace = false, version = '', quickStart = null, connectTools = null }) {
     const e = React.createElement
     const ScriptSyncPanel = createScriptSyncPanel(React)
     const ScriptPage = createScriptPage(React)
@@ -436,8 +436,9 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
         })
         return () => { active = false }
       }, [])
-      const playLauncher = usePlayLauncher({ sessionId, api: callApi, onError: setError, playUrl: id => {
+      const playLauncher = usePlayLauncher({ embed: readOnly, sessionId, api: callApi, onError: setError, playUrl: (id, attach) => {
         const url = new URL(playUrl(id), window.location.href)
+        if (readOnly) url.searchParams.set('preview', attach ? 'attach' : 'start')
         if (tutorial.active) url.searchParams.set('quickStart', QUICK_START_ID)
         return url.href
       } })
@@ -519,7 +520,13 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
         return next
       }
       const reload = React.useCallback(async () => { try { setError(''); accept(await callApi(sessionId, 'get')) } catch (reason) { setError(reason?.message || String(reason)) } }, [sessionId])
-      React.useEffect(() => { void reload() }, [reload])
+      React.useEffect(() => { void reload(); return subscribePreview?.(reload) }, [reload])
+      const initialPreview = React.useRef(true)
+      React.useEffect(() => {
+        if (!readOnly || !snap || !initialPreview.current) return
+        initialPreview.current = false
+        if (snap.previewRunning) void playLauncher.open(async () => {}, { attach: true })
+      }, [snap])
       React.useEffect(() => {
         if (page !== 'ui' || !visible) return
         const needs = catalogNeeds({ boxes: visible.boxes })
@@ -880,8 +887,8 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
         void patch({ op: 'setCanvas', canvasId: target.id }).then(() => setNotice(t`已切换到${target.label}`)).catch(() => {})
       }
       const clientTemplates = snap.asset?.type === 'client-control-template'
-      const canInspectorScript = Boolean(snap.inspector && snap.inspector.kind !== 'server-container')
-      const canEditControlGuid = Boolean(snap.inspector && (snap.inspector.kind !== 'server-container' || snap.asset?.type === 'server-control-template'))
+      const canInspectorScript = !readOnly && Boolean(snap.inspector && snap.inspector.kind !== 'server-container')
+      const canEditControlGuid = !readOnly && Boolean(snap.inspector && (snap.inspector.kind !== 'server-container' || snap.asset?.type === 'server-control-template'))
       const { excluded: canvasHiddenIds, boxes: renderBoxes } = visible
       const selectionBox = renderBoxes.find(box => box.id === snap.selectedId)
       function renderStage(boxes, scale, handlers, label) {
@@ -938,7 +945,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
       const syncPanel = e(ScriptSyncPanel, { snap, patch, onStatus: setSyncStatus, onDraft: setSyncDraft, forceOpen: Boolean(tutorial.active && tutorialLocation?.target?.startsWith('sync-')), defaultPath: suggestedArchivePath(snap), request: (action, body) => callApi(sessionId, action, body),
         refresh: async () => accept(await callApi(sessionId, 'get')), prepare: async () => { await prepareTutorial(); return snapRef.current } })
       return e('div', { className: 'qxsim', 'data-qxqy-font-ui': '', lang: locale === 'zh' ? 'zh-CN' : 'en', 'data-theme': theme, 'data-qxsim-session-id': sessionId },
-        tutorial.dialog,
+        !readOnly && tutorial.dialog,
         picker && picker !== 'starting' ? e(WorkspacePicker, { workspace: snap.workspace, currentPath: snap.storage?.path, dirty: showSave || syncDraft, reload: picker === 'reload',
           list: () => callApi(sessionId, 'archives'), onLoad: path => loadWorkspaceArchive(path, { reload: picker === 'reload', confirmed: true }), onClose: () => setPicker(null) }) : null,
         playLauncher.overlay,
@@ -955,19 +962,20 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
             e('label', null, t('存档相对路径'), e('input', { autoFocus: true, required: true, value: savePath, disabled: saving, onChange: event => setSavePath(event.target.value) })),
             error ? e('div', { role: 'alert' }, t(error)) : null,
             e('footer', null, e('button', { className: 'qxsim-action', type: 'button', disabled: saving, onClick: () => setSavePath(null) }, t('取消')), e('button', { className: 'qxsim-action primary', type: 'submit', disabled: saving || !savePath.trim() }, saving ? t('保存中…') : t('保存'))))) : null,
-        e('input', { ref: fileInputRef, hidden: true, type: 'file', accept: '.json,.gia,.lua,application/json,application/octet-stream,text/plain', onChange: event => void importFile(event.target.files?.[0]) }),
-        e(Toolbar, { snap, page, onPage: leavePage, onWorkspace: () => setPicker('open'), onImport: () => fileInputRef.current?.click(),
+        !readOnly && e('input', { ref: fileInputRef, hidden: true, type: 'file', accept: '.json,.gia,.lua,application/json,application/octet-stream,text/plain', onChange: event => void importFile(event.target.files?.[0]) }),
+        e(Toolbar, { readOnly, snap, page, onPage: leavePage, onWorkspace: () => setPicker('open'), onImport: () => fileInputRef.current?.click(),
           onExport: exportFile, onPartial: openPartialExport, onSave: showSave ? openSave : null, onPlay: startPlay,
           opening: playLauncher.opening, onRefresh: reload, onReloadArchive: reloadArchive, reloading, reloadNotice, onFont: () => setFontSettingsOpen(true),
           refreshingCatalogs, onCatalogs: () => syncCatalogs({}, true) }),
         tutorial.guide,
         e('div', { className: 'qxsim-editor-body', key: `project-${projectKey}`, inert: reloading },
-        e(ControlGuidSyncPanel, { snap, patch, prepare: saveScriptDraft, copy: copyGuidChanges,
+        !readOnly && e(ControlGuidSyncPanel, { snap, patch, prepare: saveScriptDraft, copy: copyGuidChanges,
           onScripts: () => leavePage('script'), onError: setError, reloadArchive, reloading }),
         exportWarnings.length ? e('details', { className: 'qxsim-export-warnings' },
           e('summary', null, t`上次导出说明（${exportWarnings.length} 项，请核对导入后的效果）`),
           e('button', { className: 'qxsim-action', onClick: () => setExportWarnings([]) }, t('关闭导出说明')),
           e('ul', null, exportWarnings.map((warning, index) => e('li', { key: index }, t(warning))))) : null,
+        readOnly && !snap.storage?.path ? e('div', { className: 'qxsim-empty' }, snap.previewError || t('等待工作区存档')) :
         page === 'ui' ? e('div', { className: 'qxsim-main', 'data-pane': pane },
           e('div', { className: 'qxsim-pane-switch' },
             [['properties', '属性'], ['tree', '层级']].map(([id, label]) => e('button', { key: id, 'aria-pressed': pane === id, onClick: () => setPane(id) }, t(label)))),
@@ -976,7 +984,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
               e('span', { className: 'qxsim-muted', title: clientTemplates ? t`${snap.asset.templateCount} 个模板 / ${snap.tree.length} 个控件` : t`${snap.tree.length} 个节点` }, snap.tree.length),
               !query && snap.tree.some(row => row.childCount) && e('button', { type: 'button', className: 'qxsim-tree-toggle-all', title: toggleAllLabel,
                 'aria-label': toggleAllLabel, onClick: toggleAll }, icon(hasCollapsed ? ChevronsUpDown : ChevronsDownUp, 16)),
-              e('button', { className: 'qxsim-action qxsim-add-toggle', 'aria-expanded': adding, onClick: () => setAdding(!adding) }, icon(adding ? X : Plus, 14), t('添加'))),
+              !readOnly && e('button', { className: 'qxsim-action qxsim-add-toggle', 'aria-expanded': adding, onClick: () => setAdding(!adding) }, icon(adding ? X : Plus, 14), t('添加'))),
             e('div', { className: 'qxsim-asset-switch', 'aria-label': t('编辑资源类型') },
               e('button', { className: clientTemplates ? '' : 'active', title: t('编辑存档内的服务端 UI 控件'), onClick: () => void selectAsset('server-control-template') }, t('UI控件-服务端')),
               e('button', { className: clientTemplates ? 'active' : '', title: t('编辑存档内的客户端控件模板'), onClick: () => void selectAsset('client-control-template') }, t('UI控件-客户端'))),
@@ -997,7 +1005,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
                 e('span', { className: 'qxsim-row-end' }, row.incomplete ? e('span', { className: 'qxsim-incomplete' }, t('暂不支持')) : null,
                   e('button', { className: `qxsim-eye${selfHidden ? ' off' : ''}`, type: 'button', title: selfHidden ? t('在画布上显示（不影响控件初始可见性）') : t('在画布上隐藏（不影响控件初始可见性）'), 'aria-label': t`${row.name}画布可见性`, 'aria-pressed': !selfHidden, onClick: (event) => toggleCanvasVisible(event, row.id) }, icon(selfHidden ? EyeOff : Eye, 15))))
             }) : e('div', { className: 'qxsim-empty' }, t('没有匹配的控件'))),
-            e('div', { className: 'qxsim-tree-foot', hidden: !adding && !(clientTemplates && selectedRow) },
+            !readOnly && e('div', { className: 'qxsim-tree-foot', hidden: !adding && !(clientTemplates && selectedRow) },
               clientTemplates && selectedRow ? e('div', { className: 'qxsim-hierarchy' }, e('div', { className: 'qxsim-hierarchy-head' }, e('strong', null, t('层级与模板边界')), e('span', null, selectedRow.name)), e('div', { className: 'qxsim-parent-row' }, e('select', { 'aria-label': t('父级控件'), value: selectedParentId, onChange: (event) => void patch({ op: 'reparent', id: selectedRow.id, parentId: event.target.value }).then(() => setNotice(event.target.value === snap.root.id ? t('已提升为可实例化顶层模板') : t('已调整控件父级'))).catch(() => {}) }, e('option', { value: snap.root.id }, t('顶层模板（可实例化）')), parentCandidates.map((row) => e('option', { key: row.id, value: row.id }, `${'　'.repeat(row.depth)}${row.name}`))), e('button', { title: t('在同级中上移'), disabled: selectedRow.siblingIndex <= 0, onClick: () => void patch({ op: 'moveSibling', id: selectedRow.id, direction: 'up' }).catch(() => {}) }, '↑'), e('button', { title: t('在同级中下移'), disabled: selectedRow.siblingIndex >= selectedRow.siblingCount - 1, onClick: () => void patch({ op: 'moveSibling', id: selectedRow.id, direction: 'down' }).catch(() => {}) }, '↓')), e('div', { className: 'qxsim-hierarchy-note' }, selectedRow.depth === 0 ? t('该节点会写入独立 UIControlTemplate，可直接作为 prefabId。') : t`当前为第 ${selectedRow.depth} 层子控件，不会单独成为 prefabId。`)) : null,
               adding && e('div', { className: 'qxsim-palette-head' }, e('span', { title: clientTemplates && addMode === 'template' ? t('新增独立可实例化模板') : t`添加到${selectedRow ? selectedRow.name : t('当前控件')}` }, clientTemplates && addMode === 'template' ? t('新增顶层模板') : t`添加到${selectedRow ? `“${selectedRow.name}”` : t('当前控件')}`), clientTemplates ? e('span', { className: 'qxsim-add-mode' }, e('button', { className: addMode === 'template' ? 'active' : '', onClick: () => setAddMode('template') }, t('顶层')), e('button', { className: addMode === 'child' ? 'active' : '', onClick: () => setAddMode('child') }, t('子控件'))) : null),
               adding && e('div', { className: 'qxsim-add' }, CONTROL_TYPES.filter(([kind]) => clientTemplates || kind !== 'container').map(([kind, label]) => e('button', { key: kind, title: `${clientTemplates && addMode === 'template' ? t('新增') : t('添加')}${t(label)}`, onClick: () => addControl(kind, t(label)) }, icon(KIND_META[kind][0], 13), t(label)))))),
@@ -1013,7 +1021,7 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
               setPane('properties'); setSearch('')
               void patch(id ? { op: 'select', id } : { op: 'pick', ...point }).catch(() => {})
             } }),
-            error ? e('div', { className: 'qxsim-status error', role: 'alert' }, '⚠ ', t(error)) : e('div', { className: 'qxsim-status' }, e('span', null, t`● ${t(snap.asset?.label) || t('控件')}编辑`), e('span', null, notice || (selectedRow ? t`当前：${selectedRow.name}` : '')), e('span', { className: 'spacer' }), e('span', null, clientTemplates ? t('GIA 导出后可在 Lua 中按 prefabId 实例化') : t('字段在失焦或 Enter 时提交')))),
+            error || snap.previewError ? e('div', { className: 'qxsim-status error', role: 'alert' }, '⚠ ', t(error || snap.previewError)) : e('div', { className: 'qxsim-status' }, e('span', null, t`● ${t(snap.asset?.label) || t('控件')}编辑`), e('span', null, notice || (selectedRow ? t`当前：${selectedRow.name}` : '')), e('span', { className: 'spacer' }), e('span', null, clientTemplates ? t('GIA 导出后可在 Lua 中按 prefabId 实例化') : t('字段在失焦或 Enter 时提交')))),
           e('aside', { className: 'qxsim-inspector', 'data-quick-start-target': 'inspector' }, snap.inspector ? e(React.Fragment, null,
             e('div', { className: 'qxsim-inspector-head' },
               e('div', { className: 'qxsim-inspector-line' },
@@ -1027,19 +1035,19 @@ export function createEditor(React, { api, playUrl, saveToWorkspace = false, ver
               canInspectorScript ? e('button', { className: inspectorTab === 'script' ? 'active' : '', onClick: () => setInspectorTab('script') }, t('脚本')) : null),
             e('div', { className: 'qxsim-inspector-scroll' }, canInspectorScript && inspectorTab === 'script'
               ? e(ControlScriptTab, { snap, addScriptMounted: (controlId) => void addScript({ controlId, controlAsset: snap.asset?.type }).then(() => leavePage('script')), mountScriptTo, unmountScript, openScript: (id) => { setSelectedScriptId(id); leavePage('script') } })
-               : e(React.Fragment, null, e(BaseInspector, { key: `${snap.asset.type}:${snap.inspector.id}`, inspector: snap.inspector, commit, createStateChild, restoreFields: comparison.fields }),
-                 ['animation', 'fullscreen'].includes(snap.inspector.kind) ? e(UIVfxPicker, { key: snap.selectedId,
+               : e(readOnly ? 'div' : React.Fragment, readOnly ? { inert: true } : null, e(BaseInspector, { key: `${snap.asset.type}:${snap.inspector.id}`, inspector: snap.inspector, commit, createStateChild, restoreFields: comparison.fields }),
+                 !readOnly && ['animation', 'fullscreen'].includes(snap.inspector.kind) ? e(UIVfxPicker, { key: snap.selectedId,
                    item: snap.boxes.find(item => item.id === snap.selectedId), commit: (key, value) => patch({ op: 'set', key, value }) }) : null,
-                snap.boxes?.some(item => item.id === snap.selectedId && isRemoteImage(item.imageId, item.imageSource)) ? e('div', { className: 'qxsim-section-body' },
+                !readOnly && snap.boxes?.some(item => item.id === snap.selectedId && isRemoteImage(item.imageId, item.imageSource)) ? e('div', { className: 'qxsim-section-body' },
                   e('button', { className: 'qxsim-action', disabled: refreshingImage, onClick: refreshSelectedImage }, refreshingImage ? t('正在刷新素材…') : t('↻ 重新下载此素材')),
                   e('p', { className: 'qxsim-muted' }, t('白名单图片按需缓存；刷新会重新访问素材源。'))) : null)),
-            e('div', { className: 'qxsim-tree-foot' },
+            !readOnly && e('div', { className: 'qxsim-tree-foot' },
               clientTemplates && selectedRow && e('button', { className: 'qxsim-action qxsim-export-single', title: t('导出当前客户端控件及其子树'), onClick: () => {
                 void exportFile('gia-partial', 'client-control-template', { controlIds: [selectedRow.id], includeScripts: true }).catch(() => {})
               } }, icon(Package), t('导出此控件')),
               e('button', { className: 'qxsim-action danger', title: deleteLabel, 'aria-label': deleteLabel, onClick: () => void patch({ op: 'remove' }).catch(() => {}) }, icon(Trash2))))
           : e('div', { className: 'qxsim-empty' }, t('请选择一个控件')))) : page === 'script' ? e(React.Fragment, null, syncPanel, scriptPage) : e(ServerLogicPage, { draft: logicDraft, setDraft: updateLogicDraft, saveLogic: () => void saveLogicDraft().catch(() => {}), notice, error })),
-        e(Footer, { version, request: action => callApi(sessionId, action), onQuickStart: tutorial.open }))
+        e(Footer, { version, request: action => callApi(sessionId, action), onQuickStart: readOnly ? null : tutorial.open }))
     }
 
 

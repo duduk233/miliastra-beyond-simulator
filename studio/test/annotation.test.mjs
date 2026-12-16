@@ -4,6 +4,7 @@ import {
   buildAnnotationPrompt,
   buildControlIndex,
   computeMovement,
+  createArrowPicker,
   pickPlayControls,
   pickPlayRect,
 } from '../play/annotation.js'
@@ -67,13 +68,31 @@ test('annotation prompt carries target identity, arrow delta and instantiated wa
       { id: 'a2', type: 'arrow', from: { x: 800, y: 450 }, to: { x: 840, y: 450 }, targetId: 3, candidates: [3], text: '向右移动 40px' },
     ],
   })
-  assert.match(prompt.markdown, /目标：Score（textbox）/)
-  assert.match(prompt.markdown, /authoringId=n2/)
-  assert.match(prompt.markdown, /目标：Button（button）/)
-  assert.match(prompt.markdown, /instantiated=true/)
-  assert.match(prompt.markdown, /画布位移：dx=40, dy=0/)
-  assert.match(prompt.markdown, /instantiated=true` 的控件是运行期实例/)
+  assert.match(prompt.markdown, /Score（textbox）.*向左移动 24px/)
+  assert.equal(prompt.json.annotations[0].target.authoringId, 'n2')
+  assert.match(prompt.markdown, /Button（button）.*向右移动 40px/)
+  assert.equal(prompt.json.annotations[1].target.instantiated, true)
+  assert.match(prompt.markdown, /运行期实例.*Lua/)
   assert.equal(prompt.json.format, 'qxqy-play-annotation-v1')
   assert.equal(prompt.json.annotations[1].movement.suggestedAnchoredPosition.x, 40)
   assert.match(prompt.text, /```json/)
+})
+
+test('snap uses the nearest other control and can omit its identity while retaining the selected box and movement', () => {
+  const scene = sceneFixture(), tree = treeFixture()
+  const pick = createArrowPicker(scene, buildControlIndex(tree), 1600, 900)
+  assert.equal(pick({ x: 500, y: 700 }, 2, 14), null)
+  assert.equal(pick({ x: 710, y: 450 }, 2, 14), null)
+  const hit = pick({ x: 715, y: 450 }, 2, 14)
+  assert.deepEqual(hit.point, { x: 725, y: 450 })
+  const rect = { x: 450, y: 680, w: 100, h: 40 }
+  const item = { type: 'arrow', targetId: 2, text: '靠近按钮', rect, from: { x: 500, y: 700 }, to: hit.point, referenceId: hit.id }
+  const prompt = () => buildAnnotationPrompt({ annotations: [item], tree, scene })
+  assert.equal(prompt().json.annotations[0].reference.runtimeId, 3)
+  assert.match(prompt().markdown, /参照「Button」/)
+  item.includeReference = false
+  const omitted = prompt()
+  assert.doesNotMatch(omitted.text, /Button|reference/)
+  assert.deepEqual(omitted.json.annotations[0].rect, rect)
+  assert.deepEqual(omitted.json.annotations[0].deltaCanvas, { dx: 225, dy: -250 })
 })

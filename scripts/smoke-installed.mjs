@@ -79,7 +79,7 @@ const app = await createWebServer({ workspace, port: 0, uiVfxAssets: { get: asyn
 try {
   const state = await (await fetch(`${app.url}/api/state`)).json()
   assert.equal(state.value.snapshot.save.name, 'Installed package')
-  for (const path of ['/', '/app.js', '/play-renderer.js', '/api/editor.png', '/editor', '/editor.js', '/editor/play', '/editor/play.js', '/editor/play.css']) assert.equal((await fetch(`${app.url}${path}`)).status, 200, path)
+  for (const path of ['/', '/play-renderer.js', '/api/editor.png', '/editor', '/editor.js', '/editor/play', '/editor/play.js', '/editor/play.css']) assert.equal((await fetch(`${app.url}${path}`)).status, 200, path)
   const effectRange = await fetch(`${app.url}/qxqy-vfx/ct-v1/video/10001017.webm`, { headers: { range: 'bytes=2-8' } })
   assert.equal(effectRange.status, 206)
   assert.equal(effectRange.headers.get('content-type'), 'video/webm')

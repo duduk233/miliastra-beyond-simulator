@@ -1,10 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { SimulatorController } from 'qxqy-studio/host/controller'
 import { createWebServer } from '../server.js'
+import { startTestBrowser } from './browser-helper.mjs'
 
 async function fixture(t, options = {}) {
   const workspace = mkdtempSync(join(tmpdir(), 'qxqy-preview-state-'))
@@ -13,6 +16,112 @@ async function fixture(t, options = {}) {
   t.after(async () => { await app.close(); await controller.dispose(); rmSync(workspace, { recursive: true, force: true }) })
   return { workspace, controller, app }
 }
+
+test('shared preview only accepts view operations and drops late input after switching saves', async t => {
+  const { controller, app } = await fixture(t)
+  controller.saveArchive('old.json')
+  controller.saveArchive('new.json')
+  await app.session.open('old.json')
+  const generation = app.session.openGeneration
+  const request = async (action, body = {}) => (await fetch(`${app.url}/api/preview/${action}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ generation, ...body }),
+  })).json()
+  const { value } = await request('get')
+  assert.equal(value.storage.path, 'old.json')
+  const op = { op: 'selectAsset', assetType: 'client-control-template', expectedRevision: value.version }
+  assert.equal((await request('patch', { op })).value.asset.type, op.assetType)
+  assert.equal((await request('patch', { op: { op: 'renameSave', name: 'changed' } })).ok, false)
+  assert.equal((await request('save', { path: 'old.json' })).ok, false)
+  await app.session.open('new.json', 'mcp-preview')
+  await assert.rejects(app.session.play('start', {}, undefined, generation), /预览存档已切换/)
+  assert.equal(app.session.state().play.running, false)
+})
+
+test('preview follows archive changes through annotation without taking over the editor tab', { skip: !process.env.QXQY_BROWSER }, async t => {
+  const { app, controller, workspace } = await fixture(t, { watchIntervalMs: 200, discoveryIntervalMs: 200 })
+  const browser = await startTestBrowser(workspace)
+  try {
+    const { wait, evaluate } = browser
+    await browser.navigate(app.url)
+    await wait(`!!document.querySelector('.qxsim-play:disabled')`)
+    await evaluate(`sessionStorage.setItem('qxqy-editor-session', 'editing')`)
+    controller.saveArchive('first.json')
+    await wait(`!!document.querySelector('.qxsim-play:enabled')`)
+    assert.equal(await evaluate(`!!document.querySelector('.qxsim-add-toggle, input[type=file], .qxsim-action.danger')`), false)
+    await evaluate(`document.querySelector('.qxsim-play').click()`)
+    const doc = `document.querySelector('iframe').contentDocument`
+    await wait(`!!${doc}.querySelector('#annotate:enabled') && ${doc}.querySelector('#state').textContent.includes('试玩运行中')`)
+    await evaluate(`${doc}.querySelector('#annotate').click()`)
+    await wait(`!!${doc}.querySelector('[data-tool], #fatal:not(.hidden)')`)
+    assert.equal(await evaluate(`${doc}.querySelector('#fatal').textContent`), '')
+    await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: workspace })
+    const rightClick = async () => {
+      const point = await evaluate(`(() => {
+        const frame = document.querySelector('iframe')
+        const outer = frame.getBoundingClientRect(), rect = frame.contentDocument.querySelector('.anno-svg').getBoundingClientRect()
+        return { x: outer.left + rect.left + rect.width / 2, y: outer.top + rect.top + rect.height / 2 }
+      })()`)
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await browser.send('Input.dispatchMouseEvent', { type, ...point, button: 'right', clickCount: 1 }, browser.sessionId)
+      }
+      await wait(`!!${doc}.querySelector('.anno-download-menu:not([hidden])')`)
+    }
+    await rightClick()
+    await browser.key('Escape', 'Escape')
+    await wait(`${doc}.querySelector('.anno-download-menu').hidden`)
+    await rightClick()
+    const filename = await evaluate(`${doc}.querySelector('.anno-actions [download]').download`)
+    assert.match(filename, /^qxqy-frame-\d+\.png$/)
+    await evaluate(`${doc}.querySelector('.anno-download-menu a').click()`)
+    const path = join(workspace, filename)
+    for (let i = 0; i < 100 && !existsSync(path); i++) await delay(50)
+    const expected = await evaluate(`${doc}.querySelector('.anno-image').src.split(',')[1]`)
+    assert.equal(readFileSync(path).equals(Buffer.from(expected, 'base64')), true)
+    const rect = await evaluate(`(() => {
+      const outer = document.querySelector('iframe').getBoundingClientRect()
+      const box = ${doc}.querySelector('.anno-svg').getBoundingClientRect()
+      return { x: outer.left + box.left, y: outer.top + box.top, width: box.width, height: box.height }
+    })()`)
+    for (const [type, ratio] of [['mousePressed', 0.2], ['mouseMoved', 0.4], ['mouseReleased', 0.4]]) {
+      await browser.send('Input.dispatchMouseEvent', { type, x: rect.x + rect.width * ratio, y: rect.y + rect.height * ratio,
+        button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }, browser.sessionId)
+    }
+    await evaluate(`${doc}.querySelector('.anno-choices button').click()`)
+    await browser.send('Input.insertText', { text: '测试 PNG' }, browser.sessionId)
+    await evaluate(`${doc}.querySelector('.anno-actions .anno-export').click()`)
+    const markedPath = path.replace(/\.png$/, '-annotated.png')
+    for (let i = 0; i < 100 && !existsSync(markedPath); i++) await delay(50)
+    const original = await loadImage(path), marked = await loadImage(markedPath)
+    // Capture the actual ClipboardItem without overwriting the developer's clipboard.
+    await evaluate(`(() => {
+      const page = ${doc}.defaultView
+      page.navigator.clipboard.write = async ([item]) => {
+        const png = await item.getType('image/png')
+        const hash = await page.crypto.subtle.digest('SHA-256', await png.arrayBuffer())
+        page.copiedPng = Array.from(new Uint8Array(hash))
+      }
+      page.document.querySelector('.anno-actions .anno-copy-annotated').click()
+    })()`)
+    await wait(`!!${doc}.defaultView.copiedPng`)
+    const digest = await crypto.subtle.digest('SHA-256', readFileSync(markedPath))
+    assert.deepEqual(await evaluate(`${doc}.defaultView.copiedPng`), Array.from(new Uint8Array(digest)))
+    assert.deepEqual([marked.width, marked.height], [original.width, original.height])
+    const ctx = createCanvas(original.width, original.height).getContext('2d')
+    const region = (img, x, y) => {
+      ctx.drawImage(img, 0, 0)
+      return ctx.getImageData(Math.round(x * img.width) - 10, Math.round(y * img.height) - 10, 20, 20).data
+    }
+    assert.notDeepEqual(region(original, 0.2, 0.3), region(marked, 0.2, 0.3), 'box edge')
+    assert.notDeepEqual(region(original, 0.3, 0.45), region(marked, 0.3, 0.45), 'note below the box')
+    assert.deepEqual(region(original, 0.8, 0.8), region(marked, 0.8, 0.8), 'unmarked area')
+    controller.patch({ op: 'renameSave', name: 'Second project' })
+    controller.saveArchive('second.json')
+    await app.session.open('second.json', 'mcp-preview')
+    await wait(`!document.querySelector('iframe') && document.querySelector('.qxsim-brand').textContent.includes('Second project')`)
+    assert.equal(await evaluate(`sessionStorage.getItem('qxqy-editor-session')`), 'editing')
+    assert.equal(app.session.state().play.running, false)
+  } finally { await browser.close() }
+})
 
 test('a missing initial file leaves diagnostics available and retries that exact file', async t => {
   const { controller, app } = await fixture(t, { initialPath: 'wanted.json' })

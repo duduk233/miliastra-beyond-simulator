@@ -42,12 +42,15 @@ end` })
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   })
   browser = await startTestBrowser(directory)
-  const { evaluate, wait } = browser
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }, browser.sessionId)
   for (const editor of [false, true]) {
     const endpoint = editor ? '/editor/api/play' : '/api/play'
-    const surface = editor ? '#stage' : '#stage-shell'
-    const button = editor ? '#keyInput' : '#play-keys'
+    const doc = editor ? 'document' : `document.querySelector('iframe').contentDocument`
+    const scope = code => code.replaceAll('document.', doc + '.')
+    const evaluate = code => browser.evaluate(scope(code))
+    const wait = code => browser.wait(scope(code))
+    const surface = '#stage'
+    const button = '#keyInput'
     const api = async (action, args = {}) => {
       const envelope = await (await fetch(app.url + endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ sessionId: 'key-probe', action, args }) })).json()
@@ -62,24 +65,24 @@ end` })
       assert.ok(toolbar.every(rect => rect.left >= 0 && rect.right <= rect.width), JSON.stringify(toolbar))
     }
     else {
-      await wait(`document.querySelector('#archive-select').value`)
-      await evaluate(`document.querySelector('#mode-play').click(); document.querySelector('#play-start').click()`)
-      await wait(`!document.querySelector('#play-stop').disabled`)
+      await browser.wait(`!!document.querySelector('.qxsim-play:enabled')`)
+      await browser.evaluate(`document.querySelector('.qxsim-play').click()`)
+      await wait(`document.querySelector('#state').textContent.includes('试玩运行中')`)
       const stage = await evaluate(`(async () => {
-        const viewport = document.querySelector('#stage-play');
+        const viewport = document.querySelector('#stage');
         let writes = 0;
         const observer = new MutationObserver(rows => { writes += rows.length });
         observer.observe(viewport, { attributes: true, attributeFilter: ['style'] });
-        const first = document.querySelector('#play-readout').textContent;
+        const first = document.querySelector('#frame').textContent;
         await new Promise(resolve => setTimeout(resolve, 250));
         observer.disconnect();
-        return { writes, first, last: document.querySelector('#play-readout').textContent,
+        return { writes, first, last: document.querySelector('#frame').textContent,
           width: viewport.getBoundingClientRect().width };
       })()`)
       assert.notEqual(stage.first, stage.last, 'live frames must continue while the viewport stays fixed')
       assert.equal(stage.writes, 0, 'animation frames must not rewrite stage layout')
       await browser.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, browser.sessionId)
-      await wait(`document.querySelector('#stage-play').getBoundingClientRect().width < ${stage.width}`)
+      await wait(`document.querySelector('#stage').getBoundingClientRect().width < ${stage.width}`)
     }
     const focus = () => evaluate(`document.querySelector('${surface}').tabIndex=0; document.querySelector('${surface}').focus()`)
     const logs = async () => (await api('get')).logs.map(row => row.text)
@@ -100,7 +103,11 @@ end` })
     assert.equal(await evaluate(`document.querySelector('${button}').getAttribute('aria-pressed')`), 'false')
     const before = (await logs()).filter(row => row.startsWith('Keyboard')).length
     await browser.key('j', 'KeyJ')
-    const rect = await evaluate(`(()=>{const r=document.querySelector('${surface}').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`)
+    const rect = await evaluate(`(() => {
+      const stage = document.querySelector('${surface}')
+      const r = stage.getBoundingClientRect(), frame = stage.ownerDocument.defaultView.frameElement?.getBoundingClientRect()
+      return { x:r.left+r.width/2+(frame?.left || 0), y:r.top+r.height/2+(frame?.top || 0) }
+    })()`)
     for (const type of ['mousePressed', 'mouseReleased']) {
       await browser.send('Input.dispatchMouseEvent', { type, ...rect, button: 'left', clickCount: 1 }, browser.sessionId)
     }
@@ -122,11 +129,11 @@ end` })
       await mouse('mouseMoved', rect.x + 15)
       await until(rows => cursorLogs(rows).slice(start).includes('cursor-BeginDrag'))
       if (reason === 'focus') await evaluate(`document.querySelector('${button}').focus()`)
-      else await evaluate(`document.querySelector('${editor ? '[data-view="log"]' : '#mode-editor'}').click()`)
+      else await evaluate(`document.querySelector('[data-view="log"]').click()`)
       await until(rows => cursorLogs(rows).slice(start).includes('cursor-EndDrag'))
       await mouse('mouseReleased', rect.x + 15) // late native capture/up cannot click after cancel
       assert.deepEqual(cursorLogs(await logs()).slice(start), ['cursor-Down', 'cursor-BeginDrag', 'cursor-Up', 'cursor-EndDrag'])
-      if (reason === 'view') await evaluate(`document.querySelector('${editor ? '[data-view="play"]' : '#mode-play'}').click()`)
+      if (reason === 'view') await evaluate(`document.querySelector('[data-view="play"]').click()`)
       await focus()
       await mouse('mousePressed'); await mouse('mouseReleased')
       await until(rows => cursorLogs(rows).slice(start).includes('cursor-Click'))

@@ -149,7 +149,7 @@ export class WebSession {
         this.lastLoadedAt = new Date().toISOString()
         this.lastError = ''
         this.archiveCache = null
-        this.emit({ type: 'archive', reason, path: requestedPath, revision: value.version })
+        this.emit({ type: 'archive', reason, path: requestedPath, revision: value.version, generation: this.openGeneration })
         return this.state()
       } catch (error) {
         this.recordError(error)
@@ -198,9 +198,36 @@ export class WebSession {
     return this.state()
   }
 
-  async play(action, args = {}, signal) {
+  checkGeneration(generation) {
+    if (generation !== undefined && generation !== this.openGeneration) throw new Error('预览存档已切换')
+  }
+
+  async previewAction(action, body) {
+    if (action === 'archives') return this.controller.listArchives()
+    if (action === 'asset-catalogs') return this.controller.resolveCatalogs(body)
+    if (action === 'load-archive') {
+      await this.open(body.path)
+      return { snapshot: this.controller.get() }
+    }
+    return this.controller.exclusive(() => {
+      this.checkGeneration(body.generation)
+      if (action === 'patch') {
+        const op = body.op
+        if (!['select', 'pick', 'selectAsset', 'setCanvas', 'setKeyHintDevice'].includes(op?.op)) throw new Error('只读预览')
+        this.controller.patch(op)
+      } else if (action !== 'get') throw new Error('只读预览')
+      return { ...this.controller.get(), previewError: this.lastError, previewRunning: this.playState.running }
+    })
+  }
+
+  async play(action, args = {}, signal, generation) {
     if (!PLAY_ACTIONS.has(action)) throw new Error(`unknown play action: ${action || '(empty)'}`)
-    const value = await this.controller.exclusive(() => this.controller.play(action, args, signal))
+    const value = await this.controller.exclusive(() => {
+      // Opening the next archive already stopped the previous embedded worker.
+      if (action === 'stop' && generation !== undefined && generation !== this.openGeneration) return { preempted: true }
+      this.checkGeneration(generation)
+      return this.controller.play(action, args, signal)
+    })
     // A preempted page's request changed nothing; keep the owner's state.
     if (value?.preempted) return value
     this.playState = playSummary(this.playState, value, action)

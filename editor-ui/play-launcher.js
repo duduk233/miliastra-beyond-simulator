@@ -120,14 +120,14 @@ export function createPlayLauncher(React) {
     }
 
     return e('dialog', { ref: dialogRef, className: 'qxsim-play-overlay', 'aria-label': t('内嵌试玩'), 'aria-modal': true },
-      e('header', { className: 'qxsim-play-header' },
+      (!entry.embed || !loaded || closing || error) && e('header', { className: 'qxsim-play-header' },
         e('span', { role: 'status' }, closing ? t('正在停止试玩…') : loaded ? t('内嵌试玩') : t('正在载入试玩…')),
         e('button', { className: 'qxsim-action', type: 'button', disabled: closing, onClick: () => void lifetime.current?.close?.() }, t('关闭试玩'))),
       error ? e('div', { className: 'qxsim-play-error', role: 'alert' }, t(error)) : null,
       e('iframe', { title: t('千星沙箱试玩'), src: entry.url, onLoad, tabIndex: 0 }))
   }
 
-  return function usePlayLauncher({ sessionId, api, playUrl, onError }) {
+  return function usePlayLauncher({ sessionId, api, playUrl, onError, embed = false }) {
     const scopeRef = React.useRef(null)
     const [opening, setOpening] = React.useState(false)
     const [embedded, setEmbedded] = React.useState(null)
@@ -139,20 +139,20 @@ export function createPlayLauncher(React) {
       return () => { scope.active = false; closePopup(scope.popup) }
     }, [sessionId])
 
-    async function open(prepare) {
+    async function open(prepare, { attach = false } = {}) {
       const scope = scopeRef.current
       if (!scope?.active || scope.pending || embedded) return
       scope.pending = true
       const returnFocus = document.activeElement
       setOpening(true)
       try {
-        let popup = preparePlayPopup()
+        let popup = embed ? null : preparePlayPopup()
         scope.popup = popup
         await stopping.get(sessionId)
         if (!scope.active) return
         await prepare()
         if (!scope.active) return
-        const url = new URL(playUrl(sessionId), window.location.href)
+        const url = new URL(playUrl(sessionId, attach), window.location.href)
         if (browserAudioMutedByDefault()) url.searchParams.set('audio', '0')
         if (popup) {
           try {
@@ -166,7 +166,7 @@ export function createPlayLauncher(React) {
         }
         if (!popup) {
           url.searchParams.set('embedded', '1')
-          setEmbedded({ sessionId, url: url.href, returnFocus })
+          setEmbedded({ sessionId, url: url.href, returnFocus, embed })
         }
       } catch (reason) {
         closePopup(scope.popup); scope.popup = null

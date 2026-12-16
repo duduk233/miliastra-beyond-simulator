@@ -9,7 +9,7 @@
 3. 【播放动效音效】影响试玩；试玩音量沿用现有声音按钮和浏览器手势解锁。工具／自动化启动默认静音。
 4. Lua 普通动效可调用 `control:PlayAnimation()`、`control:StopAnimation()`，可写 `animationId`、`playSoundEffect`、`layer`。全屏控件仅使用文档声明的 `animationId`、`playSoundEffect`，没有新增专属 Play/Stop Lua 方法。
 
-新源码需要构建、重启 Web / DSH 宿主并刷新页面。`/` 的**编辑模式**仍使用静态 Host PNG；切换到试玩后显示动效。`/editor` 和 DSH 编辑画布直接显示动态预览。
+新源码需要构建、重启 Web / DSH 宿主并刷新页面。`/` 只读画布、`/editor` 和 DSH 编辑画布共用动态预览。`/api/editor.png` 提供静态 Host 截图。
 
 ## 资源与故障隔离
 

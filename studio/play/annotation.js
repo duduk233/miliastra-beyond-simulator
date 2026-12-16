@@ -182,14 +182,31 @@ export function computeMovement(scene, treeIndex, targetId, delta) {
   }
 }
 
-function describeTarget(ref, prefix = '') {
-  if (!ref) return `${prefix}目标：未绑定控件（请结合截图和标注位置判断）`
-  return [
-    `${prefix}目标：${ref.name}（${ref.kind || 'unknown'}）`,
-    `${prefix}身份：runtimeId=${ref.runtimeId}, authoringId=${ref.authoringId ?? 'null'}, prefabId=${ref.prefabId}, instantiated=${ref.instantiated}`,
-    `${prefix}路径：${ref.path.join('/')}`,
-    ref.box ? `${prefix}当前：box=(${ref.box.left},${ref.box.bottom},${ref.box.width},${ref.box.height}), anchoredPosition=(${ref.anchoredPosition.x},${ref.anchoredPosition.y}), sizeDelta=(${ref.sizeDelta.x},${ref.sizeDelta.y})` : `${prefix}当前：box 未知`,
-  ].join('\n')
+// Cache the frozen scene once. Ignore large backdrops and preserve paint order on ties.
+export function createArrowPicker(scene, treeIndex, width, height) {
+  const sceneIndex = buildSceneIndex(scene)
+  const targets = []
+  collectHits(sceneIndex, (node, matrix) => {
+    const bounds = transformedBounds(node, matrix)
+    if (!bounds || !treeIndex.has(node.id) || treeNode(treeIndex, node.id).visible === false) return false
+    if ((bounds.right - bounds.left) * (bounds.top - bounds.bottom) < width * height * 0.5) {
+      targets.push({ id: node.id, bounds })
+    }
+    return false
+  })
+  return (point, sourceId, radius) => {
+    let best = null
+    for (const { id, bounds } of targets) {
+      if (id === sourceId) continue
+      const x = clamp(point.x, bounds.left, bounds.right)
+      const y = clamp(point.y, bounds.bottom, bounds.top)
+      const distance = Math.hypot(point.x - x, point.y - y)
+      if (distance > radius || (best && distance >= best.distance)) continue
+      best = { id, bounds, distance, point: { x, y } }
+      if (!distance) break
+    }
+    return best
+  }
 }
 
 function jsonTarget(ref) {
@@ -211,71 +228,51 @@ function jsonTarget(ref) {
 export function buildAnnotationPrompt({ annotations = [], tree, scene, state = {}, canvasWidth = 1280, canvasHeight = 720 }) {
   const index = buildControlIndex(tree)
   const lines = [
-    '# 千星模拟器试玩批注 v1',
+    '请按以下批注修改界面，保留无关控件的布局和行为。',
     '',
-    '## 截图状态',
-    `- 画布：${finite(canvasWidth)}×${finite(canvasHeight)}${state.canvasId ? ` / ${state.canvasId}` : ''}`,
-    `- 玩家视角：${state.viewPlayerIndex || 1}/${state.playerCount || 1}`,
-    `- 帧：${state.frame ?? 0} / ${Number(state.time || 0).toFixed(2)}s / ${state.paused ? '已暂停' : '运行中'}`,
-    '- 坐标：画布像素，原点左下，x 向右，y 向上',
-    '',
-    '## 批注',
   ]
   const rows = []
   annotations.forEach((annotation, i) => {
     const n = i + 1
     const target = controlRef(index, annotation.targetId)
-    const candidates = (annotation.candidates || []).map(id => controlRef(index, id)).filter(Boolean).slice(0, 6)
-    const type = annotation.type === 'point' ? '点选' : annotation.type === 'box' ? '框选' : '箭头移动'
-    lines.push(`### ${n}. ${type}`)
-    if (annotation.type === 'point') {
-      lines.push(`- 位置：(${Math.round(annotation.at.x)}, ${Math.round(annotation.at.y)})`)
-      lines.push(describeTarget(target, '- '))
-    } else if (annotation.type === 'box') {
+    const reference = annotation.type === 'arrow' && annotation.includeReference !== false ? controlRef(index, annotation.referenceId) : null
+    const candidates = (annotation.candidates || []).filter(id => id !== annotation.targetId && id !== annotation.referenceId).slice(0, 6).map(id => controlRef(index, id)).filter(Boolean)
+    const note = annotation.text?.trim()
+    lines.push(`${n}. ${target ? `${target.name}（${target.kind}）` : '截图选区'}${note ? ` — ${note}` : ''}`)
+    if (!target && annotation.at) lines.push(`   点选位置 (${Math.round(annotation.at.x)}, ${Math.round(annotation.at.y)})`)
+    if (!target && annotation.rect) {
       const r = annotation.rect
-      lines.push(`- 区域：x=${Math.round(r.x)}, y=${Math.round(r.y)}, w=${Math.round(r.w)}, h=${Math.round(r.h)}`)
-      lines.push(describeTarget(target, '- '))
-      if (candidates.length) lines.push(`- 候选控件：${candidates.map(item => `${item.name}（${item.kind}）`).join('、')}`)
-    } else {
+      lines.push(`   选区左下角 (${Math.round(r.x)}, ${Math.round(r.y)})，大小 ${Math.round(r.w)}×${Math.round(r.h)}`)
+    }
+    let arrow = {}
+    if (annotation.type === 'arrow') {
       const from = annotation.from
       const to = annotation.to
       const delta = { dx: to.x - from.x, dy: to.y - from.y }
       const movement = computeMovement(scene, index, annotation.targetId, delta)
-      lines.push(`- 箭头：(${Math.round(from.x)}, ${Math.round(from.y)}) → (${Math.round(to.x)}, ${Math.round(to.y)})`)
-      lines.push(`- 画布位移：dx=${Math.round(delta.dx * 1000) / 1000}, dy=${Math.round(delta.dy * 1000) / 1000}`)
-      if (movement) {
-        lines.push(`- 建议 anchoredPosition 位移：dx=${movement.deltaLocal.dx}, dy=${movement.deltaLocal.dy}`)
-        lines.push(`- 建议新 anchoredPosition：(${movement.suggestedAnchoredPosition.x}, ${movement.suggestedAnchoredPosition.y})`)
-      }
-      lines.push(describeTarget(target, '- '))
+      const direction = (v, positive, negative) => v ? `向${v > 0 ? positive : negative} ${+Math.abs(v).toFixed(2)} px` : ''
+      lines.push(`   ${[direction(delta.dx, '右', '左'), direction(delta.dy, '上', '下')].filter(Boolean).join('，') || '位移 0 px'}。`)
+      if (reference) lines.push(`   落点参照「${reference.name}」，保持参照控件不动。`)
+      arrow = { from, to, deltaCanvas: delta, movement, ...(reference ? { reference: jsonTarget(reference) } : {}) }
+    } else if (!note) {
+      lines.push('   尚未说明修改要求，请先确认。')
     }
-    lines.push(`- 批注：${annotation.text?.trim() || '（无文字）'}`)
     lines.push('')
     rows.push({
       id: annotation.id,
       type: annotation.type,
-      ...(annotation.type === 'point' ? { at: annotation.at } : {}),
-      ...(annotation.type === 'box' ? { rect: annotation.rect, candidates: candidates.map(jsonTarget) } : {}),
-      ...(annotation.type === 'arrow' ? {
-        from: annotation.from,
-        to: annotation.to,
-        deltaCanvas: { dx: annotation.to.x - annotation.from.x, dy: annotation.to.y - annotation.from.y },
-        movement: computeMovement(scene, index, annotation.targetId, {
-          dx: annotation.to.x - annotation.from.x,
-          dy: annotation.to.y - annotation.from.y,
-        }),
-      } : {}),
+      ...(annotation.at ? { at: annotation.at } : {}),
+      ...(annotation.rect ? { rect: annotation.rect, candidates: candidates.map(jsonTarget) } : {}),
+      ...arrow,
       text: annotation.text || '',
       target: jsonTarget(target),
     })
   })
-  lines.push(
-    '## 处理要求',
-    '1. 先读取当前工程最新 revision，再按 authoringId / 控件名定位目标。',
-    '2. `instantiated=true` 的控件是运行期实例，不能直接按运行期 Id 或 authoringId patch；请定位对应客户端模板 prefabId，或 Lua 创建代码。',
-    '3. 箭头只表示位移意图；父级有缩放/旋转时以 deltaLocal 为准，并结合 inspector 字段复核。',
-    '4. 修改后重新试玩，按相同画面状态截图验证。',
-  )
+  const summary = lines.join('\n').trim()
+  lines.push(`画布 ${canvasWidth}×${canvasHeight}，左下角为原点，向右和向上为正。`, '读取最新 revision，按控件路径和 authoringId 核对目标。')
+  if (rows.some(row => row.target?.instantiated)) lines.push('运行期实例请修改对应 prefabId 的模板或 Lua 创建代码，禁止直接修改实例 ID。')
+  if (rows.some(row => row.movement)) lines.push('结合父级变换和布局核对 deltaLocal，避免重复叠加文字与箭头中的位移。')
+  lines.push('修改后请在同一试玩状态截图验证。')
   const json = {
     format: 'qxqy-play-annotation-v1',
     canvas: { width: finite(canvasWidth), height: finite(canvasHeight), origin: 'bottom-left', unit: 'px' },
@@ -290,7 +287,7 @@ export function buildAnnotationPrompt({ annotations = [], tree, scene, state = {
     annotations: rows,
   }
   const markdown = lines.join('\n').trim()
-  return { markdown, json, text: `${markdown}\n\n\`\`\`json\n${JSON.stringify(json, null, 2)}\n\`\`\`` }
+  return { summary, markdown, json, text: `${markdown}\n\n\`\`\`json\n${JSON.stringify(json)}\n\`\`\`` }
 }
 
 function el(tag, className, text) {
@@ -322,6 +319,9 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   const H = Math.max(1, finite(canvasHeight, 720))
   const index = buildControlIndex(tree)
   let annotations = []
+  const pickReference = createArrowPicker(scene, index, W, H)
+  let drawingArrow = false
+  let snapEnabled = true
   let selectedId = null
   let inlineId = null
   let tool = 'box'
@@ -341,9 +341,19 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   title.append(el('span', 'anno-state', `${W}×${H} · Frame ${state.frame ?? 0} · ${state.paused === false ? t('运行中') : t('已暂停')}`))
   const actions = el('div', 'anno-actions')
   const copyButton = el('button', 'anno-primary', t('复制提示词'))
-  const copyPngButton = el('button', null, t('复制 PNG'))
+  const copyPngButton = el('button', null, t('复制原图'))
+  const copyAnnotated = el('button', 'anno-copy-annotated', t('复制批注 PNG'))
+  copyAnnotated.type = 'button'
+  copyAnnotated.onclick = () => copyPng(true)
+  const download = el('a', 'anno-download', t('下载原图'))
+  const annotated = el('button', 'anno-export', t('下载批注 PNG'))
+  annotated.type = 'button'
+  annotated.addEventListener('click', downloadAnnotated)
+  download.href = dataUrl
+  download.download = `qxqy-frame-${state.frame ?? 0}.png`
+  download.title = t('下载原始截图，不含批注')
   const closeButton = el('button', null, t('返回试玩'))
-  actions.append(copyButton, copyPngButton, closeButton)
+  actions.append(copyButton, copyAnnotated, annotated, copyPngButton, download, closeButton)
   bar.append(title, actions)
 
   const toolbar = el('div', 'anno-toolbar')
@@ -357,17 +367,28 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'anno-svg' })
   const defs = svgEl('defs')
   const marker = svgEl('marker', { id: 'anno-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' })
-  marker.append(svgEl('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: 'currentColor' }))
+  marker.append(svgEl('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#ff8743' }))
   defs.append(marker)
-  const shapes = svgEl('g', { class: 'anno-shapes' })
+  const shapes = el('canvas', 'anno-shapes')
   const preview = svgEl('g', { class: 'anno-preview' })
-  svg.append(defs, shapes, preview)
+  svg.append(defs, preview)
   const textLayer = el('div', 'anno-text-layer')
   const noteInput = el('textarea', 'anno-note-inline')
   noteInput.hidden = true
   noteInput.spellcheck = false
   noteInput.placeholder = t('在画布上输入批注，例如：这个按钮向右移动 40px。')
-  stage.append(image, svg, textLayer, noteInput)
+  const choices = el('div', 'anno-choices')
+  const textButton = el('button', 'anno-tool', t('文字'))
+  const arrowButton = el('button', 'anno-tool', t('箭头'))
+  choices.append(textButton, arrowButton)
+  textButton.onclick = () => selectAnnotation(selectedId, true)
+  arrowButton.onclick = () => {
+    inlineId = null
+    drawingArrow = true
+    render()
+  }
+  stage.append(image, shapes, svg, textLayer, noteInput, choices)
+  image.addEventListener('load', onResize)
   stageWrap.append(stage)
   const side = el('aside', 'anno-side')
   const list = el('div', 'anno-list')
@@ -377,24 +398,73 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   thumbPanel.hidden = true
   const thumb = el('img', 'anno-thumb')
   thumb.alt = t('试玩截图')
-  thumb.title = t('右键图片可另存为 PNG')
-  const thumbHint = el('div', 'anno-thumb-hint', t('右键图片可另存为 PNG'))
+  thumb.title = t('右键下载原始截图')
+  const thumbHint = el('div', 'anno-thumb-hint', thumb.title)
   thumbPanel.append(el('div', 'anno-panel-head', t('截图预览')), thumb, thumbHint)
   const promptPanel = el('div', 'anno-prompt-panel')
   const promptView = el('pre', 'anno-prompt')
-  promptPanel.append(el('div', 'anno-panel-head', t('提示词')), promptView)
-  output.append(thumbPanel, promptPanel)
-  side.append(list, detail, output)
+  const metadata = el('details', 'anno-meta')
+  const jsonView = el('pre', 'anno-prompt')
+  metadata.append(el('summary', null, t('随提示词复制的控件数据')), jsonView)
+  promptPanel.append(promptView, metadata)
+  output.append(promptPanel, thumbPanel)
+  const tabs = el('div', 'anno-tabs')
+  const editTab = el('button', null, t('批注'))
+  const promptTab = el('button', null, t('提示词预览'))
+  const editor = el('div', 'anno-editor')
+  const empty = el('div', 'anno-empty', t('框选或点选画面，再选择「文字」或「箭头」。'))
+  tabs.append(editTab, promptTab)
+  editor.append(empty, list, detail)
+  side.append(tabs, editor, output)
+  function showPanel(showPrompt) {
+    choices.hidden = showPrompt || !selectedId || drawingArrow
+    output.hidden = !showPrompt
+    editor.hidden = showPrompt
+    editTab.setAttribute('aria-pressed', String(!showPrompt))
+    promptTab.setAttribute('aria-pressed', String(showPrompt))
+    if (showPrompt) renderPrompt()
+    else if (selectedId) placeInline()
+  }
+  editTab.onclick = () => showPanel(false)
+  promptTab.onclick = () => showPanel(true)
+  metadata.ontoggle = () => { if (metadata.open) renderPrompt() }
+  showPanel(false)
   body.append(stageWrap, side)
   overlay.append(bar, toolbar, body)
   document.body.append(overlay)
 
+  // The drawing surface covers the image, so native image menus are unavailable.
+  const menu = el('div', 'anno-download-menu')
+  const originalItem = download.cloneNode(true)
+  const annotatedItem = annotated.cloneNode(true)
+  annotatedItem.onclick = downloadAnnotated
+  const copyItem = copyAnnotated.cloneNode(true)
+  copyItem.onclick = () => copyPng(true)
+  menu.append(originalItem, copyItem, annotatedItem)
+  menu.hidden = true
+  overlay.append(menu)
+  function showDownload(event) {
+    if (event.target === noteInput) return
+    event.preventDefault()
+    menu.hidden = false
+    menu.style.left = `${clamp(event.clientX, 4, innerWidth - menu.offsetWidth - 4)}px`
+    menu.style.top = `${clamp(event.clientY, 4, innerHeight - menu.offsetHeight - 4)}px`
+    originalItem.focus({ preventScroll: true })
+  }
+  stage.addEventListener('contextmenu', showDownload)
+  thumb.addEventListener('contextmenu', showDownload)
+  menu.addEventListener('focusout', event => { if (!menu.contains(event.relatedTarget)) menu.hidden = true })
+  menu.addEventListener('click', () => { menu.hidden = true })
+  overlay.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target)) menu.hidden = true
+  }, true)
+
   const toolButtons = new Map()
-  for (const [id, label] of [['box', t('框选')], ['point', t('点选')], ['arrow', t('箭头')]]) {
+  for (const [id, label] of [['box', t('框选')], ['point', t('点选')]]) {
     const button = el('button', 'anno-tool', label)
     button.type = 'button'
     button.dataset.tool = id
-    button.addEventListener('click', () => { tool = id; drag = null; render() })
+    button.addEventListener('click', () => { tool = id; selectAnnotation(null) })
     toolButtons.set(id, button)
     toolbar.append(button)
   }
@@ -406,6 +476,17 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   deleteButton.addEventListener('click', removeSelected)
   clearButton.addEventListener('click', clearAll)
   toolbar.append(el('div', 'anno-sep'), undoButton, deleteButton, clearButton)
+  const arrowOptions = el('div', 'anno-arrow-options')
+  const snapLabel = el('label')
+  const snap = el('input')
+  snap.type = 'checkbox'
+  snap.checked = snapEnabled
+  snap.onchange = () => { snapEnabled = snap.checked }
+  snapLabel.append(snap, t('吸附附近控件'))
+  const cancel = el('button', 'anno-tool', t('取消'))
+  cancel.onclick = () => selectAnnotation(selectedId)
+  arrowOptions.append(snapLabel, cancel)
+  toolbar.append(arrowOptions)
 
   function close() {
     if (closed) return
@@ -431,32 +512,31 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   }
 
   function undo() {
-    if (restoreHistory()) render()
+    if (restoreHistory()) selectAnnotation(selectedId)
   }
 
   function clearAll() {
     if (!annotations.length) return
     snapshotHistory()
     annotations = []
-    selectedId = null
-    inlineId = null
-    render()
+    selectAnnotation(null)
   }
 
   function removeSelected() {
     if (!selectedId) return
     snapshotHistory()
     annotations = annotations.filter(item => item.id !== selectedId)
-    selectedId = null
-    inlineId = null
-    render()
+    selectAnnotation(null)
   }
 
-  function selectAnnotation(id) {
+  function selectAnnotation(id, editText = false) {
+    drawingArrow = false
+    drag = null
     selectedId = id
-    inlineId = id
+    inlineId = editText ? id : null
+    showPanel(false)
     render()
-    requestAnimationFrame(() => noteInput.focus())
+    if (editText) noteInput.focus()
   }
 
   function add(annotation) {
@@ -468,20 +548,18 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   }
 
   function anchorFor(annotation) {
-    if (annotation.type === 'point') return annotation.at
-    if (annotation.type === 'box') {
+    if (annotation.at) return annotation.at
+    if (annotation.rect) {
       return { x: annotation.rect.x + annotation.rect.w / 2, y: annotation.rect.y + annotation.rect.h }
     }
     return { x: (annotation.from.x + annotation.to.x) / 2, y: (annotation.from.y + annotation.to.y) / 2 }
   }
 
   function placeInline() {
-    const annotation = annotations.find(item => item.id === inlineId)
-    if (!annotation) {
-      noteInput.hidden = true
-      return
-    }
-    noteInput.hidden = false
+    const annotation = annotations.find(item => item.id === selectedId)
+    noteInput.hidden = !inlineId || !annotation
+    choices.hidden = !annotation || drawingArrow || !output.hidden
+    if (!annotation || drawingArrow) return
     const text = annotation.text || ''
     if (noteInput.value !== text) noteInput.value = text
     const rect = stage.getBoundingClientRect()
@@ -490,9 +568,25 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
     const anchor = anchorFor(annotation)
     const x = anchor.x / W * rect.width
     const y = (H - anchor.y) / H * rect.height
+    const below = y + (annotation.rect?.h || 0) / H * rect.height + 10
+    const above = y - choices.offsetHeight - 10
+    const spaceAbove = rect.top - stageWrap.getBoundingClientRect().top
+    let actionTop = above >= 4 - spaceAbove ? above : Math.min(below, rect.height - choices.offsetHeight - 4)
+    let actionLeft = x - choices.offsetWidth / 2
+    if (annotation.type === 'arrow') {
+      const up = annotation.to.y > annotation.from.y
+      if (up && below + choices.offsetHeight < rect.height) actionTop = below
+      if (up === (actionTop < y)) {
+        actionLeft = annotation.to.x >= annotation.from.x ? x - choices.offsetWidth - 14 : x + 14
+      }
+    }
+    choices.style.left = `${clamp(actionLeft, 4, Math.max(4, rect.width - choices.offsetWidth - 4))}px`
+    choices.style.top = `${actionTop}px`
+    if (!inlineId) return
     noteInput.style.width = `${width}px`
     noteInput.style.left = `${clamp(x + 16, 8, Math.max(8, rect.width - width - 8))}px`
-    noteInput.style.top = `${clamp(y - 14, 8, Math.max(8, rect.height - 92))}px`
+    const noteTop = actionTop < y ? below : actionTop + choices.offsetHeight + 6
+    noteInput.style.top = `${clamp(noteTop, 8, Math.max(8, rect.height - 72))}px`
   }
 
   function renderTextBubbles() {
@@ -505,10 +599,11 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
       const bubble = el('button', 'anno-bubble', annotation.text)
       bubble.type = 'button'
       bubble.title = t('点击编辑此批注')
-      bubble.addEventListener('click', () => selectAnnotation(annotation.id))
+      bubble.addEventListener('click', () => selectAnnotation(annotation.id, true))
       const anchor = anchorFor(annotation)
       const x = anchor.x / W * rect.width + 14
-      const y = (H - anchor.y) / H * rect.height + 8
+      let y = (H - anchor.y + (annotation.rect?.h || 0)) / H * rect.height + 8
+      if (selectedId === annotation.id && !choices.hidden && Math.abs(choices.offsetTop - y) < 36) y = choices.offsetTop + choices.offsetHeight + 6
       bubble.style.maxWidth = `${maxWidth}px`
       bubble.style.left = `${clamp(x, 4, Math.max(4, rect.width - maxWidth - 4))}px`
       bubble.style.top = `${clamp(y, 4, Math.max(4, rect.height - 30))}px`
@@ -520,11 +615,14 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
     const annotation = annotations.find(item => item.id === inlineId)
     if (!annotation) return
     annotation.text = noteInput.value
+    renderList()
     renderTextBubbles()
     renderPrompt()
   })
   noteInput.addEventListener('blur', () => {
     noteInput.style.zIndex = ''
+    inlineId = null
+    noteInput.hidden = true
     renderTextBubbles()
   })
   noteInput.addEventListener('focus', () => {
@@ -533,8 +631,9 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   })
 
   function onResize() {
-    renderTextBubbles()
+    paintOverlay()
     placeInline()
+    renderTextBubbles()
   }
   addEventListener('resize', onResize)
 
@@ -560,39 +659,49 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   function onPointerDown(event) {
     if (event.button !== 0) return
     const point = pointOf(event)
-    if (tool === 'point') {
+    if (drawingArrow) {
+      updateArrow(point)
+    } else if (tool === 'point') {
       const target = targetAt(point)
       add({ type: 'point', at: point, ...target })
       return
-    }
-    drag = { start: point, current: point }
+    } else drag = { start: point, current: point }
     try { svg.setPointerCapture?.(event.pointerId) } catch { /* synthetic pointer or unsupported host */ }
     renderPreview()
   }
 
+  function updateArrow(point) {
+    const annotation = annotations.find(item => item.id === selectedId)
+    const r = annotation.rect
+    const start = annotation.at || { x: r.x + r.w / 2, y: r.y + r.h / 2 }
+    const hit = snapEnabled && pickReference(point, annotation.targetId, 14 * W / svg.getBoundingClientRect().width)
+    drag = { start, current: hit?.point || point, hit }
+  }
+
   function onPointerMove(event) {
-    if (!drag) return
-    drag.current = pointOf(event)
+    if (drawingArrow) updateArrow(pointOf(event))
+    else if (drag) drag.current = pointOf(event)
+    else return
     renderPreview()
   }
 
   function onPointerUp(event) {
-    if (!drag) return
-    const start = drag.start
-    const end = drag.current
+    if (!drag || event.button !== 0 || !svg.hasPointerCapture(event.pointerId)) return
+    if (drawingArrow) updateArrow(pointOf(event))
+    const { start, current: end, hit } = drag
     drag = null
     try { svg.releasePointerCapture?.(event.pointerId) } catch { /* synthetic pointer or unsupported host */ }
-    if (tool === 'box') {
+    if (drawingArrow) {
+      if (Math.hypot(end.x - start.x, end.y - start.y) < 3) { renderPreview(); return }
+      snapshotHistory()
+      const annotation = annotations.find(item => item.id === selectedId)
+      Object.assign(annotation, { type: 'arrow', from: start, to: end, referenceId: hit?.id, includeReference: true })
+      selectAnnotation(selectedId)
+    } else if (tool === 'box') {
       const rect = normalizeRect(start, end)
       if (rect.w < 3 || rect.h < 3) { renderPreview(); return }
       const target = targetInRect(rect)
       add({ type: 'box', rect, ...target })
-    } else if (tool === 'arrow') {
-      const dx = end.x - start.x
-      const dy = end.y - start.y
-      if (Math.hypot(dx, dy) < 3) { renderPreview(); return }
-      const target = targetAt(start)
-      add({ type: 'arrow', from: start, to: end, ...target })
     }
     renderPreview()
   }
@@ -600,7 +709,10 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   function onKeydown(event) {
     if (event.key === 'Escape') {
       event.preventDefault()
-      if (document.activeElement === noteInput) noteInput.blur()
+      event.stopPropagation()
+      if (!menu.hidden) menu.hidden = true
+      else if (drawingArrow || drag) selectAnnotation(selectedId)
+      else if (document.activeElement === noteInput) noteInput.blur()
       else close()
       return
     }
@@ -615,51 +727,156 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); undo() }
   }
 
-  function addOverlayShape(tag, attrs) {
-    const node = svgEl(tag, attrs)
-    shapes.append(node)
-    return node
-  }
-
-  function label(x, y, text, extraClass = '') {
-    const node = svgEl('text', { x, y: H - y - 10, class: `anno-label ${extraClass}`.trim() })
-    node.textContent = text
-    shapes.append(node)
-    return node
-  }
-
-  function drawShape(annotation, number) {
-    const selected = annotation.id === selectedId
-    const className = `anno-shape${selected ? ' selected' : ''}`
-    if (annotation.type === 'point') {
-      const x = annotation.at.x
-      const y = H - annotation.at.y
-      addOverlayShape('circle', { cx: x, cy: y, r: 10, class: className })
-      label(x + 14, annotation.at.y + 8, String(number))
-    } else if (annotation.type === 'box') {
-      const r = annotation.rect
-      addOverlayShape('rect', { x: r.x, y: H - r.y - r.h, width: r.w, height: r.h, class: className })
-      label(r.x + 8, r.y + r.h - 18, String(number))
-    } else {
-      const from = annotation.from
-      const to = annotation.to
-      addOverlayShape('line', {
-        x1: from.x, y1: H - from.y, x2: to.x, y2: H - to.y,
-        class: className, 'marker-end': 'url(#anno-arrow)',
-      })
-      label((from.x + to.x) / 2 + 6, (from.y + to.y) / 2 + 8,
-        `${Math.round(to.x - from.x)}, ${Math.round(to.y - from.y)}`)
+  // Draw in screenshot coordinates. One unit of stroke stays legible at fit-to-window zoom.
+  function paintMarks(ctx, unit, exporting) {
+    ctx.lineJoin = ctx.lineCap = 'round'
+    const ink = '#101c37'
+    function outline(color, thickness) {
+      ctx.strokeStyle = ink
+      ctx.lineWidth = (thickness + 2.5) * unit
+      ctx.stroke()
+      ctx.strokeStyle = color
+      ctx.lineWidth = thickness * unit
+      ctx.stroke()
     }
+    annotations.forEach((item, i) => {
+      const selected = !exporting && selectedId === item.id
+      const color = selected ? '#ffdb38' : '#42e4ff'
+      const r = item.rect
+      const x = r ? r.x : item.at.x
+      const y = H - (r ? r.y + r.h : item.at.y)
+      ctx.beginPath()
+      if (r) ctx.rect(x, y, r.w, r.h)
+      else ctx.arc(x, y, 9 * unit, 0, Math.PI * 2)
+      ctx.fillStyle = `${color}25`
+      ctx.fill()
+      outline(color, selected ? 4 : 3)
+      const radius = (i >= 99 ? 15 : 11) * unit
+      const bx = clamp(x - radius, radius + unit, W - radius - unit)
+      const by = clamp(y - radius, radius + unit, H - radius - unit)
+      ctx.beginPath()
+      ctx.arc(bx, by, radius, 0, Math.PI * 2)
+      ctx.fillStyle = ink
+      ctx.fill()
+      ctx.strokeStyle = color
+      ctx.lineWidth = 2 * unit
+      ctx.stroke()
+      ctx.font = `bold ${13 * unit}px system-ui, sans-serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillStyle = '#fff'
+      ctx.fillText(String(i + 1), bx, by)
+      if (item.type !== 'arrow' || (selected && drawingArrow)) return
+      const { from, to } = item
+      const dx = to.x - from.x, dy = to.y - from.y
+      const length = Math.hypot(dx, dy)
+      if (!length) return
+      ctx.save()
+      ctx.translate(to.x, H - to.y)
+      ctx.rotate(Math.atan2(-dy, dx))
+      const head = Math.min(length * 0.55, 16 * unit)
+      ctx.beginPath()
+      ctx.moveTo(-length, 0)
+      ctx.lineTo(0, 0)
+      ctx.lineTo(-head, -head * 0.55)
+      ctx.moveTo(0, 0)
+      ctx.lineTo(-head, head * 0.55)
+      outline('#ff8945', 3)
+      ctx.restore()
+      const label = `${Math.round(dx)}, ${Math.round(dy)}`
+      const midX = (from.x + to.x) / 2, midY = H - (from.y + to.y) / 2 - 14 * unit
+      ctx.lineWidth = 3 * unit
+      ctx.strokeStyle = ink
+      ctx.strokeText(label, midX, midY)
+      ctx.fillText(label, midX, midY)
+    })
+  }
+
+  function paintOverlay() {
+    const rect = stage.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    shapes.width = Math.round(rect.width * devicePixelRatio)
+    shapes.height = Math.round(rect.height * devicePixelRatio)
+    const ctx = shapes.getContext('2d')
+    ctx.scale(shapes.width / W, shapes.height / H)
+    paintMarks(ctx, W / rect.width, false)
+  }
+
+  function paintNotes(ctx, unit) {
+    const padding = 9 * unit, lineHeight = 20 * unit
+    ctx.font = `600 ${14 * unit}px system-ui, sans-serif`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    const occupied = []
+    annotations.forEach((item, i) => {
+      if (!item.text?.trim()) return
+      const lines = []
+      let line = `${i + 1}. `
+      for (const char of item.text.trim()) {
+        if (char === '\n' || ctx.measureText(line + char).width > Math.min(300 * unit, W - 4 * padding)) {
+          lines.push(line)
+          line = ''
+        }
+        if (char !== '\n') line += char
+      }
+      lines.push(line)
+      const w = Math.max(...lines.map(text => ctx.measureText(text).width)) + 2 * padding
+      const h = lines.length * lineHeight + 2 * padding
+      const anchor = anchorFor(item)
+      const x = clamp(anchor.x - w / 2, padding, W - w - padding)
+      const below = H - anchor.y + (item.rect?.h || 0) + 2 * padding
+      const above = H - anchor.y - h - 2 * padding
+      const fits = y => y >= padding && y + h <= H - padding && !occupied.some(b => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y)
+      const y = [below, above, ...occupied.map(b => b.y + b.h + padding)].find(fits) ?? clamp(below, padding, H - h - padding)
+      occupied.push({ x, y, w, h })
+      ctx.beginPath()
+      ctx.roundRect(x, y, w, h, 7 * unit)
+      ctx.fillStyle = '#101c37f5'
+      ctx.fill()
+      ctx.strokeStyle = '#42e4ff'
+      ctx.lineWidth = unit
+      ctx.stroke()
+      ctx.fillStyle = '#fff'
+      lines.forEach((text, n) => ctx.fillText(text, x + padding, y + padding + (n + 0.5) * lineHeight))
+    })
+  }
+
+  function annotatedPng() {
+    const canvas = el('canvas')
+    canvas.width = image.naturalWidth
+    canvas.height = image.naturalHeight
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(image, 0, 0)
+    ctx.scale(canvas.width / W, canvas.height / H)
+    const unit = Math.max(1, Math.min(W / 1100, H / 620))
+    paintMarks(ctx, unit, true)
+    paintNotes(ctx, unit)
+    return canvas.toDataURL('image/png')
+  }
+
+  function downloadAnnotated() {
+    if (!annotations.length) return
+    const link = el('a')
+    link.download = `qxqy-frame-${state.frame ?? 0}-annotated.png`
+    link.href = annotatedPng()
+    link.click()
   }
 
   function renderPreview() {
     preview.replaceChildren()
     if (!drag) return
     const { start, current } = drag
-    if (tool === 'box') {
+    if (!drawingArrow) {
       const r = normalizeRect(start, current)
       preview.append(svgEl('rect', { x: r.x, y: H - r.y - r.h, width: r.w, height: r.h, class: 'anno-draft' }))
-    } else if (tool === 'arrow') {
+    } else {
+      if (drag.hit) {
+        const b = drag.hit.bounds
+        preview.append(svgEl('rect', { x: b.left, y: H - b.top, width: b.right - b.left, height: b.top - b.bottom, class: 'anno-reference' }))
+        const name = svgEl('text', { x: b.left, y: Math.max(16, H - b.top - 8), class: 'anno-label' })
+        name.textContent = treeNode(index, drag.hit.id).name
+        preview.append(name)
+      }
       preview.append(svgEl('line', {
         x1: start.x, y1: H - start.y, x2: current.x, y2: H - current.y,
         class: 'anno-draft anno-draft-arrow', 'marker-end': 'url(#anno-arrow)',
@@ -668,6 +885,8 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   }
 
   function renderList() {
+    editTab.textContent = `${t('批注')} · ${annotations.length}`
+    empty.hidden = !!annotations.length
     list.hidden = !annotations.length
     list.replaceChildren()
     if (!annotations.length) return
@@ -678,7 +897,7 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
       item.type = 'button'
       item.addEventListener('click', () => selectAnnotation(annotation.id))
       const badge = el('b', null, String(i + 1))
-      const labelText = `${type} · ${target?.name || t('未绑定控件')}`
+      const labelText = `${type} · ${annotation.text?.trim() || target?.name || t('未绑定控件')}`
       item.append(badge, el('span', null, labelText))
       list.append(item)
     })
@@ -689,21 +908,24 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
     detail.hidden = !annotation
     detail.replaceChildren()
     if (!annotation) return
+    if (drawingArrow) detail.append(el('div', 'anno-hint', t('在画面上点击落点，按 Esc 取消。')))
     const target = controlRef(index, annotation.targetId)
     const card = el('div', 'anno-card')
-    card.append(el('strong', null, target ? `${target.name}（${target.kind}）` : t('未绑定控件')))
+    const candidates = (annotation.candidates || []).filter(id => index.has(id))
+    if (candidates.length <= 1) card.append(el('strong', null, target ? `${target.name}（${target.kind}）` : t('未绑定控件')))
     if (target) {
-      card.append(el('span', null, `runtimeId=${target.runtimeId}${target.prefabId ? ` · prefabId=${target.prefabId}` : ''}`))
-      card.append(el('span', null, target.instantiated ? 'instantiated' : 'authoring'))
-      if (target.authoringId) card.append(el('span', null, `authoringId=${target.authoringId}`))
-      if (target.instantiated) card.append(el('span', 'anno-warn', t('运行期实例：请改模板或 Lua，不要直接 patch 此 Id')))
-      card.append(el('span', null, target.path.join(' / ')))
+      const info = el('details', 'anno-meta')
+      info.append(el('summary', null, t('控件详情')), el('span', null, target.path.join(' / ')),
+        el('span', null, `runtimeId=${target.runtimeId}${target.prefabId ? ` · prefabId=${target.prefabId}` : ''}`))
+      if (target.authoringId) info.append(el('span', null, `authoringId=${target.authoringId}`))
+      if (target.instantiated) info.append(el('span', 'anno-warn', t('运行期实例：请改模板或 Lua，不要直接 patch 此 Id')))
+      card.append(info)
     }
     detail.append(card)
 
-    const candidates = annotation.candidates || []
     if (candidates.length > 1) {
       const select = el('select', 'anno-select')
+      select.setAttribute('aria-label', t('修改目标'))
       for (const id of candidates) {
         const ref = controlRef(index, id)
         if (!ref) continue
@@ -712,11 +934,14 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
         select.append(option)
       }
       select.value = String(annotation.targetId)
-      select.addEventListener('change', () => { annotation.targetId = Number(select.value); render() })
-      detail.append(select)
+      select.addEventListener('change', () => {
+        snapshotHistory()
+        annotation.targetId = candidates[select.selectedIndex]
+        if (annotation.referenceId === annotation.targetId) delete annotation.referenceId
+        render()
+      })
+      card.prepend(select)
     }
-
-    detail.append(el('div', 'anno-hint', t('在画布上直接输入批注。')))
 
     if (annotation.type === 'arrow') {
       const row = el('div', 'anno-delta')
@@ -730,16 +955,47 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
       dy.step = '1'
       dy.value = String(Math.round((annotation.to.y - annotation.from.y) * 1000) / 1000)
       const sync = () => {
+        snapshotHistory()
+        delete annotation.referenceId
         annotation.to = {
           x: annotation.from.x + finite(dx.value),
           y: annotation.from.y + finite(dy.value),
         }
-        render()
+        renderPrompt()
+        paintOverlay()
+        undoButton.disabled = false
+        detail.querySelector('.anno-ref')?.remove()
       }
       dx.addEventListener('change', sync)
       dy.addEventListener('change', sync)
-      row.append(dx, dy)
+      dx.setAttribute('aria-label', 'ΔX')
+      dy.setAttribute('aria-label', 'ΔY')
+      row.append('X', dx, 'Y', dy, 'px')
       detail.append(row)
+      const ref = controlRef(index, annotation.referenceId)
+      if (ref) {
+        const label = el('label', 'anno-ref')
+        const checkbox = el('input')
+        checkbox.type = 'checkbox'
+        checkbox.checked = annotation.includeReference !== false
+        checkbox.onchange = () => {
+          snapshotHistory()
+          annotation.includeReference = checkbox.checked
+          undoButton.disabled = false
+        }
+        label.append(checkbox, `${t('提示词中注明参照')} · ${ref.name}`)
+        detail.append(label)
+      }
+      const remove = el('button', 'anno-tool', t('移除箭头'))
+      remove.onclick = () => {
+        snapshotHistory()
+        annotation.type = annotation.rect ? 'box' : 'point'
+        delete annotation.from
+        delete annotation.to
+        delete annotation.referenceId
+        selectAnnotation(selectedId)
+      }
+      detail.append(remove)
     }
   }
 
@@ -748,30 +1004,37 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   }
 
   function renderPrompt() {
+    if (output.hidden) return
     const prompt = currentPrompt()
     const top = promptView.scrollTop
-    promptView.textContent = prompt.markdown
+    promptView.textContent = annotations.length ? prompt.summary : t('添加批注后，这里会显示修改要求。')
+    metadata.hidden = !annotations.length
+    if (metadata.open) jsonView.textContent = `${prompt.markdown.slice(prompt.summary.length).trim()}\n\n${JSON.stringify(prompt.json, null, 2)}`
     promptView.scrollTop = top
   }
 
   function showThumb() {
+    showPanel(true)
     if (!thumb.getAttribute('src')) thumb.src = dataUrl
     thumbPanel.hidden = false
     output.scrollTop = 0
   }
 
   function render() {
-    for (const [id, button] of toolButtons) button.classList.toggle('active', id === tool)
+    for (const [id, button] of toolButtons) button.classList.toggle('active', !drawingArrow && id === tool)
+    arrowOptions.hidden = !drawingArrow
+    copyButton.disabled = !annotations.length
+    renderPreview()
     undoButton.disabled = !history.length
     deleteButton.disabled = !selectedId
     clearButton.disabled = !annotations.length
-    shapes.replaceChildren()
-    annotations.forEach((annotation, i) => drawShape(annotation, i + 1))
+    annotated.disabled = annotatedItem.disabled = copyAnnotated.disabled = copyItem.disabled = !annotations.length
+    paintOverlay()
     renderList()
     renderDetail()
     renderPrompt()
-    renderTextBubbles()
     placeInline()
+    renderTextBubbles()
   }
 
   async function copyPrompt() {
@@ -791,23 +1054,23 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
     setTimeout(() => { copyButton.textContent = t('复制提示词') }, 1800)
   }
 
-  async function copyPng() {
-    showThumb()
+  async function copyPng(withAnnotations = false) {
+    const button = withAnnotations ? copyAnnotated : copyPngButton
+    if (!withAnnotations) showThumb()
     try {
       if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) throw new Error('clipboard image unavailable')
-      const base64 = dataUrl.startsWith('data:') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl
+      const url = withAnnotations ? annotatedPng() : dataUrl
+      const base64 = url.slice(url.indexOf(',') + 1)
       const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
       const blob = new Blob([bytes], { type: 'image/png' })
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-      copyPngButton.textContent = t('已复制 PNG')
-      copyPngButton.title = ''
+      button.textContent = t('已复制 PNG')
+      button.title = ''
     } catch {
-      // Copy means clipboard only. Never silently download here; the preview
-      // thumbnail below is the explicit right-click/manual save path.
-      copyPngButton.textContent = t('复制失败')
-      copyPngButton.title = t('请检查浏览器剪贴板权限，或右键下方缩略图另存为 PNG')
+      button.textContent = t('复制失败')
+      button.title = withAnnotations ? t('请检查剪贴板权限，或点击「下载批注 PNG」') : t('请检查剪贴板权限，或点击「下载原图」')
     }
-    setTimeout(() => { copyPngButton.textContent = t('复制 PNG') }, 1800)
+    setTimeout(() => { button.textContent = withAnnotations ? t('复制批注 PNG') : t('复制原图') }, 1800)
   }
 
   copyButton.type = 'button'
@@ -819,7 +1082,7 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   svg.addEventListener('pointerdown', onPointerDown)
   svg.addEventListener('pointermove', onPointerMove)
   svg.addEventListener('pointerup', onPointerUp)
-  svg.addEventListener('pointercancel', onPointerUp)
+  svg.addEventListener('pointercancel', () => { drag = null; renderPreview() })
   document.addEventListener('keydown', onKeydown)
   render()
 

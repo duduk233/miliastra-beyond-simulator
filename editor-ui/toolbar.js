@@ -37,7 +37,7 @@ export function createToolbar(React) {
         e('strong', { className: 'qxsim-workspace-file' }, file || t('工作区存档')),
         directory ? e('small', { className: 'qxsim-workspace-dir', title: path }, directory.slice(0, -1)) : null))
   }
-  return function Toolbar({ snap, page, onPage, onWorkspace, onImport, onExport, onPartial, onSave, onPlay, opening, onRefresh, onReloadArchive, reloading, reloadNotice, onFont, onCatalogs, refreshingCatalogs }) {
+  return function Toolbar({ readOnly, snap, page, onPage, onWorkspace, onImport, onExport, onPartial, onSave, onPlay, opening, onRefresh, onReloadArchive, reloading, reloadNotice, onFont, onCatalogs, refreshingCatalogs }) {
     const workspace = snap.workspace?.bound ? snap.workspace.name : t('工作区未绑定')
     const name = snap.save?.name || snap.meta?.name || t('未命名存档')
     const path = snap.storage?.path || ''
@@ -53,9 +53,9 @@ export function createToolbar(React) {
         path && snap.workspace?.bound ? e('button', { className: 'qxsim-action qxsim-reload', type: 'button',
           title: `${t('从磁盘重载')}\n${path}`, 'aria-label': t('从磁盘重载'), 'aria-busy': reloading, disabled: reloading, onClick: onReloadArchive },
           !reloading && icon(RotateCw), e('span', null, t('重载'))) : null,
-        e('button', { className: 'qxsim-action', 'aria-label': t('导入'), title: t('导入存档、单项 UI 资产或 Lua'), onClick: onImport }, icon(Import), e('span', null, t('导入')))),
+        !readOnly && e('button', { className: 'qxsim-action', 'aria-label': t('导入'), title: t('导入存档、单项 UI 资产或 Lua'), onClick: onImport }, icon(Import), e('span', null, t('导入')))),
       e('nav', { className: 'qxsim-editor-nav', 'aria-label': t('编辑页面'), 'data-quick-start-target': 'navigation' },
-        pages.map(([id, glyph, label]) => e('button', { key: id, className: page === id ? 'active' : '', title: t(label), 'aria-label': t(label), 'aria-pressed': page === id, onClick: () => onPage(id) }, icon(glyph), e('span', null, t(label))))),
+        readOnly ? e('span', { className: 'qxsim-muted' }, t('只读预览')) : pages.map(([id, glyph, label]) => e('button', { key: id, className: page === id ? 'active' : '', title: t(label), 'aria-label': t(label), 'aria-pressed': page === id, onClick: () => onPage(id) }, icon(glyph), e('span', null, t(label))))),
       e('div', { className: 'qxsim-actions' },
         e(Dropdown, { compact: true, name: 'settings', label: t('设置'), trigger: icon(Settings) },
           e('button', { onClick: onRefresh, title: t('刷新当前会话，不读取磁盘存档') }, icon(RotateCw), t('刷新会话')),
@@ -65,8 +65,8 @@ export function createToolbar(React) {
             e('option', { value: 'auto' }, `${t('自动（系统语言）')} ${getSystemLanguage().language}`), e('option', { value: 'zh' }, '简体中文'), e('option', { value: 'en' }, 'English'))),
         onSave ? e('button', { className: 'qxsim-action', 'data-quick-start-target': 'save', disabled: !snap.workspace?.bound,
           title: snap.workspace?.bound ? t('保存完整存档到工作区') : t('先绑定会话工作区'), 'aria-label': t('保存存档'), onClick: onSave }, icon(Save), e('span', null, t('保存'))) : null,
-        e(ExportMenu, { onExport, onPartial }),
+        !readOnly && e(ExportMenu, { onExport, onPartial }),
         e('button', { className: 'qxsim-action primary qxsim-play', 'data-quick-start-target': 'play', title: t('打开试玩；新窗口不可用时在应用内试玩'),
-          disabled: opening, 'aria-busy': opening || undefined, onClick: onPlay }, opening ? t('正在准备…') : e(React.Fragment, null, icon(Play), t('试玩')))))
+          disabled: opening || (readOnly && !path), 'aria-busy': opening || undefined, onClick: onPlay }, opening ? t('正在准备…') : e(React.Fragment, null, icon(Play), t('试玩')))))
   }
 }

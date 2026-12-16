@@ -65,10 +65,14 @@ test('browser wheel, real mouse drag, scrollbar and touch scroll both viewport t
   const h = await harness(t), browser = await h.browser()
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false }, browser.sessionId)
   await browser.navigate(h.app.url)
-  await browser.wait(`!document.querySelector('#mode-play').disabled && document.querySelector('#archive-select').value`)
-  await browser.evaluate(`document.querySelector('#mode-play').click(); document.querySelector('#play-start').click()`)
-  await browser.wait(`!document.querySelector('#stage-canvas').hidden && !document.querySelector('#play-stop').disabled`)
-  const rect = await browser.evaluate(`(() => { const r = document.querySelector('#stage-canvas').getBoundingClientRect(); return { left:r.left, top:r.top, width:r.width, height:r.height } })()`)
+  await browser.wait(`!!document.querySelector('.qxsim-play:enabled')`)
+  await browser.evaluate(`document.querySelector('.qxsim-play').click()`)
+  await browser.wait(`document.querySelector('iframe').contentDocument.querySelector('#state').textContent.includes('试玩运行中')`)
+  const rect = await browser.evaluate(`(() => {
+    const frame = document.querySelector('iframe'), outer = frame.getBoundingClientRect()
+    const r = frame.contentDocument.querySelector('#cv').getBoundingClientRect()
+    return { left:outer.left+r.left, top:outer.top+r.top, width:r.width, height:r.height }
+  })()`)
   const point = (x, y) => ({ x: rect.left + x * rect.width / 1600, y: rect.top + (900 - y) * rect.height / 900 })
   const input = (params) => browser.send('Input.dispatchMouseEvent', params, browser.sessionId)
   const offset = async name => (await h.api('get', { view: true })).scene.nodes.find(n => n.name === name).scroll.offset

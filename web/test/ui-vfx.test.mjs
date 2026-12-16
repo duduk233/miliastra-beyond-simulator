@@ -290,18 +290,14 @@ test('editor picker, layering, replay and failure recovery remain editable; prev
   await browser.wait(`document.querySelector('.qxsim-stage [data-ui-vfx]')?.style.display === ''`)
   assert.deepEqual(await browser.evaluate('vfxErrors'), [])
 
-  // The read-only preview uses a static PNG in editor mode. A live effect must
-  // disappear immediately on that transition, even when polling has stopped.
   await browser.navigate(app.url)
-  await browser.wait(`document.getElementById('active-path').textContent === 'vfx.save.json' && !document.getElementById('play-start').disabled`)
-  await browser.evaluate(`document.getElementById('mode-play').click();document.getElementById('play-start').click()`)
-  await browser.wait(`document.querySelector('[data-ui-vfx]')?.style.display === ''`)
-  assert.equal(await browser.evaluate(`(()=>{const c=document.getElementById('stage-canvas').getBoundingClientRect(),p=document.getElementById('stage-play').getBoundingClientRect();return Math.abs(c.width-(p.width-2))<1&&Math.abs(c.height-(p.height-2))<1})()`), true, 'canvas and effect viewport share the same content box')
-  await browser.evaluate(`document.getElementById('mode-editor').click()`)
-  await browser.wait(`document.querySelectorAll('[data-ui-vfx]').length === 0`)
-  await browser.evaluate(`document.getElementById('mode-play').click()`)
-  await browser.wait(`document.querySelector('[data-ui-vfx]')?.style.display === ''`)
-  await browser.evaluate(`document.getElementById('play-stop').click()`)
-  await browser.wait(`document.querySelectorAll('[data-ui-vfx]').length === 0`)
+  await browser.wait(`!!document.querySelector('.qxsim-play:enabled')`)
+  const frame = `document.querySelector('iframe').contentDocument`
+  for (let i = 0; i < 2; i++) {
+    await browser.evaluate(`document.querySelector('.qxsim-play').click()`)
+    await browser.wait(`${frame}.querySelector('[data-ui-vfx]')?.style.display === ''`)
+    await browser.evaluate(`${frame}.querySelector('#close').click()`)
+    await browser.wait(`!document.querySelector('iframe') && !!document.querySelector('.qxsim-stage')`)
+  }
   assert.deepEqual(await browser.evaluate('vfxErrors'), [])
 })

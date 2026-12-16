@@ -20,11 +20,9 @@ import manifest from './package.json' with { type: 'json' }
 const moduleDir = fileURLToPath(new URL('.', import.meta.url))
 const publicDir = resolve(moduleDir, 'public')
 const staticFiles = new Map([
-  ['/', 'index.html'],
-  ['/index.html', 'index.html'],
-  ['/app.js', 'app.js'],
+  ['/', 'editor.html'],
+  ['/index.html', 'editor.html'],
   ['/play-renderer.js', 'play-renderer.js'],
-  ['/styles.css', 'styles.css'],
   ['/editor', 'editor.html'],
   ['/editor/', 'editor.html'],
   ['/editor.js', 'editor.js'],
@@ -183,7 +181,7 @@ export async function createWebServer(options = {}) {
           ...headers('text/event-stream; charset=utf-8'),
           connection: 'keep-alive',
         })
-        response.write(': connected\n\n')
+        response.write(`event: state\ndata: ${JSON.stringify({ type: 'connected', generation: session.openGeneration })}\n\n`)
         eventStreams.add(response)
         request.once('close', () => eventStreams.delete(response))
         return
@@ -200,6 +198,12 @@ export async function createWebServer(options = {}) {
         sendJson(response, 200, { ok: true, value: await session.open(body.path, body.expectedWorkspace === undefined ? 'manual' : 'mcp-preview') })
         return
       }
+      if (request.method === 'POST' && requestUrl.pathname.startsWith('/api/preview/')) {
+        const action = requestUrl.pathname.slice('/api/preview/'.length)
+        const body = await readBody(request)
+        sendJson(response, 200, { ok: true, value: await session.previewAction(action, body) })
+        return
+      }
       if (request.method === 'POST' && requestUrl.pathname.startsWith('/editor/api/')) {
         const body = await readBody(request, 8 * 1024 * 1024)
         const action = requestUrl.pathname.slice('/editor/api/'.length)
@@ -214,7 +218,7 @@ export async function createWebServer(options = {}) {
       }
       if (request.method === 'POST' && requestUrl.pathname === '/api/play') {
         const body = await readBody(request)
-        sendJson(response, 200, { ok: true, value: await session.play(body.action, body.args || {}, abort.signal) })
+        sendJson(response, 200, { ok: true, value: await session.play(body.action, body.args || {}, abort.signal, body.generation) })
         return
       }
       sendJson(response, 404, { ok: false, error: 'not found' })

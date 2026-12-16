@@ -19,12 +19,15 @@ test('preview and shared Web/DSH controls switch FPS in place, step one frame an
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   })
   browser = await startTestBrowser(directory)
-  const { evaluate, wait } = browser
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }, browser.sessionId)
   for (const editor of [false, true]) {
     const endpoint = editor ? '/editor/api/play' : '/api/play'
-    const fpsSelect = editor ? '#fpsSel' : '#play-fps'
-    const readout = editor ? '#frame' : '#play-readout'
+    const doc = editor ? 'document' : `document.querySelector('iframe').contentDocument`
+    const scope = code => code.replaceAll('document.', doc + '.')
+    const evaluate = code => browser.evaluate(scope(code))
+    const wait = code => browser.wait(scope(code))
+    const fpsSelect = '#fpsSel'
+    const readout = '#frame'
     const api = async (action, args = {}) => {
       const envelope = await (await fetch(app.url + endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ sessionId: 'frame-rate-test', action, args }) })).json()
@@ -34,14 +37,14 @@ test('preview and shared Web/DSH controls switch FPS in place, step one frame an
     await browser.navigate(app.url + (editor ? '/editor/play#frame-rate-test' : '/'))
     if (editor) await wait(`document.querySelector('#state').textContent.includes('试玩运行中')`)
     else {
-      await wait(`document.querySelector('#archive-select').value`)
-      await evaluate(`document.querySelector('#mode-play').click(); document.querySelector('#play-start').click()`)
-      await wait(`!document.querySelector('#play-stop').disabled`)
+      await browser.wait(`!!document.querySelector('.qxsim-play:enabled')`)
+      await browser.evaluate(`document.querySelector('.qxsim-play').click()`)
+      await wait(`document.querySelector('#state').textContent.includes('试玩运行中')`)
     }
     assert.equal((await api('get', { light: true })).fps, editor ? 60 : 30,
       'both entry points share the browser preference')
-    await evaluate(`document.querySelector('${editor ? '#pause' : '#play-pause'}').click()`)
-    await wait(`document.querySelector('${editor ? '#pause' : readout}').textContent.includes('${editor ? '继续运行' : '已暂停'}')`)
+    await evaluate(`document.querySelector('#pause').click()`)
+    await wait(`document.querySelector('#pause').dataset.paused === 'true'`)
     const before = await api('get', { light: true })
     const bounds = await evaluate(`(() => { const r = document.querySelector('${fpsSelect}').getBoundingClientRect();
       return { left:r.left, right:r.right, bottom:r.bottom, width:innerWidth, height:innerHeight }; })()`)
@@ -56,7 +59,7 @@ test('preview and shared Web/DSH controls switch FPS in place, step one frame an
       assert.equal(current.time, before.time)
       assert.equal(current.frame, before.frame, 'switching must keep the current game')
     }
-    await evaluate(`document.querySelector('${editor ? '#step' : '#play-step'}').click()`)
+    await evaluate(`document.querySelector('#step').click()`)
     await wait(`document.querySelector('${readout}').textContent.includes('Frame ${before.frame + 1}')`)
     const stepped = await api('get', { light: true })
     assert.equal(stepped.frame, before.frame + 1)
@@ -69,11 +72,16 @@ test('preview and shared Web/DSH controls switch FPS in place, step one frame an
       assert.equal((await api('get', { light: true })).fps, 60)
     } else {
       await browser.navigate(app.url + '/')
-      await wait(`document.querySelector('#play-readout').textContent.includes('已暂停')`)
+      await wait(`document.querySelector('#pause').dataset.paused === 'true'`)
       const attached = await api('get', { light: true })
       assert.equal(attached.fps, 60)
       assert.equal(attached.time, stepped.time)
-      assert.equal(await evaluate(`document.querySelector('#play-fps').value`), '60')
+      assert.equal(await evaluate(`document.querySelector('#fpsSel').value`), '60')
+      await evaluate(`document.querySelector('#close').click()`)
+      await browser.wait(`!document.querySelector('iframe')`)
+      await browser.evaluate(`document.querySelector('.qxsim-play').click()`)
+      await wait(`document.querySelector('#state').textContent.includes('试玩运行中')`)
+      assert.equal((await api('get', { light: true })).paused, false)
     }
     await api('stop')
   }
