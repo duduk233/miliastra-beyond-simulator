@@ -58,7 +58,7 @@ export function replayCase(play, rawCase) {
     for (const row of asserts) {
       if (row._done) continue
       if (Number(row.at || 0) <= time + 1e-9) {
-        const item = judge(row, snap)
+        const item = judge(row, row.kind === 'hit' ? { probe: play.probe(row.x, row.y) } : snap)
         results.push(item)
         row._done = true
         if (!item.ok) {

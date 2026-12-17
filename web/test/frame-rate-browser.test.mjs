@@ -46,6 +46,21 @@ test('preview and shared Web/DSH controls switch FPS in place, step one frame an
     await evaluate(`document.querySelector('#pause').click()`)
     await wait(`document.querySelector('#pause').dataset.paused === 'true'`)
     const before = await api('get', { light: true })
+    await evaluate(`document.querySelector('#inspectToggle').click()`)
+    const previousInputs = (await api('history')).events.length
+    await wait(`!!document.querySelector('#probeNodes button')`)
+    await evaluate(`(() => { const stage = document.querySelector('#stage'), r = stage.getBoundingClientRect();
+      stage.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, clientX:r.left+r.width/2, clientY:r.top+r.height/2 })) })()`)
+    await wait(`!!document.querySelector('#probeStack [data-reason="target"]')`)
+    assert.match(await evaluate(`document.querySelector('#probeTitle').textContent`), /预设按钮/)
+    assert.ok(await evaluate(`!!document.querySelector('#probeOverlay polygon')`))
+    await evaluate(`document.querySelector('#addHit').click()`)
+    assert.equal(await evaluate(`JSON.parse(document.querySelector('#caseAsserts').value)[0].equals`), '预设按钮')
+    assert.equal((await api('history')).events.length, previousInputs)
+    const recorded = await api('saveCase', { asserts: await evaluate(`JSON.parse(document.querySelector('#caseAsserts').value)`) })
+    const runner = createStudio()
+    try { assert.equal(runner.playRunCase(recorded).passed, true) } finally { runner.playStop() }
+    await evaluate(`document.querySelector('#inspectToggle').click()`)
     const bounds = await evaluate(`(() => { const r = document.querySelector('${fpsSelect}').getBoundingClientRect();
       return { left:r.left, right:r.right, bottom:r.bottom, width:innerWidth, height:innerHeight }; })()`)
     assert.ok(bounds.left >= 0 && bounds.right <= bounds.width && bounds.bottom <= bounds.height, JSON.stringify(bounds))

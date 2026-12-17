@@ -18,6 +18,40 @@ const mirrorCenter = {
   notifications: [{ from: 'B', to: 'A', configId: 10, content: {} }, { from: 'C', to: 'A', configId: 11, content: {} }],
 }
 
+test('50 templates can share a base struct and a disabled cap survives reload', () => {
+  const notificationTemplates = Array.from({ length: 50 }, (_, i) => ({ id: 10 + i, name: `Mail${i}`, struct: 'Mail', maxLength: 1 }))
+  notificationTemplates[0].limitEnabled = false
+  const pool = normalizeMirrorCenter({ ...mirrorCenter, notificationTemplates }, variables)
+  const send = { kind: 'sendNotification', from: 'B', to: 'A', configId: 10, content: { Text: 'next' } }
+  assert.equal(executeCenterAction(pool, send, 1).success, true)
+  assert.equal(executeCenterAction(pool, { ...send, configId: 11 }, 1).success, false)
+  assert.equal(normalizeMirrorCenter(pool, variables).notifications.length, 3)
+  notificationTemplates.push({ id: 60, name: 'Extra', struct: 'Mail' })
+  assert.throws(() => normalizeMirrorCenter({ notificationTemplates }, variables), /最多 50/)
+})
+
+test('legacy inboxes retain all pending messages through migration and reload', () => {
+  const notifications = Array.from({ length: 101 }, (_, i) => ({ ...mirrorCenter.notifications[0], content: { Text: String(i) } }))
+  const migrated = normalizeMirrorCenter({ ...mirrorCenter, notifications }, variables)
+  assert.equal(migrated.notificationTemplates[0].maxLength, 101)
+  assert.deepEqual(normalizeMirrorCenter(migrated, variables).notifications, notifications)
+})
+
+test('notification capacity isolates recipients and templates and keeps the oldest unread message', () => {
+  const fixture = structuredClone(mirrorCenter)
+  fixture.notificationTemplates[0].maxLength = 1
+  const pool = normalizeMirrorCenter(fixture, variables)
+  const send = { kind: 'sendNotification', from: 'C', to: 'A', configId: 10, content: { Text: 'new' } }
+  const run = action => executeCenterAction(pool, action, 1)
+  assert.equal(run(send).success, false)
+  assert.equal(run({ ...send, to: 'B' }).success, true)
+  assert.equal(run({ ...send, configId: 11 }).success, true)
+  assert.deepEqual(run({ kind: 'requestNotifications', to: 'A', configId: 10 }).contents, [{ Text: 'Hi' }])
+  assert.equal(run(send).success, true)
+  fixture.notifications.push(send)
+  assert.throws(() => normalizeMirrorCenter(fixture, variables), /通知队列/)
+})
+
 test('mirror fixtures round-trip through agent updates, failed edits keep the complete project intact', () => {
   const studio = createStudio()
   const patch = changes => studio.patch({ op: 'patchServerLogic', expectedRevision: studio.get().version, changes })

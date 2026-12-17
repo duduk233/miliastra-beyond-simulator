@@ -6,6 +6,10 @@ export function emptyMirrorCenter() {
   return { players: [], entries: [], mirrors: [], notificationTemplates: [], notifications: [] }
 }
 
+// Simulator default for templates created before queue lengths were editable.
+export const DEFAULT_NOTIFICATION_LENGTH = 100
+export const MAX_NOTIFICATION_TEMPLATES = 50
+
 export function acceptsNotification(schema) {
   return schema.fields.every(field => SAVE_FIELD_TYPES.includes(field.type))
 }
@@ -148,16 +152,30 @@ export function normalizeMirrorCenter(raw, variables) {
     center.entries = parsed.rows
     center.mirrors = parseMirrors(input.mirrors || [], center, parsed.rows, parsed.fields, 'mirrorCenter.mirrors')
   }
+  if (input.notificationTemplates?.length > MAX_NOTIFICATION_TEMPLATES) throw new Error(`mirrorCenter.notificationTemplates: 玩家通知模板最多 ${MAX_NOTIFICATION_TEMPLATES} 个`)
   for (const [i, item] of (input.notificationTemplates || []).entries()) {
     const path = `mirrorCenter.notificationTemplates[${i}]`
     const { id, name, struct } = object(item, path)
     unique(ids, number(id, 1, 2147483647, `${path}.id`), `${path}.id`)
-    if (!acceptsNotification(lookup(variables?.structs, 'name', struct, path))) throw new Error(`${path}: ${struct} 不能包含实体、字典或嵌套结构体`)
-    center.notificationTemplates.push({ id, name: text(name, `${path}.name`), struct })
+    if (!acceptsNotification(lookup(variables?.structs, 'name', struct, path))) throw new Error(`${path}: ${struct} 不能包含实体、字典、结构体、玩家凭证及其列表`)
+    if (item.limitEnabled !== undefined && typeof item.limitEnabled !== 'boolean') throw new Error(`${path}.limitEnabled: expected a boolean`)
+    const maxLength = number(item.maxLength === undefined ? DEFAULT_NOTIFICATION_LENGTH : item.maxLength, 1, 2147483647, `${path}.maxLength`)
+    center.notificationTemplates.push({ id, name: text(name, `${path}.name`), struct, maxLength, ...(item.limitEnabled === false ? { limitEnabled: false } : {}) })
   }
+  const counts = new Map()
+  const implicitLimits = new Set((input.notificationTemplates || []).filter(t => t.maxLength === undefined).map(t => t.id))
   center.notifications = (input.notifications || []).map((item, i) => {
     const path = `mirrorCenter.notifications[${i}]`
-    return notification(object(item, path), center, variables, path)
+    const row = notification(object(item, path), center, variables, path)
+    const key = `${row.configId}:${row.to}`
+    const count = (counts.get(key) || 0) + 1
+    const template = center.notificationTemplates.find(t => t.id === row.configId)
+    if (template.limitEnabled !== false && count > template.maxLength) {
+      if (!implicitLimits.has(row.configId)) throw new Error(`${path}: 通知队列超过最大长度`)
+      template.maxLength = count
+    }
+    counts.set(key, count)
+    return row
   })
   return center
 }
@@ -232,7 +250,11 @@ export function executeCenterAction(center, action, playerIndex, random = Math.r
   }
   const to = resolve(action.to)
   if (action.kind === 'sendNotification') {
-    center.notifications.push({ from: resolve(action.from), to, configId, content: structuredClone(action.content) })
+    const from = resolve(action.from)
+    const template = lookup(center.notificationTemplates, 'id', configId, 'sendNotification.configId')
+    const pending = center.notifications.filter(row => row.to === to && row.configId === configId).length
+    if (template.limitEnabled !== false && pending >= (template.maxLength ?? DEFAULT_NOTIFICATION_LENGTH)) return { success: false, configId, reason: 'queueFull' }
+    center.notifications.push({ from, to, configId, content: structuredClone(action.content) })
     return { success: true, configId }
   }
   if (action.kind !== 'requestNotifications') throw new Error(`Unknown mirror center action: ${action.kind}`)

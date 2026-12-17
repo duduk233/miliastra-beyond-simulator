@@ -484,9 +484,15 @@ export function createStudio(seed, options = {}) {
     return authoringHash
   }
 
+  const { undo = [], redo = [] } = restoring && options.editHistory || {}
+  const historyStatus = () => ({ canUndo: undo.length > 0, canRedo: redo.length > 0 })
+  function checkpoint() {
+    return structuredClone({ projects, scripts, serverLogic, activeAssetType, explicitSaveName, scriptSync, controlGuidChanges })
+  }
   function get() {
     const project = currentProject()
     const snap = snapshotProject(project)
+    snap.editHistory = historyStatus()
     snap.workspace = describeWorkspace(workspacePath)
     snap.save = saveDescriptor()
     snap.scripts = describeScripts()
@@ -645,7 +651,35 @@ export function createStudio(seed, options = {}) {
 
   function patch(op) {
     if (!op || typeof op !== 'object') throw new Error('patch requires op')
-    if (!['select', 'pick', 'selectAsset', 'setCanvas', 'setKeyHintDevice'].includes(op.op)) authoringHash = undefined
+    if (['select', 'pick', 'selectAsset', 'setCanvas', 'setKeyHintDevice'].includes(op.op)) return applyEdit(op)
+    checkRevision(op)
+    if (op.op === 'undo' || op.op === 'redo') {
+      const [from, to] = op.op === 'undo' ? [undo, redo] : [redo, undo]
+      if (!from.length) return get()
+      to.push(checkpoint())
+      const saved = from.pop()
+      for (const key of ['server', 'client']) {
+        const { version, canvasId, keyHintDevice } = projects[key]
+        projects[key] = { ...saved.projects[key], version: version + 1, canvasId, keyHintDevice }
+      }
+      ;({ scripts, serverLogic, activeAssetType, explicitSaveName, scriptSync, controlGuidChanges } = saved)
+      authoringHash = undefined
+      return get()
+    }
+    const before = checkpoint()
+    const hash = contentHash()
+    authoringHash = undefined
+    const next = applyEdit(op)
+    if (hash !== contentHash()) {
+      undo.push(before)
+      if (undo.length > 50) undo.shift()
+      redo.length = 0
+    }
+    next.editHistory = historyStatus()
+    return next
+  }
+
+  function applyEdit(op) {
     if (op.op === 'setScriptSync') {
       const project = checkRevision(op)
       scriptSync = normalizeScriptSync(op.config)
@@ -908,6 +942,13 @@ export function createStudio(seed, options = {}) {
   }
 
   function importData(format, base64, filename = '') {
+    const result = loadImport(format, base64, filename)
+    undo.length = redo.length = 0
+    result.snapshot.editHistory = historyStatus()
+    return result
+  }
+
+  function loadImport(format, base64, filename) {
     authoringHash = undefined
     const normalized = String(format || '').toLowerCase()
     if (typeof base64 !== 'string' || !base64) throw new Error('import data is required')
@@ -1240,6 +1281,7 @@ export function createStudio(seed, options = {}) {
     const snap = playGet()
     const spec = normalizeCase({
       name: raw.name || '',
+      canvasId: raw.canvasId || snap.canvasId,
       dt: raw.dt,
       playerCount: raw.playerCount || snap.playerCount || 1,
       initialPlayerSaves: raw.initialPlayerSaves ?? play?.initialPlayerSaves,
@@ -1251,7 +1293,7 @@ export function createStudio(seed, options = {}) {
 
   function playRunCase(rawCase, options = {}) {
     const spec = normalizeCase(rawCase)
-    playStart({ ...options, playerCount: options.playerCount || spec.playerCount || 1, replay: true, playerSaves: spec.initialPlayerSaves })
+    playStart({ ...options, canvasId: options.canvasId || spec.canvasId, playerCount: options.playerCount || spec.playerCount || 1, replay: true, playerSaves: spec.initialPlayerSaves })
     const session = requirePlay()
     session.recording = false
     try {
@@ -1308,6 +1350,7 @@ export function createStudio(seed, options = {}) {
     playSaveCase,
     playRunCase,
     archiveData,
+    sessionHistory: () => ({ undo, redo }),
     contentHash,
   }
   Object.defineProperty(api, '_project', { enumerable: false, get: currentProject })

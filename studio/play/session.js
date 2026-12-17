@@ -97,7 +97,12 @@ export function runtimeTransforms(session, boxes = runtimeLayout(session)) {
   return transforms
 }
 
-export function controlSnapshot(control, boxes) {
+function projectedOutline(box, matrix) {
+  return [[box.left, box.bottom], [box.right, box.bottom], [box.right, box.top], [box.left, box.top]]
+    .map(([x, y]) => applyMatrix(matrix, x, y))
+}
+
+export function controlSnapshot(control, boxes, transforms) {
   const box = boxes.get(control.Id)
   // 快照 JSON 键沿用编辑器契约（id/prefabId），取自 Lua API 的 Id/prefabIndex 字段。
   return {
@@ -162,7 +167,8 @@ export function controlSnapshot(control, boxes) {
       width: box.width,
       height: box.height,
     } : null,
-    children: control.children.map((c) => controlSnapshot(c, boxes)),
+    ...(transforms && box ? { outline: projectedOutline(box, transforms.get(control.Id)) } : {}),
+    children: control.children.map((c) => controlSnapshot(c, boxes, transforms)),
   }
 }
 
@@ -676,7 +682,7 @@ function sceneView(session, sceneRev) {
   return { ...header, reset: false, changed: structuredClone(changed), removed }
 }
 
-export function playSnapshot(session, { inspect = false, view = false, paint = false, sceneRev, sceneSessionId, compact = false } = {}) {
+export function playSnapshot(session, { inspect = false, probe, outlines, logLimit, view = false, paint = false, sceneRev, sceneSessionId, compact = false } = {}) {
   prepareButtonStates(session)
   prepareScroll(session)
   // Direct Runtime consumers/tests may compose a session without startPlay.
@@ -686,9 +692,10 @@ export function playSnapshot(session, { inspect = false, view = false, paint = f
   const compiled = session.compiled
   const [w, h] = [rt.canvasWidth, rt.canvasHeight]
   if (session.server) session.server.setClock(rt.clock.time)
-  const clientLogs = compact ? rt.logs.slice(-100) : rt.logs
+  const count = Number.isInteger(logLimit) ? Math.max(1, Math.min(logLimit, 1000)) : 100
+  const clientLogs = compact ? rt.logs.slice(-count) : rt.logs
   const history = historyRows(session)
-  const serverSnapshot = session.server ? session.server.snapshot({ historyLimit: compact ? 100 : Infinity }) : { vars: {}, inbound: [], outbound: [], logs: [] }
+  const serverSnapshot = session.server ? session.server.snapshot({ historyLimit: compact ? 100 : Infinity, logLimit: compact ? count : Infinity }) : { vars: {}, inbound: [], outbound: [], logs: [] }
   const payload = {
     canvasId: compiled.canvasId,
     platform: compiled.platform,
@@ -723,9 +730,13 @@ export function playSnapshot(session, { inspect = false, view = false, paint = f
       payload: row.payload || {},
     })),
   }
+  if (probe) payload.probe = inspectPoint(session, probe.x, probe.y)
   if (inspect || paint) {
     const boxes = runtimeLayout(session)
-    if (inspect) payload.tree = rt.roots.map((r) => controlSnapshot(r, boxes))
+    if (inspect) {
+      const transforms = outlines ? runtimeTransforms(session, boxes) : undefined
+      payload.tree = rt.roots.map((r) => controlSnapshot(r, boxes, transforms))
+    }
     if (paint) payload.paint = paintList(session, boxes)
   }
   if (view) payload.scene = sceneView(session, sceneSessionId && sceneSessionId !== session.audioSessionId ? undefined : sceneRev)
@@ -890,14 +901,23 @@ function subtreeCanHit(control, memo) {
   return can
 }
 
-export function hitPlayControl(session, x, y) {
+export function inspectPoint(session, x, y) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Expected finite probe coordinates')
+  const stack = []
+  hitPlayControl(session, x, y, stack)
+  const target = stack.find(row => row.reason === 'target') || null
+  return { x, y, target, stack }
+}
+
+export function hitPlayControl(session, x, y, trace = null) {
   prepareButtonStates(session)
   prepareScroll(session)
   const rootBox = canvasBox({ width: session.runtime.canvasWidth, height: session.runtime.canvasHeight })
   const memo = new Map()
-  function rec(control, parentBox, parentSpace) {
-    if (control.active === false || control.visible === false) return null
-    if (!subtreeCanHit(control, memo)) return null
+  let winner = null
+  function rec(control, parentBox, parentSpace, blocked = '') {
+    if (!blocked && (control.active === false || control.visible === false)) blocked = 'hidden'
+    if (!trace && (blocked || !subtreeCanHit(control, memo))) return null
     const box = computeRect(parentBox, control)
     const space = composeRectSpace(parentSpace, box, control)
     const inverse = invertMatrix(projectRectSpace(space))
@@ -908,19 +928,36 @@ export function hitPlayControl(session, x, y) {
     // anchor container must not swallow hits on children that overflow it. The
     // control itself is still accepted only inside its own rect, and scroll
     // viewports keep clipping the content they mask.
-    if (!inside && (!pointerRecursesInto(control) || clipsPlayChildren(control))) return null
+    if (!trace && !inside && (!pointerRecursesInto(control) || clipsPlayChildren(control))) return null
+    function collect(bar = false) {
+      const target = normalizeButtonHit(control)
+      const reason = blocked || (!acceptsPlayPointer(control) && !bar ? 'pass' : winner ? 'covered' : 'target')
+      if (reason === 'target') winner = target
+      trace.push({ id: control.Id, name: control.name, kind: control.kind, reason, targetId: target.Id, targetName: target.name,
+        outline: projectedOutline(box, projectRectSpace(space)) })
+    }
+    let onBar = false
     if (inside && scrollUsable(control)) {
       const bar = scrollBarGeometry(control._scroll, box.width, box.height)?.track
       const bx = local.x - box.centerX, by = box.centerY - local.y
-      if (bar && bx >= bar.x && bx <= bar.x + bar.width && by >= bar.y && by <= bar.y + bar.height) return control
+      if (bar && bx >= bar.x && bx <= bar.x + bar.width && by >= bar.y && by <= bar.y + bar.height) {
+        if (!trace) return control
+        onBar = true
+        collect(true)
+      }
     }
-    if (pointerRecursesInto(control)) {
+    if (trace || pointerRecursesInto(control)) {
+      const childBlock = blocked || (!pointerRecursesInto(control) ? 'parent' : !inside && clipsPlayChildren(control) ? 'clipped' : '')
       for (let i = 0; i < control.children.length; i += 1) {
-        const child = rec(control.children[i], box, space)
+        const child = rec(control.children[i], box, space, childBlock)
         if (child) return child
       }
     }
     if (!inside) return null
+    if (trace) {
+      if (!onBar) collect()
+      return null
+    }
     return acceptsPlayPointer(control) ? control : null
   }
   // Later roots paint over earlier ones; hit testing must match that cover order.
@@ -1143,6 +1180,7 @@ export function sendPlaySignal(session, name, params = [], target = 'PlayerSelf'
 
 export function playAdapter(session) {
   return {
+    probe: (x, y) => inspectPoint(session, x, y),
     snapshot: (options) => playSnapshot(session, options),
     step: (dt) => stepPlay(session, dt),
     pointer: (type, x, y, options) => injectPlayPointer(session, type, x, y, options),

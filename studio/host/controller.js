@@ -329,7 +329,7 @@ export class SimulatorController {
       await catalogs.resolve({ needs })
       if (worker === this.worker && this.workerCatalogRevision !== catalogs.revision) {
         const { view, paint, inspect, compact, sceneRev, sceneSessionId } = args
-        result = await this.requestWorker('get', { view, paint, inspect, compact, sceneRev, sceneSessionId }, signal, timeoutMs)
+        result = await this.requestWorker('get', { view, paint, inspect, compact, sceneRev, sceneSessionId, probe: args.probe, outlines: args.outlines, logLimit: args.logLimit }, signal, timeoutMs)
       }
     }
     return result

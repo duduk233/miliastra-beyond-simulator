@@ -273,7 +273,7 @@ test('entity creation initializes Level once and participating seats in order, i
   assert.equal(server.getVar('Player2', 'Gold'), 20)
   assert.equal(server.getVar('Player3', 'Gold'), undefined)
   assert.equal(server.getVar('Level', 'AbsentRan'), undefined)
-  assert.deepEqual(server.snapshot().logs.filter(row => row.level === 'info').map(row => row.text), [
+  assert.deepEqual(server.snapshot().logs.filter(row => row.text.includes(': set ')).map(row => row.text), [
     'logic level: set Level.Phase',
     'logic players: set PlayerSelf.Gold',
     'logic players: set PlayerSelf.Items',
@@ -345,7 +345,10 @@ test('logic and rule enable switches gate initialization and signals without del
     assert.deepEqual(received, enabled ? ['Ack'] : [])
     assert.equal(server.inbound().length, 1, 'disabled logic still records incoming signals')
     assert.equal(server.outbound().length, enabled ? 1 : 0)
-    assert.equal(server.snapshot().logs.length, enabled ? 3 : 0)
+    const trace = server.snapshot().logs.map(row => row.text)
+    assert.ok(trace.includes('Player1 → Server Earn(99)'))
+    assert.equal(trace.filter(text => /^logic .*: /.test(text)).length, enabled ? 3 : 0)
+    assert.equal(trace.includes('Player1.Gold 10 → 99'), enabled)
     assert.deepEqual(server.getLogic(), { version: 1, enabled, rules })
     server.setVar('PlayerSelf', 'Manual', 7)
     server.sendToClient('ManualAck')

@@ -39,7 +39,7 @@ export class EditorSessions {
     if (!row.controller) {
       const state = JSON.parse(inflateSync(row.parked).toString('utf8'))
       const controller = new SimulatorController(this.workspace, this.controllerOptions)
-      controller.studio = createStudio(state.archive, { workspacePath: this.workspace, restoreSession: true })
+      controller.studio = createStudio(state.archive, { workspacePath: this.workspace, restoreSession: true, editHistory: state.editHistory })
       Object.assign(controller, state.storage)
       Object.assign(controller.scriptSync, state.scriptSync)
       controller.controlGuidSync.plan = state.guidPlan
@@ -62,6 +62,7 @@ export class EditorSessions {
       if (row === keep || row.inFlight || c.worker || c.pending.size) continue
       const parked = deflateSync(Buffer.from(JSON.stringify({
         archive: c.studio.archiveData(),
+        editHistory: c.studio.sessionHistory(),
         storage: { archivePath: c.archivePath, archiveStamp: c.archiveStamp, savedArchive: c.savedArchive, savedContentHash: c.savedContentHash, exportBaseline: c.exportBaseline },
         scriptSync: { plan: c.scriptSync.plan, lastResult: c.scriptSync.lastResult },
         guidPlan: c.controlGuidSync.plan,

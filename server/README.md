@@ -58,7 +58,7 @@ MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRe
     "players": [{"credential":"A","nickname":"阿岚","seat":1},{"credential":"B","nickname":"南星"}],
     "entries": [{"index":2,"struct":"Score","maxRows":3}],
     "mirrors": [{"credential":"B","key":7,"rows":{"2":[{"Gold":88}]}}],
-    "notificationTemplates": [{"id":101,"name":"留言","struct":"Mail"}],
+    "notificationTemplates": [{"id":101,"name":"留言","struct":"Mail","maxLength":100}],
     "notifications": [{"from":"B","to":"A","configId":101,"content":{"Text":"一起挑战吧"}}]
   },
   "rules": [
@@ -68,7 +68,9 @@ MCP 和 DSH 的 `qxqy_studio_patch` 支持 `{"op":"patchServerLogic","expectedRe
 }
 ```
 
-- 凭证唯一，座位可选。玩家实体规则中的 `PlayerSelf` 代表该实体座位绑定的凭证。关卡规则需指定凭证。每人至多一份镜像。序号 1 为整数主键，列表条目从 2 起，按序号保存行。通知模板引用基础结构体，不能包含实体、字典、嵌套结构体或其列表。
+- 凭证唯一，座位可选。玩家实体规则中的 `PlayerSelf` 代表该实体座位绑定的凭证。关卡规则需指定凭证。每人至多一份镜像。序号 1 为整数主键，列表条目从 2 起，按序号保存行。
+- 镜像存档数据量上限 10000。编辑器用主键 18 加各列表满载估算值判断能否应用或启用模板；字节估算是模拟器策略。
+- 玩家通知模板最多 50 个，引用 `variables.structs` 中已有的基础结构体。成员支持 GUID、整数、布尔值、浮点数、字符串、阵营、三维向量、元件 ID、配置 ID 和对应列表。`maxLength` 是每位收件人在该配置 ID 下的待收上限；`limitEnabled:false` 关闭该限制并保留长度。编辑器新建模板从 1 开始，旧档省略长度时取 100 和该模板单人最大待收量中的较大值。队列满时保留旧通知，发送回调 `success` 为 `false`。暂未模拟单条通知的数据量限制。
 - 每个请求动作有自己的 `eventName`，对应同一实体的同名回调。`requestMirrors` → `mirrorReceived`。`mode` 可为 `random`（`count`）、`range`（`min`、`max` 含边界及 `count`）或 `players`（`credentials`）。回调提供 `count`、`credentials`、`mirrors`（凭证到镜像的字典），用 `index` 取对应镜像，`field:"key"` 读取主键。把 `{"fromResult":"mirrors","index":0}` 直接写入 `2_mirror_1` 时，模拟器按启用模板把序号映射为结构体成员名。
 - `sendNotification` 携带 `from`、`to`、`configId`、`content` → `notificationSent`。`requestNotifications` 携带 `to`、`configId` → `notificationsReceived`。领取返回 `count`、`senders` 和顺序对应的 `contents`，例如 `{"fromResult":"contents","index":0,"field":"Text"}`。玩家实体规则的通知发送者和领取人可以选 `PlayerSelf`。运行结果在 `server.centerResults`，本局数据在 `server.mirrorCenter`。
 

@@ -142,6 +142,7 @@ export class LuaRuntime {
       return String(a)
     }).join('\t')
     this.logs.push({ level, text, time: this.clock.time })
+    if (this.logs.length > 1000) this.logs.shift()
   }
 
   safeCall(fn, ...args) {

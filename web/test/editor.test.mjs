@@ -87,6 +87,9 @@ test('editor parks idle projects beyond the warm budget without losing revisions
   assert.equal([...sessions.sessions.values()].filter(row => row.controller).length, 2)
   assert(sessions.sessions.get('tab-0').parked instanceof Buffer)
   for (const [id, snap] of expected) assert.deepEqual(await call(id, 'get'), snap, 'restoration preserves the complete snapshot and revision')
+  const reverted = await call('tab-1', 'patch', { op: { op: 'undo', expectedRevision: expected.get('tab-1').version } })
+  assert.notEqual(reverted.save.name, 'Unsaved 1')
+  assert.equal((await call('tab-1', 'patch', { op: { op: 'redo', expectedRevision: reverted.version } })).save.name, 'Unsaved 1')
   await call('tab-0', 'play', { action: 'start', args: { clockMode: 'manual' } })
   const playing = sessions.sessions.get('tab-0').controller
   const worker = playing.worker

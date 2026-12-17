@@ -911,8 +911,19 @@ export function createServer(options = {}) {
     centerRandomState = CENTER_RANDOM_SEED
   }
 
+  function remember(rows, row) {
+    rows.push(row)
+    if (rows.length > 1000) rows.shift()
+  }
+
+  function describeValue(value) {
+    if (Array.isArray(value)) return `[${value.length}]`
+    if (value && typeof value === 'object') return `{${Object.keys(value).slice(0, 5).join(', ')}}`
+    return String(value).slice(0, 120)
+  }
+
   function log(level, text) {
-    logs.push({
+    remember(logs, {
       source: 'server',
       level: String(level || 'engine'),
       text: String(text),
@@ -1181,6 +1192,7 @@ export function createServer(options = {}) {
     cascadeActive += 1
     try {
       for (const [rule, entry] of listeners(trigger)) {
+        log('info', `logic ${rule.id} [${ruleInitiator(rule, entry)}] ${entry.event || entry.direction} ${entry.eventName || entry.name || ''}`)
         for (const action of rule.actions) {
           if (action.kind === 'setCustomVariable') {
             const slot = resolveSlot(action.entityType, entry.playerIndex)
@@ -1239,8 +1251,8 @@ export function createServer(options = {}) {
                 result,
               }
               pendingCenterCallbacks.push(record)
-              centerResults.push({ event: callbackEvent, eventName, entityType, ...result })
-              log('info', `logic ${rule.id}: ${action.kind} -> ${callbackEvent} ${eventName} (${entityType})`)
+              remember(centerResults, { event: callbackEvent, eventName, entityType, ...result })
+              log(result.success ? 'info' : 'warn', `logic ${rule.id}: ${action.kind} -> ${callbackEvent} ${eventName} (${entityType}) ${result.reason || 'OK'} ${result.count ?? ''}`)
             } catch (error) {
               log('error', `logic ${rule.id}: ${error.message}`)
             }
@@ -1366,6 +1378,7 @@ export function createServer(options = {}) {
           })
         }
         record(slot, key, next, spec.type, spec)
+        log('info', `${slot}.${key} ${describeValue(before)} → ${describeValue(next)}`)
         if (notify) notifySlot(slot, key, before, next)
         return structuredClone(next)
       }
@@ -1380,6 +1393,7 @@ export function createServer(options = {}) {
         if (!ranged.ok) return next
       }
       record(slot, key, next, declared)
+      log('info', `${slot}.${key} ${describeValue(before)} → ${describeValue(next)}`)
       if (notify) notifySlot(slot, key, before, next)
       return next
     },
@@ -1419,7 +1433,8 @@ export function createServer(options = {}) {
         playerIndex: sender,
         from: playerEntity(sender),
       }
-      inbound.push(entry)
+      remember(inbound, entry)
+      log('info', `${entry.from} → Server ${signalName}(${entry.values.map(describeValue).join(', ')})`)
       // The sending runtime belongs to the trace only. Player listeners bind their own seat.
       runLogic({ direction: 'inbound', name: signalName, params: parameters, values: entry.values, playerIndex: 0 })
       return entry
@@ -1442,7 +1457,8 @@ export function createServer(options = {}) {
         deliverAt: clock + (onlineLatencyMs / 1000),
         delivered: false,
       }
-      outbound.push(entry)
+      remember(outbound, entry)
+      log('info', `Server → ${players.map(n => `Player${n}`).join(', ')} ${signalName}(${entry.values.map(describeValue).join(', ')})`)
       if (onlineLatencyMs === 0) api.deliver(entry)
       else pendingClient.push(entry)
       return entry
@@ -1552,7 +1568,7 @@ export function createServer(options = {}) {
       }
     },
 
-    snapshot({ historyLimit = Infinity } = {}) {
+    snapshot({ historyLimit = Infinity, logLimit = historyLimit } = {}) {
       if (historyLimit !== Infinity && (!Number.isSafeInteger(historyLimit) || historyLimit < 0)) throw new Error('historyLimit must be a non-negative integer')
       const recent = rows => historyLimit === Infinity ? rows : rows.slice(Math.max(0, rows.length - historyLimit))
       const viewPlayer = playerEntity(viewPlayerIndex)
@@ -1610,7 +1626,7 @@ export function createServer(options = {}) {
           deliverAt: row.deliverAt,
           delivered: !!row.delivered,
         })),
-        logs: recent(logs).map((row) => ({
+        logs: logs.slice(Math.max(0, logs.length - logLimit)).map((row) => ({
           source: 'server',
           level: row.level,
           text: row.text,

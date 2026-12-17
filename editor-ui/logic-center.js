@@ -1,6 +1,6 @@
 import { t } from '../studio/i18n.js'
 import { PLAYER_SLOTS, mirrorEntryName } from '../server/index.js'
-import { acceptsNotification, activeMirrorTemplate, emptyMirrorCenter, executeCenterAction, normalizeCenterAction, normalizeMirrorCenter } from '../server/mirror-center.js'
+import { acceptsNotification, activeMirrorTemplate, DEFAULT_NOTIFICATION_LENGTH, MAX_NOTIFICATION_TEMPLATES, emptyMirrorCenter, executeCenterAction, normalizeCenterAction, normalizeMirrorCenter } from '../server/mirror-center.js'
 import { MAX_LIST_LENGTH, normalizeVariables } from '../server/variables.js'
 import { ArrowUpRight, Copy, Database, Inbox, Mail, Plus, RotateCcw, Search, Trash2, UserPlus, UserRound } from 'lucide'
 import { createTools } from './tools.js'
@@ -38,7 +38,7 @@ function renameCredential(draft, index, credential) {
   } }
 }
 
-export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs }) {
+export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs, Switch }) {
   const e = React.createElement
   const { icon } = createTools(React)
   const button = (label, glyph, click, disabled = false, primary = false) => e('button', {
@@ -136,10 +136,11 @@ export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs }
     const choices = draft.variables.structs.filter(acceptsNotification)
     const add = () => {
       const id = firstFree(list.map(row => row.id), 1)
-      update({ notificationTemplates: [...list, { id, name: `${t('通知模板')} ${id}`, struct: choices[0].name }] })
+      update({ notificationTemplates: [...list, { id, name: `${t('玩家通知')} ${id}`, struct: choices[0].name, maxLength: 1 }] })
     }
     return e(React.Fragment, null,
-      heading(t('通知模板'), null, button('编辑基础结构体', ArrowUpRight, () => openSchemas(choices[0]?.name, false))),
+      heading(t('玩家通知模板'), `${list.length}/${MAX_NOTIFICATION_TEMPLATES}`,
+        button('添加玩家通知模板', Plus, add, !choices.length || list.length >= MAX_NOTIFICATION_TEMPLATES)),
       list.map((item, i) => {
         const write = fields => update({ notificationTemplates: list.with(i, { ...item, ...fields }) })
         const used = notifications.some(row => row.configId === item.id) || draft.rules.some(rule => rule.actions.some(action => action.configId === item.id))
@@ -150,12 +151,14 @@ export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs }
               'aria-label': t('基础结构体'), onChange: ev => write({ struct: ev.target.value }) },
             !choices.some(s => s.name === item.struct) && option(item.struct, `${item.struct} · ${t('不兼容')}`, true),
             choices.map(schema => option(schema.name, schema.name)))),
+            button('编辑基础结构体', ArrowUpRight, () => openSchemas(item.struct, false)),
+            e(Switch, { label: t('限制通知队列最大长度'), checked: item.limitEnabled !== false, onChange: limitEnabled => write({ limitEnabled }) }),
+            item.limitEnabled !== false && number('通知队列最大长度', item.maxLength ?? DEFAULT_NOTIFICATION_LENGTH, maxLength => write({ maxLength }), 1, 2147483647),
             used ? e(Field, { label: t('配置 ID') }, e('div', { className: 'qxsim-logic-target' }, `${item.id} · ${t('已引用')}`)) :
               number('配置 ID', item.id, id => write({ id }), 1, 2147483647)),
           remove(t(used ? '模板已被通知或节点引用' : '删除模板'), drop, used))
       }),
-      choices.length ? button('添加通知模板', Plus, add) :
-        empty(Database, '暂无可用的通知结构体', button('高级数据管理', ArrowUpRight, () => openSchemas('', false))))
+      !choices.length && empty(Database, '请先创建可用于通知的基础结构体', button('高级数据管理', ArrowUpRight, () => openSchemas('', false))))
   }
 
   function Query({ mail, center, variables }) {

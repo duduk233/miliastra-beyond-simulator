@@ -67,6 +67,9 @@ function scheduleClock() {
 function observeOptions(args = {}) {
   return {
     ...(args.inspect ? { inspect: true } : {}),
+    ...(args.probe ? { probe: args.probe } : {}),
+    ...(args.outlines ? { outlines: true } : {}),
+    ...(args.logLimit ? { logLimit: args.logLimit } : {}),
     ...(args.view ? { view: true } : {}),
     ...(args.paint ? { paint: true } : {}),
     ...(args.compact ? { compact: true } : {}),

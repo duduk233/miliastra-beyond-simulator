@@ -86,7 +86,7 @@ export function createMirrorForms(React, { Numeric, Switch }) {
     const sizes = expanded.map(entry => entry.struct ? entryBytes(entry) : 0)
     const total = sizes.includes(null) ? null : sizes.reduce((sum, size) => sum + size, keyBytes)
     const spec = active && mirrorVariableSpec(center, variables)
-    const incomplete = !current?.name.trim() || entries.some(entry => !entry.struct || !Number.isInteger(entry.maxRows) || entry.maxRows < 1)
+    const incomplete = !current?.name.trim() || total === null || total > SAVE_BYTE_BUDGET || entries.some(entry => !entry.struct || !Number.isInteger(entry.maxRows) || entry.maxRows < 1)
     function addEntry() {
       const index = freeIndex(entries, 'index', 2)
       const entry = { index, struct: '', maxRows: 1 }

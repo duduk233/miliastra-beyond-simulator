@@ -4,6 +4,19 @@ import { createStudio } from '../index.js'
 import { normalizeCase } from '../autotest/format.js'
 import { evaluateAssert } from '../autotest/assert.js'
 
+test('hit replay probes the actual button without injecting a click and explains a mismatch', () => {
+  const studio = createStudio()
+  studio.playStart()
+  const hit = { kind: 'hit', x: 800, y: 450, equals: '预设按钮' }
+  const spec = studio.playSaveCase({ asserts: [hit] })
+  assert.equal(spec.events.length, 0)
+  assert.equal(studio.playRunCase(spec).passed, true)
+  const report = studio.playRunCase({ ...spec, asserts: [{ ...hit, equals: null }] })
+  assert.equal(report.passed, false)
+  assert.match(report.results[0].message, /预设按钮.*target/)
+  studio.playStop()
+})
+
 test('play records pointer history and saves a reusable autotest case', () => {
   const studio = createStudio()
   studio.patch({

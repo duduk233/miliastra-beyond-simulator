@@ -152,6 +152,15 @@
       .anno-toolbar{flex-wrap:nowrap;padding:6px 8px}.anno-tool{height:30px;padding:0 9px}
       .anno-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(140px,35vh)}.anno-side{border-left:0;border-top:1px solid var(--line)}.anno-list{max-height:15vh}.anno-stage-wrap{padding:12px}
     }
+    #inspectToggle,#probePanel button,.log-panel select,.log-panel input{color:var(--text);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit}
+    #inspectToggle[aria-pressed=true],#probePanel button:hover,#probePanel button[aria-current=true]{color:var(--blue);border-color:var(--blue)}
+    #probePanel{position:absolute;inset:0 0 0 auto;width:min(330px,42%);background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:12px;font-size:12px;z-index:4}
+    #probePanel button,#probePanel input{display:block;width:100%;margin:4px 0;text-align:left;overflow-wrap:anywhere}
+    #probePanel input{padding:7px;background:var(--input);color:var(--text);border:1px solid var(--line);border-radius:6px}
+    #probePanel pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:11px;color:var(--muted)}
+    #probeNodes{max-height:28vh;overflow:auto}#probeStack{max-height:24vh;overflow:auto}#probePanel [data-reason=target]{color:var(--green)}#probePanel [data-reason=covered]{color:var(--amber)}
+    #probeOverlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}.inspecting #stage{cursor:crosshair;touch-action:none}
+    .log-panel input{min-width:40px;width:110px}.log-panel select{max-width:110px}.log-panel .panel-head{overflow:auto;white-space:nowrap}
 </style>
 </head>
 <body data-qxqy-font-ui>
@@ -232,6 +241,7 @@
       let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
       let fittedCanvas = ''
       let annotationOpen = false
+      let inspecting = false, resumeAfterInspect = false, probeVersion = 0, inspectedFrame = null
       let annotationSession = null
 
       function applyTheme() { document.body.dataset.theme = theme }
@@ -239,15 +249,19 @@
 
       function setView(view) {
         const showLog = view === 'log'
-        if (showLog) void play.releaseInputs()
+        if (showLog) { closeInspector(); void play.releaseInputs() }
         workspace.classList.toggle('hidden', showLog)
         logView.classList.toggle('hidden', !showLog)
+        if (showLog) for (const id of ['log', 'serverLog']) $(id).scrollTop = $(id).scrollHeight
         $('viewMode').textContent = showLog ? t('页面：日志') : t('页面：试玩')
         for (const button of document.querySelectorAll('[data-view]')) button.classList.toggle('active', button.dataset.view === view)
         if (!showLog) requestAnimationFrame(() => fitStage(true))
       }
 
       function api(action, args = {}) {
+        if ((action === 'get' || action === 'frame') && !logView.classList.contains('hidden')) {
+          args = { ...args, logLimit: Math.max(...Array.from(logFilters.values(), f => Number(f.limit.value))) }
+        }
         if (closing && action !== 'stop') return Promise.reject(new Error(t('试玩正在关闭')))
         const result = embeddedApi ? embeddedApi(action, args) : request(action, args)
         if (!['start', 'device', 'stop'].includes(action)) return result
@@ -316,7 +330,7 @@
         const key = snapshot.canvasWidth + '×' + snapshot.canvasHeight
         if (!force && (fittedCanvas === key || !Number.isFinite(snapshot.canvasWidth) || !Number.isFinite(snapshot.canvasHeight))) return
         fittedCanvas = key
-        const maxW = Math.max(120, workspace.clientWidth - 48)
+        const maxW = Math.max(60, workspace.clientWidth - 48 - (inspecting ? $('probePanel').offsetWidth : 0))
         const maxH = Math.max(80, workspace.clientHeight - 48)
         const scale = Math.min(maxW / snapshot.canvasWidth, maxH / snapshot.canvasHeight)
         if (!Number.isFinite(scale) || scale <= 0) return
@@ -424,9 +438,9 @@
         $('state').className = next.mountError ? 'error' : next.paused ? 'paused' : 'live'
         renderTree(next)
         renderVars(next.serverVars)
-        $('log').textContent = (next.logs || []).slice(-100).map((entry) => Number(entry.time || 0).toFixed(2).padStart(7, ' ') + '  [' + entry.level + ']  ' + entry.text).join('\n')
-        $('serverLog').textContent = (next.serverLogs || next.server?.logs || []).slice(-100).map((entry) => Number(entry.time || 0).toFixed(2).padStart(7, ' ') + '  [' + entry.level + ']  ' + entry.text).join('\n')
-        $('caseHint').textContent = (next.history && next.history.length ? (t('已记录 ') + next.history.length + t(' 步')) : t('先试玩，再保存回放'))
+        renderLogs(next)
+        if (inspecting && inspectedFrame && (next.frame !== inspectedFrame.frame || next.viewPlayerIndex !== inspectedFrame.viewPlayerIndex || !next.paused || next.audio?.sessionId !== inspectedFrame.audio?.sessionId)) closeInspector(false)
+        if (!lastCase) $('caseHint').textContent = (next.history && next.history.length ? (t('已记录 ') + next.history.length + t(' 步')) : t('先试玩，再保存回放'))
         if (next.mountError) setView('log')
       }
 
@@ -466,9 +480,173 @@
           $('audio').title = status.error || (status.muted || status.unlocked ? t('切换静音') : t('点击或在画布内操作以解锁音效'))
         },
         isActive: () => !closing,
-        isInputActive: () => !workspace.classList.contains('hidden') && !annotationOpen,
+        isInputActive: () => !workspace.classList.contains('hidden') && !annotationOpen && !inspecting,
       })
       play.bindInput(stage, { keysOn: window })
+      const logFilters = new Map()
+      for (const id of ['log', 'serverLog']) {
+        const head = $(id).previousElementSibling
+        const limit = document.createElement('select'), query = document.createElement('input')
+        limit.setAttribute('aria-label', t('日志条数'))
+        for (const n of [25, 50, 100, 250, 500, 1000]) limit.add(new Option(String(n), String(n)))
+        limit.value = '100'
+        query.type = 'search'
+        query.placeholder = t('筛选日志')
+        head.querySelector('small').replaceWith(query, limit)
+        logFilters.set(id, { query, limit })
+        query.oninput = () => renderLogs(play.snapshot)
+        limit.onchange = () => renderLogs(play.snapshot)
+      }
+      function renderLogs(next) {
+        if (!next) return
+        for (const [id, { query, limit }] of logFilters) {
+          const el = $(id), rows = id === 'log' ? next.logs : next.serverLogs || next.server?.logs
+          const needle = query.value.toLowerCase()
+          const text = (rows || []).filter(row => !needle || (row.level + ' ' + row.text).toLowerCase().includes(needle)).slice(-Number(limit.value))
+            .map(row => Number(row.time || 0).toFixed(2).padStart(7, ' ') + '  [' + row.level + ']  ' + row.text).join('\n')
+          if (text === el.textContent) continue
+          const follow = el.scrollHeight - el.scrollTop - el.clientHeight < 8
+          el.textContent = text
+          if (follow) el.scrollTop = el.scrollHeight
+        }
+      }
+
+      const inspectToggle = document.createElement('button')
+      inspectToggle.id = 'inspectToggle'
+      inspectToggle.textContent = t('检查控件')
+      inspectToggle.setAttribute('aria-pressed', 'false')
+      $('viewMode').after(inspectToggle)
+      const panel = document.createElement('aside')
+      panel.id = 'probePanel'
+      panel.hidden = true
+      panel.innerHTML = '<strong id="probeTitle"></strong><div id="probeStack"></div><button id="addHit" hidden></button><input id="probeSearch" type="search"><div id="probeNodes"></div><pre id="probeDetails"></pre>'
+      workspace.append(panel)
+      $('probeSearch').placeholder = t('搜索控件名称、类型或 ID')
+      const overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      overlay.id = 'probeOverlay'
+      shell.append(overlay)
+      const nodes = new Map()
+      function showNode(id, outline) {
+        const item = nodes.get(id)
+        if (!item) return
+        const { children, ...fields } = item.node
+        $('probeDetails').textContent = item.path + '\n' + Object.entries(fields).filter(([key, value]) => value != null && key !== 'outline')
+          .map(([key, value]) => key + '  ' + (typeof value === 'object' ? JSON.stringify(value) : value)).join('\n')
+        const polygon = document.createElementNS(overlay.namespaceURI, 'polygon')
+        polygon.setAttribute('points', (outline || fields.outline || []).map(p => `${p.x},${inspectedFrame.canvasHeight - p.y}`).join(' '))
+        polygon.setAttribute('style', 'fill:#48baff22;stroke:#49caff;stroke-width:2;vector-effect:non-scaling-stroke')
+        overlay.replaceChildren(polygon)
+        panel.querySelectorAll('[data-node]').forEach(el => el.setAttribute('aria-current', String(el.dataset.node === String(id))))
+      }
+      function nodeButton(host, row, label) {
+        const button = document.createElement('button')
+        button.textContent = label
+        button.dataset.node = row.id
+        if (row.reason) button.dataset.reason = row.reason
+        button.onclick = () => showNode(row.id, row.outline)
+        host.append(button)
+      }
+      function listNodes() {
+        const host = $('probeNodes'), query = $('probeSearch').value.trim().toLowerCase()
+        host.replaceChildren()
+        for (const { node, depth } of nodes.values()) {
+          const label = `${node.name} · ${node.kind} #${node.id}`
+          if (query && !label.toLowerCase().includes(query)) continue
+          nodeButton(host, node, label)
+          host.lastChild.style.paddingLeft = (8 + Math.min(depth, 8) * 12) + 'px'
+        }
+      }
+      $('probeSearch').oninput = listNodes
+      function closeInspector(resume = true) {
+        if (!inspecting) return
+        inspecting = false
+        probeVersion++
+        inspectedFrame = null
+        panel.hidden = true
+        nodes.clear()
+        overlay.replaceChildren()
+        $('probeNodes').replaceChildren()
+        $('probeStack').replaceChildren()
+        $('probeDetails').textContent = ''
+        $('addHit').hidden = true
+        inspectToggle.setAttribute('aria-pressed', 'false')
+        workspace.classList.remove('inspecting')
+        shell.style.marginRight = ''
+        fitStage(true)
+        if (resume && resumeAfterInspect && play.running) void play.act('resume')
+      }
+      inspectToggle.onclick = async () => {
+        if (inspecting) return closeInspector()
+        if (!play.running || annotationOpen) return
+        setView('play')
+        inspecting = true
+        const version = ++probeVersion
+        resumeAfterInspect = !play.snapshot.paused
+        try {
+          await play.releaseInputs()
+          if (version !== probeVersion) return
+          if (resumeAfterInspect) await play.act('pause')
+          if (version !== probeVersion) return
+          const state = await api('get', { driverId: play.driverId, inspect: true, compact: true, outlines: true })
+          if (version !== probeVersion) return
+          if (!state.paused || !state.tree) return closeInspector()
+          inspectedFrame = state
+          inspectToggle.setAttribute('aria-pressed', 'true')
+          panel.hidden = false
+          workspace.classList.add('inspecting')
+          shell.style.marginRight = panel.offsetWidth + 'px'
+          overlay.setAttribute('viewBox', `0 0 ${state.canvasWidth} ${state.canvasHeight}`)
+          function walk(list, depth, prefix) {
+            for (const node of list) {
+              const path = prefix + '/' + node.name
+              nodes.set(node.id, { node, depth, path })
+              walk(node.children, depth + 1, path)
+            }
+          }
+          walk(state.tree, 0, '')
+          $('probeTitle').textContent = `${nodes.size} · ${t('点击画面检查命中')}`
+          $('probeSearch').value = ''
+          listNodes()
+          fitStage(true)
+        } catch (error) { closeInspector(); showError(error) }
+      }
+      window.addEventListener('keydown', event => { if (event.key === 'Escape') closeInspector() })
+      stage.addEventListener('pointerdown', async event => {
+        if (!inspecting) return
+        event.stopImmediatePropagation()
+        event.preventDefault()
+        if (!inspectedFrame) return
+        const version = ++probeVersion, rect = stage.getBoundingClientRect()
+        const x = (event.clientX - rect.left) * inspectedFrame.canvasWidth / rect.width
+        const y = (rect.bottom - event.clientY) * inspectedFrame.canvasHeight / rect.height
+        try {
+          const state = await api('get', { driverId: play.driverId, compact: true, probe: { x, y } })
+          if (version !== probeVersion) return
+          if (!state.probe || state.frame !== inspectedFrame.frame) return closeInspector(false)
+          const { stack, target } = state.probe
+          const reasons = { target: t('命中'), covered: t('被遮挡'), pass: t('穿透'), parent: t('父级不转发'), hidden: t('隐藏'), clipped: t('被裁剪') }
+          $('probeTitle').textContent = `(${x.toFixed(1)}, ${y.toFixed(1)}) → ${target?.targetName ?? t('无命中')}`
+          $('probeStack').replaceChildren()
+          for (const row of stack) nodeButton($('probeStack'), row, `${reasons[row.reason]} · ${row.name} #${row.id}`)
+          const selected = target || stack[0]
+          overlay.replaceChildren()
+          $('probeDetails').textContent = ''
+          if (selected) showNode(selected.id, selected.outline)
+          const add = $('addHit')
+          add.hidden = false
+          add.textContent = t('加入回放断言')
+          add.onclick = () => {
+            try {
+              const asserts = parseAsserts()
+              asserts.push({ kind: 'hit', at: state.time, x, y, equals: target?.targetName ?? null })
+              $('caseAsserts').value = JSON.stringify(asserts, null, 2)
+              lastCase = null
+              add.textContent = t('已加入回放断言')
+              add.onclick = null
+            } catch (error) { $('probeDetails').textContent = error.message }
+          }
+        } catch (error) { $('probeTitle').textContent = error.message }
+      }, true)
       $('keyInput').addEventListener('click', () => {
         play.setKeyInputEnabled(!play.keyInputEnabled)
         $('keyInput').setAttribute('aria-pressed', String(play.keyInputEnabled))
@@ -651,6 +829,7 @@
       })
       $('theme').addEventListener('click', () => { theme = theme === 'dark' ? 'light' : 'dark'; applyTheme() })
       let lastCase = null
+      $('caseAsserts').oninput = () => { lastCase = null }
       function parseAsserts() {
         const text = $('caseAsserts').value.trim()
         if (!text) return []
@@ -675,7 +854,9 @@
           }
           const report = await api('runCase', { case: lastCase, driverId: play.driverId })
           if (report?.preempted) return showPreempted()
-          $('caseHint').textContent = report.passed ? t('回放通过') : (t('回放失败 @') + (report.failedAt ?? '?') + 's')
+          const failure = report.results?.find(row => !row.ok)
+          $('caseHint').textContent = report.passed ? t('回放通过') : (t('回放失败 @') + (report.failedAt ?? '?') + 's ' + (failure?.message || ''))
+          $('caseHint').title = $('caseHint').textContent
           if (!report.passed) setView('log')
         } catch (error) { showError(error) }
       })

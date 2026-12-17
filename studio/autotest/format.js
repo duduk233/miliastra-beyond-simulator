@@ -5,7 +5,7 @@ export const CASE_VERSION = 1
 export const DEFAULT_DT = 1 / 30
 
 const EVENT_KINDS = new Set(['pointer', 'key', 'click', 'pause', 'resume', 'serverSet', 'serverSend', 'view'])
-const ASSERT_KINDS = new Set(['log', 'control', 'var', 'signal', 'tree', 'lua'])
+const ASSERT_KINDS = new Set(['log', 'control', 'var', 'signal', 'tree', 'lua', 'hit'])
 
 function finiteNumber(value, label) {
   const n = Number(value)
@@ -68,7 +68,13 @@ function normalizeAssert(raw, index) {
   if (!ASSERT_KINDS.has(kind)) throw new Error(`unsupported assert kind: ${kind || '(empty)'}`)
   const row = { kind }
   if (raw.at !== undefined) row.at = finiteNumber(raw.at, 'assert.at')
-  if (kind === 'log') {
+  if (kind === 'hit') {
+    row.x = finiteNumber(raw.x, 'assert.x')
+    row.y = finiteNumber(raw.y, 'assert.y')
+    if (typeof raw.equals !== 'string' && raw.equals !== null) throw new Error('hit assert requires a target name or null')
+    row.equals = raw.equals
+    if (raw.id != null) row.id = String(raw.id)
+  } else if (kind === 'log') {
     row.contains = String(raw.contains || raw.check || raw.text || '')
     row.source = raw.source === 'server' ? 'server' : 'client'
     if (raw.level) row.level = String(raw.level)
@@ -167,6 +173,7 @@ export function normalizeCase(raw) {
     version: CASE_VERSION,
     name: String(raw.name || ''),
     dt: Number(raw.dt) > 0 ? Number(raw.dt) : DEFAULT_DT,
+    ...(raw.canvasId ? { canvasId: String(raw.canvasId) } : {}),
     playerCount: normalizePlayerCount(raw.playerCount),
     ...caseSaves(raw),
     events,

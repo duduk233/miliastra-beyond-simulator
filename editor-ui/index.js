@@ -490,6 +490,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         const previous = snapRef.current
         snapRef.current = next; setSnap(next)
         if (replaceProject) {
+          localHistory.current = { undo: [], redo: [] }
           // Different files (or two versions of one file) can share IDs and revisions.
           resetProject(); setSyncDraft(false); setReloadNotice('')
           revealRow.current = false
@@ -656,10 +657,39 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
           return next
         })
       }
-      function updateLogicDraft(next) {
+      const localHistory = React.useRef({ undo: [], redo: [] })
+      React.useEffect(() => {
+        localHistory.current = { undo: [], redo: [] }
+      }, [snap?.version, sessionId])
+      function updateLogicDraft(next, restoring = false) {
+        if (!restoring) {
+          const history = localHistory.current
+          history.undo.push(logicDraft)
+          if (history.undo.length > 50) history.undo.shift()
+          history.redo.length = 0
+        }
         const base = cloneServerLogic(snapRef.current.serverLogic)
         setLogicDraft({ ...next, dirty: next.enabled !== base.enabled || next.playerCount !== base.playerCount || ['rules', 'variables', 'signalSchemas', 'mirrorCenter'].some(key => JSON.stringify(next[key]) !== JSON.stringify(base[key])) })
       }
+      function historyAction(direction) {
+        if (readOnly || scriptDraft?.dirty || syncDraft) return
+        const history = localHistory.current
+        if (history[direction].length) {
+          history[direction === 'undo' ? 'redo' : 'undo'].push(logicDraft)
+          updateLogicDraft(history[direction].pop(), true)
+        } else if (!logicDraft.dirty) void patch({ op: direction }).catch(() => {})
+      }
+      React.useEffect(() => {
+        const key = event => {
+          if (event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey) || event.target.closest?.('input,textarea,[contenteditable=true],.monaco-editor')) return
+          const k = event.key.toLowerCase()
+          if (k !== 'z' && k !== 'y') return
+          event.preventDefault()
+          historyAction(k === 'y' || event.shiftKey ? 'redo' : 'undo')
+        }
+        window.addEventListener('keydown', key)
+        return () => window.removeEventListener('keydown', key)
+      })
       async function saveScriptDraft() {
         const draft = scriptDraft
         if (!draft || !draft.dirty) return
@@ -964,6 +994,10 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
             e('footer', null, e('button', { className: 'qxsim-action', type: 'button', disabled: saving, onClick: () => setSavePath(null) }, t('取消')), e('button', { className: 'qxsim-action primary', type: 'submit', disabled: saving || !savePath.trim() }, saving ? t('保存中…') : t('保存'))))) : null,
         !readOnly && e('input', { ref: fileInputRef, hidden: true, type: 'file', accept: '.json,.gia,.lua,application/json,application/octet-stream,text/plain', onChange: event => void importFile(event.target.files?.[0]) }),
         e(Toolbar, { readOnly, snap, page, onPage: leavePage, onWorkspace: () => setPicker('open'), onImport: () => fileInputRef.current?.click(),
+          historyButtons: !readOnly && ['undo', 'redo'].map((direction, i) => e('button', { key: direction, className: 'qxsim-action',
+            title: i ? t('重做') + ' Ctrl+Y' : t('撤销') + ' Ctrl+Z', 'aria-label': i ? t('重做') : t('撤销'),
+            disabled: !!(scriptDraft?.dirty || syncDraft || (!localHistory.current[direction].length && (logicDraft.dirty || !snap.editHistory?.[i ? 'canRedo' : 'canUndo']))),
+            onClick: () => historyAction(direction) }, i ? '↷' : '↶')),
           onExport: exportFile, onPartial: openPartialExport, onSave: showSave ? openSave : null, onPlay: startPlay,
           opening: playLauncher.opening, onRefresh: reload, onReloadArchive: reloadArchive, reloading, reloadNotice, onFont: () => setFontSettingsOpen(true),
           refreshingCatalogs, onCatalogs: () => syncCatalogs({}, true) }),

@@ -103,7 +103,7 @@ export function createDataForms(React) {
       emptyLabel ? e('option', { value: '' }, emptyLabel) : null,
       types.map(type => e('option', { key: type, value: type }, `${type === 'Dict' ? t('字典（键值对）') : typeName(type)} · ${type}`)))
   }
-  function TypeFields({ spec, onChange, structs, label = t('类型'), save = false }) {
+  function TypeFields({ spec, onChange, structs, label = t('类型'), save = false, notification = false }) {
     function changeType(type) {
       const next = { name: spec.name, type, default: defaultForType(type) }
       if (spec.entityType) next.entityType = spec.entityType
@@ -119,7 +119,7 @@ export function createDataForms(React) {
       onChange(next)
     }
     return e('div', { className: 'qxsim-type-fields' },
-      e(TypeSelect, { value: spec.type, label, types: save ? SAVE_FIELD_TYPES : VAR_TYPES, onChange: changeType }),
+      e(TypeSelect, { value: spec.type, label, types: save || notification ? SAVE_FIELD_TYPES : VAR_TYPES, onChange: changeType }),
       spec.type === 'Dict' ? e(React.Fragment, null,
         e(Field, { label: t('字典键类型') }, e(TypeSelect, { value: spec.keyType, label: t('字典键类型'), types: DICT_KEY_TYPES, onChange: keyType => onChange({ ...spec, keyType, default: {} }) })),
         e(Field, { label: t('字典值类型') }, e(TypeSelect, { value: spec.valueType, label: t('字典值类型'), types: VAR_TYPES.filter(type => type !== 'Dict'), onChange: changeValueType }))) : null,
@@ -194,7 +194,7 @@ export function createDataForms(React) {
         else { setError(''); setText(name) }
       } }), error && e('small', { className: 'qxsim-logic-error', role: 'alert' }, error))
   }
-  function SchemaForm({ schema, save, vars, onRename, onChange, uses }) {
+  function SchemaForm({ schema, save, notification, vars, onRename, onChange, uses }) {
     const rows = schema.fields
     const structs = vars.structs.filter(item => save || item !== schema)
     const update = (i, next) => onChange({ ...schema, fields: rows.map((field, j) => i === j ? next : field) })
@@ -206,7 +206,7 @@ export function createDataForms(React) {
         e('div', { className: 'qxsim-data-head' }, [t('成员名'), t('数据类型'), t('默认值'), ...(save ? [t('列表长度上限')] : []), ''].map((label, i) => e('span', { key: i }, label))),
         rows.map((field, i) => e('div', { className: 'qxsim-data-row qxsim-var-fieldrow', key: i },
           e('input', { type: 'text', value: field.name, 'aria-label': `${t('成员名')} ${i + 1}`, onChange: event => update(i, { ...field, name: event.target.value }) }),
-          e(TypeFields, { spec: field, structs, save, label: `${t('成员类型')} ${i + 1}`, onChange: next => update(i, next) }),
+          e(TypeFields, { spec: field, structs, save, notification, label: `${t('成员类型')} ${i + 1}`, onChange: next => update(i, next) }),
           e(DefaultInput, { spec: field, label: `${t('成员默认值')} ${i + 1}`, onChange: value => update(i, { ...field, default: value }) }),
           save ? isList(field.type) ? e(Numeric, { min: 1, max: MAX_LIST_LENGTH, value: field.maxLength, label: `${t('列表长度上限')} ${i + 1}`, onChange: maxLength => update(i, { ...field, maxLength }) }) : e('span', { className: 'qxsim-muted' }, '—') : null,
           e('button', { className: 'qxsim-iconbtn', title: t('删除成员'), 'aria-label': `${t('删除成员')} ${i + 1}`, onClick: () => onChange({ ...schema, fields: rows.filter((_, j) => i !== j) }) }, icon(Trash2, 15))))),

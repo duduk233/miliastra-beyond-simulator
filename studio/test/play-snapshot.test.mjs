@@ -125,13 +125,37 @@ test('compact play snapshots copy only history tails and leave full history avai
   for (const rows of [compact.server.inbound, compact.server.outbound, compact.server.logs, compact.logs, compact.history]) assert.equal(rows.length, 100)
   assert.equal(compact.server.inbound[0].name, 'in-5')
   assert.equal(compact.server.outbound.at(-1).name, 'out-104')
-  assert.equal(compact.server.logs[0].text, 'log-5')
+  assert.equal(compact.server.logs.at(-1).text, 'log-104')
   assert.equal(compact.logs[0].text, 'client-5')
   assert.equal(compact.history[0].t, 5)
   compact.server.inbound[0].params[0].value[0] = -1
   const full = playSnapshot(session)
   assert.ok(oldCopies > 0)
   assert.equal(full.server.inbound[5].params[0].value[0], 5)
-  for (const rows of [full.server.inbound, full.server.outbound, full.server.logs, full.logs, full.history]) assert.equal(rows.length, 105)
+  assert.deepEqual(compact.server.logs, full.server.logs.slice(-100))
+  assert.equal(full.server.logs.length, 315, 'each step logs inbound, outbound and manual output')
+  for (const rows of [full.server.inbound, full.server.outbound, full.logs, full.history]) assert.equal(rows.length, 105)
   assert.equal(server.snapshot({ historyLimit: 0 }).inbound.length, 0)
+})
+
+test('rolling logs retain the newest thousand rows without truncating replay inputs', t => {
+  const { runtime, session } = fixture(t, 0)
+  session.server = createServer()
+  t.after(() => session.server.destroy())
+  session.history = { events: [] }
+  for (let i = 0; i < 1100; i++) {
+    session.server.log('info', String(i))
+    runtime.log('info', String(i))
+    session.history.events.push({ t: i, kind: 'key', payload: { key: 'KeyboardJumpKeyDown' } })
+  }
+  const full = playSnapshot(session)
+  assert.equal(full.history.length, 1100)
+  for (const logs of [full.logs, full.server.logs]) {
+    assert.equal(logs.length, 1000)
+    assert.equal(logs[0].text, '100')
+    assert.equal(logs.at(-1).text, '1099')
+  }
+  const limited = playSnapshot(session, { compact: true, logLimit: 250 })
+  assert.equal(limited.logs.length, 250)
+  assert.equal(limited.server.logs[0].text, '850')
 })

@@ -77,7 +77,7 @@ export function createLogicPage(React) {
     return e('div', { className: primary ? 'qxsim-logic-scope' : 'qxsim-logic-tabs', role: 'tablist', 'data-catalog': items === catalogTabs }, items.map(([id, label, glyph]) =>
       e('button', { key: id, role: 'tab', 'aria-selected': current === id, title: t(label), onClick: () => choose(id) }, glyph && icon(glyph, 16), e('span', null, t(label)))))
   }
-  const MirrorCenter = createMirrorCenter(React, { ...forms, Tabs })
+  const MirrorCenter = createMirrorCenter(React, { ...forms, Tabs, Switch })
   const { MirrorTemplates, MirrorVariable } = createMirrorForms(React, { ...forms, Switch })
   function ServerLogicPage({ draft, setDraft, saveLogic, notice, error }) {
     const [section, setSection] = React.useState('graph')
@@ -203,6 +203,7 @@ export function createLogicPage(React) {
         t(graph ? '暂无事件节点' : saves ? '暂无局内存档模板' : signals ? '暂无信号定义' : data ? '暂无结构体' : '还没有变量定义。'))
       if (signals) return e(SignalForm, { draft, index, uses, setDraft })
       if (data) return e(SchemaForm, { key: `${key}:${index}`, schema: current, save: saveSchema, vars, uses,
+        notification: !saveSchema && center?.notificationTemplates.some(item => item.struct === current.name),
         onRename: name => {
           if (name === current.name) return true
           const renamed = renameSchema(vars, catalog, index, name)

@@ -25,6 +25,10 @@ function fixture(t) {
   const assertTop = (name) => {
     assert.equal(paintList(session).at(-1).name, name + 'Image')
     assert.equal(hitPlayControl(session, 100, 100).name, name + 'Hit')
+    const { probe } = playSnapshot(session, { probe: { x: 100, y: 100 } })
+    assert.equal(probe.target.targetName, name + 'Hit')
+    assert.equal(probe.stack.filter(row => row.reason === 'covered').length, 2)
+    assert.equal(probe.stack.find(row => row.name === name + 'Image').reason, 'pass')
     assert.equal(flattenScenePaint(playSnapshot(session, { view: true }).scene).at(-1).name, name + 'Image')
   }
   return { runtime, root, session, ...controls, assertTop }

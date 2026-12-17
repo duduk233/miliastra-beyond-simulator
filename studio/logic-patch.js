@@ -24,7 +24,7 @@ export const logicChangesSchema = section({
     mirrors: rows('旧格式每人一份 {credential,key,rows:{"2":[{Gold:88}]}}，rows 按条目序号存结构体列表'),
     templates: rows('镜像模板 {id,name,entries:[{index,struct,maxRows,name?}],mirrors:[{credential,key,rows}]}，id 正整数，各模板独立拥有 entries 和 mirrors；不能与顶层 entries/mirrors 同时提交'),
     activeTemplateId: { type: 'integer', minimum: 0, maximum: 2147483647, description: '启用的镜像模板 id，0 停用；省略时保留当前值，从旧格式转入时默认 1 或首个模板' },
-    notificationTemplates: rows('通知模板 {id,name,struct}，正整数配置 ID，引用不含实体、字典或嵌套结构体的基础结构体'),
+    notificationTemplates: rows('最多 50 个玩家通知模板 {id,name,struct,maxLength,limitEnabled?}，正整数配置 ID，引用已有基础结构体，limitEnabled=false 关闭队列限制，maxLength 为每位收件人的队列上限（省略按旧档规则处理）'),
     notifications: rows('预置待收通知 {from,to,configId,content}，收发双方使用玩家凭证，content 为模板结构体'),
   }),
   signalSchemas: rows(`信号定义 {name,params:[{name,type}]}，按 Lua 参数顺序。类型：${SIGNAL_TYPES.join(',')}`),
