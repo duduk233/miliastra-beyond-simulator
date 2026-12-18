@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
-import { Container, Matrix, Text } from 'pixi.js'
+import { Text } from 'pixi.js'
+import { pixiScene } from './fixtures/pixi-scene.mjs'
 import { createRuntime } from '../../client/lua-runtime/src/index.js'
 import { createStudio } from '../index.js'
 import { paintList, playSnapshot } from '../play/session.js'
@@ -45,12 +46,8 @@ test('two textbox lines fit at 13px including the reported block occupancy, pres
 })
 
 test('Lua autosize/minimum/size-only changes refresh both scene and Pixi visuals', async t => {
-  const { PixiPlayRenderer } = await import('../play/pixi-renderer.js')
   const { runtime, label, session } = fixture(t)
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  Object.assign(renderer, { ready: Promise.resolve(), nodes: new Map(), scratch: new Matrix(), canvasWidth: 240, canvasHeight: 160,
-    app: { stage: new Container(), render() {}, renderer: { resize() {} } } })
-  t.after(() => renderer.clearNodes())
+  const renderer = pixiScene(t)
   let scene = playSnapshot(session, { view: true }).scene
   await renderer.applyScene(scene, 240, 160)
   const text = () => renderer.nodes.get(label.Id).__visual.children.find(n => n instanceof Text)

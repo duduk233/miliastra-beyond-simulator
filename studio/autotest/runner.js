@@ -2,11 +2,6 @@ import { toJson } from '../json.js'
 import { DEFAULT_DT, normalizeCase } from './format.js'
 import { evaluateAssert } from './assert.js'
 
-function nextTick(time, dt) {
-  const step = dt > 0 ? dt : DEFAULT_DT
-  return Math.round((time + step) * 1e9) / 1e9
-}
-
 function applyEvent(play, event) {
   const payload = event.payload || {}
   if (event.kind === 'pointer') play.pointer(payload.type, payload.x, payload.y, payload)
@@ -43,6 +38,7 @@ export function replayCase(play, rawCase) {
   let eventIndex = 0
   const results = []
   let time = 0
+  let tick = 0
   const needsTree = asserts.some((row) => row.kind === 'control' || row.kind === 'tree' || row.kind === 'lua')
   let snap = play.snapshot({ inspect: needsTree })
 
@@ -81,7 +77,8 @@ export function replayCase(play, rawCase) {
 
   while (time + 1e-9 < end) {
     play.step(dt)
-    time = nextTick(time, dt)
+    // Rounding every tick used to shift a t=1 event to frame 31 at 30 Hz.
+    time = ++tick * dt
     snap = play.snapshot({ inspect: needsTree })
     applyDueEvents()
     const failed = runDueAsserts()

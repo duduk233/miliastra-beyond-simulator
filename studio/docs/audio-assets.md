@@ -85,7 +85,7 @@ https://oss.070077.xyz/audio/50888.mp3
 - 每个 Runtime 最多保留 128 个活跃实例、最近 128 条播放记录；浏览器最多 64 个声音，超过上限回收最早项。
 - 参数严格要求整数数值；整值浮点可用，字符串/小数拒绝。
 - Runtime 单独使用时需注入 `audioDuration(id)`，Studio 统一注入目录查询函数。Runtime 不访问网络或存储素材。
-- 上述Lua API不提供循环、音量控制、空间音效或按钮`clickAudioId`自动播放；界面动效的独立声音策略见[动效播放](ui-vfx-playback.md#时钟与声音策略)。
+- 试玩中预设按钮收到有效 `CursorClick` 时以当前正值 `clickAudioId` 播放一次，0 不播放。触发时点及与 Lua 音效共用实例编号为模拟策略。上述 Lua API 不提供循环、音量控制或空间音效；界面动效见[动效播放](ui-vfx-playback.md#时钟与声音策略)。
 
 ## 验证
 

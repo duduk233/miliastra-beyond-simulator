@@ -13,6 +13,7 @@ export { t, getLocale, getLanguagePreference, setLanguagePreference, subscribeLo
 import { DEFAULT_FONT } from '../fonts.js'
 import { paintRichTextCanvas } from './rich-text-paint.js'
 import { textAnchor } from './text-alignment.js'
+import { BUTTON_RADIUS, outlineWidth, PAINT_KINDS } from '../ui/visual-rules.js'
 import { keyHintSize, paintKeyHintCanvas } from './key-hint-paint.js'
 import { BrowserUIVfxPlayer } from './ui-vfx-player.js'
 // Pixi's default uniform sync uses Function().  Local Web intentionally has a
@@ -23,7 +24,6 @@ import 'pixi.js/unsafe-eval'
 // one-way projection of its compact paint list / hierarchical scene into a
 // WebGL tree. Planar transforms stay on the parent Container. Tilted faces
 // have already been composed in 3D; the tree still owns z-order and clipping.
-const PAINT_KINDS = new Set(['image', 'textbox', 'textwindow', 'button', 'grid', 'keyhint'])
 const IDENTITY = identityMatrix()
 
 function depthPath(width, height, plane) {
@@ -81,7 +81,7 @@ function textVisual(item, width, height, family) {
     fontFamily: family || DEFAULT_FONT,
     fontSize: font,
     fill: argb(item.fontColor, 0xffffffff),
-    stroke: item.enableOutline ? { ...argb(item.outlineColor, 0xff000000), width: Math.max(2, font * 0.12), join: 'round' } : undefined,
+    stroke: item.enableOutline ? { ...argb(item.outlineColor, 0xff000000), width: outlineWidth(font), join: 'round' } : undefined,
     wordWrap: !scroll && !layout,
     wordWrapWidth: Math.max(4, width - 4),
     breakWords: true,
@@ -161,9 +161,9 @@ export function createCircleTexture(size) {
  * the flattened paint list remains for tests and fallbacks.
  */
 export class PixiPlayRenderer {
-  constructor(canvas, { fontReady = null } = {}) {
+  constructor(canvas, { fontReady = null, effects = true } = {}) {
     this.canvas = canvas
-    if (canvas?.parentElement && typeof document !== 'undefined') {
+    if (effects && canvas?.parentElement && typeof document !== 'undefined') {
       this.effectHost = document.createElement('div')
       canvas.parentElement.style.isolation = 'isolate'
       canvas.parentElement.append(this.effectHost)
@@ -430,9 +430,9 @@ export class PixiPlayRenderer {
     } else if (item.kind === 'button') {
       const graphic = new Graphics()
       // Simulator placeholder, not an exported native button skin.
-      graphic.roundRect(-width / 2, -height / 2, width, height, 6).fill({ color: 0x202020, alpha: 1 })
-      graphic.roundRect(-width / 2, -height / 2, width, height, 6).stroke({ color: 0x555555, alpha: 0.8, width: 1 })
-      if (item.pressed) graphic.roundRect(-width / 2, -height / 2, width, height, 6).fill({ color: 0x000000, alpha: 0.28 })
+      graphic.roundRect(-width / 2, -height / 2, width, height, BUTTON_RADIUS).fill({ color: 0x202020, alpha: 1 })
+      graphic.roundRect(-width / 2, -height / 2, width, height, BUTTON_RADIUS).stroke({ color: 0x555555, alpha: 0.8, width: 1 })
+      if (item.pressed) graphic.roundRect(-width / 2, -height / 2, width, height, BUTTON_RADIUS).fill({ color: 0x000000, alpha: 0.28 })
       visual.addChild(graphic)
     } else if (item.kind === 'image' && item.primitive === 'sprite' && this.imageTexture(item.imageId, item.imageSource).texture) {
       const entry = this.imageTextures.get(imageAssetKey(item.imageId, item.imageSource))

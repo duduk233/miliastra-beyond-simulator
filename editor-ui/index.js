@@ -11,12 +11,15 @@ import { EDITOR_LAYOUT_CSS } from './layout.js'
 import { createControlGuidSyncPanel } from './control-guid-sync.js'
 import { createPlayLauncher } from './play-launcher.js'
 import { createImagePreview, createImageTypeField } from './image-preview.js'
+import { createPlaySurface } from './play-surface.js'
+import { PRIMITIVE_POINTS } from '../studio/assets/primitives.js'
 import { imageFillClip } from '../studio/play/image-fill.js'
 import { createUIVfxComponents } from './ui-vfx-preview.js'
 import { createColorField } from './color-field.js'
 import { controlTransformStyle } from './control-transform.js'
 import { createTextPreview } from './text-preview.js'
 import { textAnchor } from '../studio/play/text-alignment.js'
+import { BUTTON_RADIUS, outlineWidth } from '../studio/ui/visual-rules.js'
 import { createKeyHintPreview } from './key-hint-preview.js'
 import { createMaskedControls } from './mask-preview.js'
 import { GUID_MIN, GUID_MAX, isValidGuid } from '../studio/gia/guid.js'
@@ -45,6 +48,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
     const ControlGuidSyncPanel = createControlGuidSyncPanel(React)
     const usePlayLauncher = createPlayLauncher(React)
     const ImagePreview = createImagePreview(React)
+    const PlaySurface = createPlaySurface(React)
     const { Effects: UIVfxEffects, Picker: UIVfxPicker } = createUIVfxComponents(React)
     const TextPreview = createTextPreview(React)
     const KeyHintPreview = createKeyHintPreview(React)
@@ -142,9 +146,8 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       if (primitive === 'sprite') return { background: 'transparent' }
       if (primitive === 'circle') return { borderRadius: '50%', background: color }
       if (primitive === 'ring') return { borderRadius: '50%', background: color, maskImage: 'radial-gradient(ellipse closest-side,transparent 80%,#000 80%)' }
-      if (primitive === 'triangle') return { background: color, clipPath: 'polygon(50% 0,100% 100%,0 100%)' }
-      if (primitive === 'fourstar') return { background: color, clipPath: 'polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%)' }
-      if (primitive === 'fivestar') return { background: color, clipPath: 'polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 92%,50% 71%,21% 92%,32% 57%,2% 35%,39% 35%)' }
+      const points = PRIMITIVE_POINTS[primitive]
+      if (points) return { background: color, clipPath: `polygon(${Array.from({ length: points.length / 2 }, (_, i) => `${(points[2*i]+.5)*100}% ${(points[2*i+1]+.5)*100}%`).join(',')})` }
       if (primitive === 'missing') return { background: '#4822285c', border: '1px dashed #ff7481' }
       return { background: color }
     }
@@ -397,15 +400,26 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         style.background = argb(item.bgColor, 0x00ffffff)
         style.justifyContent = anchor.x === 1 ? 'flex-end' : anchor.x === 0.5 ? 'center' : 'flex-start'
         style.alignItems = anchor.y === 1 ? 'flex-end' : anchor.y === 0.5 ? 'center' : 'flex-start'
-        style.textShadow = item.enableOutline === false ? 'none' : `0 0 2px ${argb(item.outlineColor, 0xff000000)}`
+        if (item.enableOutline && !item.textLayout?.richLines) {
+          style.WebkitTextStroke = `${outlineWidth(item.textLayout?.fontSize ?? item.fontSize ?? 12) * zoom}px ${argb(item.outlineColor, 0xff000000)}`
+          style.paintOrder = 'stroke fill'
+        }
       }
       else if (kind === 'container') style.background = 'transparent'
+      else if (kind === 'button') style.borderRadius = `${BUTTON_RADIUS * zoom}px`
       else if (kind === 'keyhint') { style.background = 'transparent'; style.border = 'none' }
       const content = kind === 'keyhint' ? e(KeyHintPreview, { item, zoom }) : kind === 'image' && item.primitive === 'sprite' ? e(ImagePreview, { key: imageAssetKey(item.imageId, item.imageSource), item }) : textKind ? e(TextPreview, { item, zoom, fontFamily }) : kind === 'image' && item.primitive === 'missing' ? e('span', { className: 'qxsim-box-label' }, t`缺少图片 ${item.imageId || ''}`) : kind !== 'container' && kind !== 'image' ? e('span', { className: 'qxsim-box-label' }, item.name || t(KIND_META[kind]?.[1]) || kind) : null
       return e('div', { key: item.id, 'data-control-id': item.id, className: `qxsim-box ${kind}${item.instantiated ? ' dynamic' : ''}${item.pressed ? ' pressed' : ''}`, style }, filledPrimitive
         ? e('div', { style: { position: 'absolute', inset: 0, ...shape(item.primitive, argb(item.imageColor, 0xffffffff)) } }, content) : content)
     }
 
+    // Percentage-sized children need the full canvas aspect ratio inside the frame.
+    const stageFrame = { border: 0, boxShadow: 'inset 0 0 0 1px #40b8cf' }
+    function artwork(boxes, snap, canvasWidth, canvasHeight, zoom, fontFamily) {
+      return e(PlaySurface, { boxes, canvasWidth, canvasHeight, fontFamily,
+        fallback: () => e(MaskedControls, { boxes, canvasWidth, canvasHeight,
+          renderControl: item => renderControl(item, snap, canvasWidth, canvasHeight, zoom, fontFamily) }) })
+    }
     function ExportPreview({ snapshot, fontFamily }) {
       const ref = React.useRef(null)
       const [size, setSize] = React.useState({ width: 560, height: 300 })
@@ -418,8 +432,8 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       const width = Math.max(1, Math.min(size.width, size.height * cw / ch))
       const boxes = snapshot.boxes.filter(box => box.kind !== 'server-container' && box.visible && box.visibleInHierarchy !== false)
       return e('div', { ref, className: 'qxsim-export-canvas' },
-        e('div', { className: 'qxsim-stage', 'data-export-preview-id': snapshot.selectedId, style: { width: `${width}px`, aspectRatio: `${cw}/${ch}` } },
-          e(MaskedControls, { boxes, canvasWidth: cw, canvasHeight: ch, renderControl: item => renderControl(item, snapshot, cw, ch, width / cw, fontFamily) })))
+        e('div', { className: 'qxsim-stage', 'data-export-preview-id': snapshot.selectedId, style: { ...stageFrame, width: `${width}px`, aspectRatio: `${cw}/${ch}` } },
+          artwork(boxes, snapshot, cw, ch, width / cw, fontFamily)))
     }
 
     function SimulatorView({ sessionId }) {
@@ -920,15 +934,16 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       const canInspectorScript = !readOnly && Boolean(snap.inspector && snap.inspector.kind !== 'server-container')
       const canEditControlGuid = !readOnly && Boolean(snap.inspector && (snap.inspector.kind !== 'server-container' || snap.asset?.type === 'server-control-template'))
       const { excluded: canvasHiddenIds, boxes: renderBoxes } = visible
-      const selectionBox = renderBoxes.find(box => box.id === snap.selectedId)
+      const selectionBox = snap.boxes.find(box => box.id === snap.selectedId && box.kind !== 'server-container' && !canvasHiddenIds.has(box.id))
       function renderStage(boxes, scale, handlers, label) {
         const ghost = handlers && comparison.mode && comparison.ghost
         return e(React.Fragment, null,
           label && e('div', { className: 'qxsim-stage-label' }, e('b', null, clientTemplates ? t('Lua 模板预览') : t('界面控件组')),
-            e('span', { className: 'qxsim-platform-tag' }, snap.canvas.platform), e('span', null, t`${activeRatio} / ${canvasWidth}×${canvasHeight} / 左下原点`)),
-          e('div', { className: 'qxsim-stage', style: { width: '100%', aspectRatio: `${canvasWidth} / ${canvasHeight}` }, ...handlers },
+            e('span', { className: 'qxsim-platform-tag' }, snap.canvas.platform), e('span', null, t`${activeRatio} / ${canvasWidth}×${canvasHeight} / 左下原点`),
+            selectionBox?.visibleInHierarchy === false && e('span', null, t('初始状态隐藏，仅显示选框'))),
+          e('div', { className: 'qxsim-stage', style: { ...stageFrame, width: '100%', aspectRatio: `${canvasWidth} / ${canvasHeight}` }, ...handlers },
             e(UIVfxEffects, { key: `${sessionId}:${snap.asset?.type}:${snap.asset?.currentTemplateId}`, boxes, canvasWidth, canvasHeight }),
-            e(MaskedControls, { boxes, canvasWidth, canvasHeight, renderControl: item => renderControl(item, snap, canvasWidth, canvasHeight, scale, fontFamily) }),
+            artwork(boxes, snap, canvasWidth, canvasHeight, scale, fontFamily),
             handlers && selectionBox && renderControl(selectionBox, snap, canvasWidth, canvasHeight, scale, fontFamily, true),
             ghost && selectionBox && e('div', { className: 'qxsim-ab-ghost', style: controlTransformStyle({ ...ghost, centerX: ghost.posX, centerY: ghost.posY }, canvasWidth, canvasHeight) })))
       }

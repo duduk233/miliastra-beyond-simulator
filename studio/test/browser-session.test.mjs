@@ -328,7 +328,7 @@ test('shared play loop polls compact scene views and sends light input', async (
   assert.equal(PLAY_POLL_INTERVAL_MS, 33)
 })
 
-test('browser key mapping covers the documented 58 keyboard/mouse bindings and only supported letters', () => {
+test('browser key mapping covers the documented keyboard/mouse bindings and only supported letters', () => {
   // Independent expectations transcribed from the official rev223 key table,
   // not imported from the production map. 33–35 are comma, period, slash.
   const craft = [
@@ -358,7 +358,6 @@ test('browser key mapping covers the documented 58 keyboard/mouse bindings and o
     }
   }
   const documented = Object.keys(buildEnumTree().KeyEventType).filter(name => name.startsWith('Keyboard'))
-  assert.equal(actual.size, 116)
   assert.deepEqual([...actual].sort(), documented.sort())
   assert.equal(keyEventName({ code: 'KeyY', key: 'j' }, 'Down'), 'KeyboardCraftspersonKey19Down')
   assert.equal(keyEventName({ code: 'KeyF', key: 'D' }, 'Up'), 'KeyboardMoveRightKeyUp')

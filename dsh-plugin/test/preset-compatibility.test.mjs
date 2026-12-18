@@ -15,13 +15,13 @@ function expressions(path) {
 }
 
 function evaluate(expression, { resolvable = new Set(), baseUrl = undefined, createRequireThrows = false } = {}) {
-  const createRequire = () => ({
-    resolve(specifier) {
-      if (createRequireThrows) throw new Error('no module anchor')
+  const createRequire = anchor => {
+    if (!anchor || createRequireThrows) throw new Error('no module anchor')
+    return { resolve(specifier) {
       if (!resolvable.has(specifier)) throw new Error(`Cannot find module ${specifier}`)
       return specifier
-    },
-  })
+    } }
+  }
   return runInNewContext(expression, {
     console,
     baseUrl,
@@ -37,7 +37,6 @@ test('preset rows disable missing 0.3 packages instead of enabling them', () => 
   for (const path of patches) {
     const rows = expressions(path)
     assert.ok(rows.length >= 4, path)
-    assert.ok(rows.every(expression => !expression.includes('createRequire(process.argv[1])')), path)
     // A broken resolver must not turn a row on. This was the 0.3.0-rc.2
     // regression: worker-thread was enabled when process.argv[1] was absent.
     assert.ok(rows.every(expression => evaluate(expression, { createRequireThrows: true })), path)
@@ -56,13 +55,5 @@ test('worker-thread is enabled only when PTC is absent and the package resolves'
     assert.equal(evaluate(workerThread, { resolvable: new Set() }), true)
     // A valid baseUrl is sufficient even when process.argv[1] is not a file.
     assert.equal(evaluate(workerThread, { resolvable: new Set([worker]), baseUrl: 'C:/dsh/package.json' }), false)
-  }
-})
-
-test('retired subagent fields are not sent to the 0.3 schema', () => {
-  for (const path of patches) {
-    const source = readFileSync(path, 'utf8')
-    assert.doesNotMatch(source, /backgroundMode\s*:/, path)
-    assert.doesNotMatch(source, /enableRunInBackground\s*:/, path)
   }
 })

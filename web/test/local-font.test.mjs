@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { createWebServer } from '../server.js'
+import { createStudio } from '../../studio/index.js'
 import { localFont } from '../../studio/host/local-font.js'
 import { geometryFont } from '../../studio/test/fixtures/geometry-font.mjs'
 import { fontFamily } from '../../studio/fonts.js'
@@ -69,6 +70,7 @@ test('Web local font authentication, privacy, export boundary and real browser r
     skip: !process.env.QXQY_BROWSER, timeout: 90_000,
   }, async () => {
     browser = await startTestBrowser(directory)
+    await browser.disableEditorWebGL()
     const { evaluate, wait } = browser
     await browser.navigate(app.url + '/editor')
     await wait(`document.querySelector('.qxsim-box.textbox')?.style.fontFamily.includes('QxqyLocal_')`)
@@ -150,8 +152,9 @@ test('Web local font authentication, privacy, export boundary and real browser r
     let host, exited
     const stopHost = async () => { if (host && host.exitCode === null && host.signalCode === null) host.kill(); await exited; host = null }
     t.after(stopHost)
+    await writeFile(join(directory, 'preview.save.json'), JSON.stringify(createStudio().archiveData()))
     for (const scope of ['game', 'all']) {
-      host = spawn(process.execPath, [fileURLToPath(new URL('../server.js', import.meta.url)), '--workspace', directory, '--port', '0'],
+      host = spawn(process.execPath, [fileURLToPath(new URL('../server.js', import.meta.url)), '--workspace', directory, '--port', '0', '--file', 'preview.save.json'],
         { env: process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
       exited = once(host, 'exit')
       const url = await new Promise((resolve, reject) => {
@@ -193,10 +196,14 @@ test('Web local font authentication, privacy, export boundary and real browser r
       })()`)
       assert.ok((await evaluate('window.scopeGameFont')).includes(family), 'both scopes retain the Pixi game font')
       await browser.navigate(url)
-      await wait(`document.getElementById('connection')?.classList.contains('online')`)
+      await wait(`!!document.querySelector('.qxsim-play:enabled')`)
       await evaluate(`import('/play-renderer.js').then(m=>m.loadBrowserFont())`)
-      await chrome('.topbar')
-      await chrome('#runtime-logs')
+      await chrome('.qxsim-toolbar')
+      await evaluate(`document.querySelector('.qxsim-play').click()`)
+      await wait(`!!document.querySelector('iframe')?.contentDocument?.querySelector('#log')`)
+      await wait(`document.querySelector('iframe').contentDocument.querySelector('#state')?.textContent.includes('试玩运行中')`)
+      assert.equal(await evaluate(`(() => { const frame = document.querySelector('iframe').contentWindow
+        return frame.getComputedStyle(frame.document.querySelector('#log')).fontFamily.includes(${JSON.stringify(family)}) })()`), scope === 'all')
       await browser.navigate('about:blank')
       await stopHost()
     }

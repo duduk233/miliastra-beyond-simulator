@@ -103,6 +103,7 @@ test('English defaults, language persistence, contacts and update retry preserve
       current=await api('patch',{op:{op:'set',id:'n2',key,value,expectedRevision:current.version}});
     }
   })()`)
+  await browser.disableEditorWebGL()
   await browser.navigate(app.url + '/editor')
   await wait("document.querySelector('.qxsim-box.textbox span')?.textContent.split(String.fromCharCode(10)).join('') === " + JSON.stringify(userText))
   const sessionId = await evaluate("sessionStorage.getItem('qxqy-editor-session')")
@@ -122,5 +123,5 @@ test('English defaults, language persistence, contacts and update retry preserve
   assert.equal(await evaluate("document.getElementById('playerViewSel').selectedOptions[0].textContent"), 'Player 16')
   await browser.navigate(app.url)
   await wait("document.documentElement.lang === 'en'")
-  assert.ok(await evaluate("document.body.textContent.includes('Live Preview')"))
+  await wait("document.querySelector('.qxsim-toolbar')?.textContent.includes('Read-only Preview')")
 })

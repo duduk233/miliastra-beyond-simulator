@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { Container, Matrix, Text } from 'pixi.js'
 import { PixiPlayRenderer } from '../play/pixi-renderer.js'
+import { pixiScene } from './fixtures/pixi-scene.mjs'
 import { renderEditorPng, renderPaintPng } from '../host-png.js'
 
 function harness(t) {
@@ -122,10 +123,7 @@ test('HUD text, style and scroll-offset updates reuse owned visuals; geometry ch
 })
 
 test('incremental clipping follows parent resize and reparenting without scanning unrelated artwork', async t => {
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  Object.assign(renderer, { ready: Promise.resolve(), nodes: new Map(), scratch: new Matrix(), canvasWidth: 240, canvasHeight: 160,
-    app: { stage: new Container(), render() {}, renderer: { resize() {} } } })
-  t.after(() => renderer.clearNodes())
+  const renderer = pixiScene(t)
   const node = (id, extra = {}) => ({ id, kind: 'container', sourceWidth: 80, sourceHeight: 60,
     matrix: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }, ...extra })
   const parent = node('parent'), other = node('other', { sourceWidth: 40 })

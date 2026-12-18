@@ -1,26 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createWebServer } from '../server.js'
 import { createStudio } from '../../studio/index.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 
 test('mirror center builds fixtures, queries the draft and simulates receipts on a private copy', { skip: !process.env.QXQY_BROWSER, timeout: 60000 }, async t => {
-  const workspace = mkdtempSync(join(tmpdir(), 'qxqy-center-'))
   const studio = createStudio({ serverLogic: { variables: {
     structs: [{ name: 'Mail', fields: [{ name: 'Text', type: 'String' }] }],
   } } })
-  writeFileSync(join(workspace, 'test.save.json'), JSON.stringify(studio.archiveData()))
-  const app = await createWebServer({ workspace, port: 0, initialPath: 'test.save.json' })
-  let browser
-  t.after(async () => {
-    await browser?.close()
-    await app.close()
-    rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
-  browser = await startTestBrowser(workspace)
+  const { app, browser } = await browserFixture(t, { studio, file: 'test.save.json' })
   const { evaluate, wait } = browser
   const click = text => evaluate(`(() => {
     const button = [...document.querySelectorAll('button')].find(el => el.textContent.trim() === ${JSON.stringify(text)})
@@ -88,6 +75,10 @@ test('mirror center builds fixtures, queries the draft and simulates receipts on
   await click('玩家通知')
   await click('通知模板')
   await click('添加玩家通知模板')
+  await fill('通知队列最大长度', '51')
+  assert.equal(await evaluate(`document.querySelector('[aria-label="通知队列最大长度"]').value`), '50')
+  await fill('通知队列最大长度', '0')
+  assert.equal(await evaluate(`document.querySelector('[aria-label="通知队列最大长度"]').value`), '1')
   await fill('通知队列最大长度', '3')
   await evaluate(`document.querySelector('[aria-label="撤销"]').click()`)
   assert.equal(await evaluate(`document.querySelector('[aria-label="通知队列最大长度"]').value`), '1')
@@ -141,6 +132,25 @@ test('mirror center builds fixtures, queries the draft and simulates receipts on
   await fill('结果字段', 'mirrors')
   await fill('读取范围', 'player')
   await fill('读取内容', 'row')
+  await click('＋ 实体创建时')
+  await fill('变量名', 'Owner')
+  await fill('变量值来源', 'credential')
+  await click('＋ 实体创建时')
+  await fill('规则 4 动作 1 类型', 'requestPlayerNicknames')
+  await fill('回调事件名', 'Names')
+  await fill('添加异步回调', 'playerNicknamesReceived')
+  await fill('回调事件名', 'Names')
+  await fill('变量名', 'NamesOK')
+  await fill('变量值来源', 'result')
+  await fill('结果字段', 'success')
+  await click('＋ 实体创建时')
+  await fill('规则 6 动作 1 类型', 'requestNotifications')
+  await fill('回调事件名', 'Inbox')
+  await fill('添加异步回调', 'notificationsReceived')
+  assert.ok(await evaluate(`document.querySelector('[aria-label="通知内容结构体"]').value`))
+  await fill('变量名', 'InboxName')
+  await fill('变量值来源', 'result')
+  await fill('结果字段', 'eventName')
   await click('保存服务端逻辑')
   await wait(`document.querySelector('.qxsim-logic-title button').disabled || !!document.querySelector('.qxsim-logic-error')`)
   assert.equal(await evaluate(`document.querySelector('.qxsim-logic-error')?.textContent || ''`), '')
@@ -151,4 +161,8 @@ test('mirror center builds fixtures, queries the draft and simulates receipts on
   }).then(response => response.json())
   assert.ok(start.ok, start.error)
   assert.equal(start.value.server.vars.Player1.ReadGold?.value, 88)
+  assert.equal(start.value.server.vars.Player1.Owner.type, 'PlayerCredential')
+  assert.equal(start.value.server.vars.Player1.Owner.value, 'TEST-A')
+  assert.equal(start.value.server.vars.Player1.NamesOK.value, true)
+  assert.equal(start.value.server.vars.Player1.InboxName.value, 'Inbox')
 })

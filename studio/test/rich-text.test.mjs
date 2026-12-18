@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
-import { Container, DOMAdapter, Matrix } from 'pixi.js'
 import { createRuntime } from '../../client/lua-runtime/src/index.js'
 import { createStudio } from '../index.js'
 import { parseRichText } from '../play/rich-text.js'
@@ -10,7 +9,7 @@ import { drawRichText, paintRichTextCanvas } from '../play/rich-text-paint.js'
 import { localFontStack } from '../host/local-font.js'
 import { paintList, playSnapshot } from '../play/session.js'
 import { renderScenePng, renderPaintPng } from '../host-png.js'
-import { PixiPlayRenderer } from '../play/pixi-renderer.js'
+import { pixiScene } from './fixtures/pixi-scene.mjs'
 import { layoutTree } from '../ui/inspector.js'
 import { importGia, exportGia } from '../gia/codec.js'
 import { walk } from '../ui/authoring.js'
@@ -59,7 +58,9 @@ test('tag-free wrapping, absolute sizes and mixed-height autosizing use measured
   assert.deepEqual(color.lines, plain.lines, 'markup length must not influence wrapping')
   const explicit = textLayout({ ...base, text: '<size=12>ABABAB</size>' }, 40, 100)
   assert.deepEqual(explicit.lines, textLayout({ ...base, fontSize: 12, text: 'ABABAB' }, 40, 100).lines)
-  assert.ok(explicit.richLines.every(line => line.runs.every(run => run.fontSize === 12)))
+  const runs = explicit.richLines.flatMap(line => line.runs)
+  assert.equal(runs.map(run => run.text).join(''), 'ABABAB')
+  assert.ok(runs.every(run => run.fontSize === 12))
   const styled = textLayout({ ...base, text: '<b><i>AB</i></b>' }, 100, 100)
   const ctx = createCanvas(1, 1).getContext('2d')
   ctx.font = `italic bold 20px ${localFontStack()}`
@@ -69,13 +70,22 @@ test('tag-free wrapping, absolute sizes and mixed-height autosizing use measured
   assert.equal(auto.fontSize, 13, 'two colored lines obey the existing independent 38.45px fit boundary')
   const mixed = textLayout({ ...base, text: '<size=30>A</size>\nB', fontSize: 40,
     minimumFontSize: 10, adaptiveFontSize: true }, 160, 60)
-  assert.equal(mixed.fontSize, 10)
-  assert.deepEqual(mixed.richLines.map(line => line.height), [36, 12])
-  assert.equal(mixed.requiredHeight, 59.5)
+  assert.equal(mixed.fontSize, 13)
+  assert.deepEqual(mixed.richLines.map(line => line.height), [36, 15.6])
+  assert.equal(mixed.requiredHeight, 58.85)
   const empty = textLayout({ ...base, text: '<b></b>', adaptiveFontSize: true }, 0, 0)
   assert.equal(empty.requiredHeight, 0)
   assert.equal(empty.fontSize, 20)
   assert.equal(textLayout(base, 80, 100), plain, 'unchanged text keeps its per-control cache')
+})
+
+test('TEXT76: base 22 and inline 40 retain the device-visible prefix at each height', () => {
+  const heights = [48,52,56,60,64,72,80,84,88,92]
+  for (const [text,expected] of [['ABC\nDEF','1111222222'],['A<size=40>B</size>C\nDEF','0001111222'],
+    ['ABC\nD<size=40>E</size>F','1111111222'],['<size=40>ABC</size>','0001111111']]) {
+    const box = {kind:'textbox',fontSize:22,adaptiveFontSize:false,text}
+    assert.equal(heights.map(h=>textLayout(box,212,h).visibleLineCount).join(''),expected,text)
+  }
 })
 
 function fixture(t, kind = 'textbox') {
@@ -168,12 +178,7 @@ test('JSON/GIA preserve markup while editor layout exposes styled lines', () => 
 })
 
 test('Pixi rich text reuses its canvas/texture, switches plain/rich and releases owned resources', async t => {
-  const previous = DOMAdapter.get()
-  DOMAdapter.set({ ...previous, createCanvas })
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  Object.assign(renderer, { ready: Promise.resolve(), nodes: new Map(), scratch: new Matrix(), canvasWidth: 240, canvasHeight: 160,
-    app: { stage: new Container(), render() {}, renderer: { resize() {}, resolution: 1 } } })
-  t.after(() => { renderer.clearNodes(); DOMAdapter.set(previous) })
+  const renderer = pixiScene(t, { createCanvas, resolution: 1 })
   const { label, session } = fixture(t)
   let scene = playSnapshot(session, { view: true }).scene
   await renderer.applyScene(scene, 240, 160)

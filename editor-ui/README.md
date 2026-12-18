@@ -26,6 +26,7 @@
   - [语言、联系作者与更新](../studio/docs/interface.md)：`footer.js`、`studio/i18n.js`。
   - [本地字体](../studio/docs/local-fonts.md)：`font-settings.js`，独立于项目revision。
 - **画布**（能力契约由[Studio](../studio/README.md#专题树)维护）
+  - `play-surface.js` 将初始可见控件交给试玩的 `PixiPlayRenderer`，主画布、构图对照与导出预览共用。编辑时不执行 Lua。选框和动效独立绘制。渲染器初始化失败或上下文丢失时切换到 DOM 兼容预览。
   - [按键提示](../studio/docs/control-support.md#按键提示图标)：`key-hint-preview.js`，共用键帽/手柄图标绘制与设备预览选择。
   - [图片素材](../studio/docs/image-assets.md)：`image-preview.js`，使用`imageSource + imageId`身份、同源`/qxqy-assets/`及`image-refresh`。
   - [动效](../studio/docs/ui-vfx-playback.md)：`ui-vfx-preview.js`，搜索、静音预览、重播/重试与停止。

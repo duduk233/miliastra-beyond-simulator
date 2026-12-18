@@ -1,16 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createWebServer } from '../server.js'
 import { createStudio } from '../../studio/index.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 
 test('preview and shared play pages deliver keys, honor toggles and release pointer transactions on focus/view changes', {
   skip: !process.env.QXQY_BROWSER, timeout: 90_000,
 }, async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'qxqy-key-input-'))
   const studio = createStudio()
   const bindings = [
     ['0', 'Digit0', 'CraftspersonKey10'], ['j', 'KeyY', 'CraftspersonKey19'],
@@ -34,14 +29,7 @@ function OnStart()
     button:AddCursorEventListener(Enum.CursorEventType['Cursor' .. phase], function() print('cursor-' .. phase) end)
   end
 end` })
-  writeFileSync(join(directory, 'keys.save.json'), JSON.stringify(studio.archiveData()))
-  const app = await createWebServer({ workspace: directory, initialPath: 'keys.save.json', port: 0 })
-  let browser
-  t.after(async () => {
-    await browser?.close(); await app.close()
-    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
-  browser = await startTestBrowser(directory)
+  const { app, browser } = await browserFixture(t, { studio, file: 'keys.save.json' })
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }, browser.sessionId)
   for (const editor of [false, true]) {
     const endpoint = editor ? '/editor/api/play' : '/api/play'

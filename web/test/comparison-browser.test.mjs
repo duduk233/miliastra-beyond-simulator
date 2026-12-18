@@ -1,27 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { createStudio } from '../../studio/index.js'
-import { createWebServer } from '../server.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 
 test('comparison pins A, edits B, restores one axis or the layout and resets on archive load', { skip: !process.env.QXQY_BROWSER, timeout: 60_000 }, async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'qxqy-compare-'))
   const studio = createStudio()
   const { selectedId, boxes, canvas } = studio.get()
   const before = boxes.find(box => box.id === selectedId)
   studio.patch({ op: 'set', id: selectedId, key: 'posX', value: 250 })
-  writeFileSync(join(directory, 'another.json'), JSON.stringify(studio.archiveData()))
-  const app = await createWebServer({ workspace: directory, port: 0 })
-  let browser
-  t.after(async () => {
-    await browser?.close()
-    await app.close()
-    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
-  browser = await startTestBrowser(directory, ['--window-size=1366,900'])
+  const { app, browser } = await browserFixture(t, { studio, file: 'another.json', open: false, args: ['--window-size=1366,900'] })
   const { evaluate, wait } = browser
   const click = selector => evaluate(`document.querySelector('${selector}').click()`)
   const axis = key => `Number(document.querySelector('.qxsim-axis.${key}').closest('label').querySelector('input').value)`
@@ -41,6 +28,9 @@ test('comparison pins A, edits B, restores one axis or the layout and resets on 
   assert(movedY < before.posY)
   await click('[aria-label="分割对照"]')
   await wait(`!!document.querySelector('.qxsim-splitter')`)
+  await wait(`document.querySelectorAll('.qxsim-duo .qxsim-play-surface[data-ready]').length === 2`)
+  await evaluate(`document.querySelectorAll('.qxsim-duo canvas.qxsim-play-surface').forEach(c => c.dispatchEvent(new Event('webglcontextlost')))`)
+  await wait(`document.querySelectorAll('.qxsim-duo .qxsim-compat').length === 2`)
   const positions = await evaluate(`[...document.querySelectorAll('.qxsim-duo [data-control-id="${selectedId}"]')].map(el => parseFloat(el.style.left))`)
   assert.equal(positions[0], before.left / canvas.width * 100)
   assert(positions[1] > positions[0])

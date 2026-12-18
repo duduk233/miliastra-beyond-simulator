@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
-import { Container, Matrix, Text } from 'pixi.js'
+import { Container, Text } from 'pixi.js'
+import { pixiScene } from './fixtures/pixi-scene.mjs'
 import { createRuntime } from '../../client/lua-runtime/src/index.js'
-import { injectPlayPointer, paintList, playSnapshot, hitPlayControl, playAdapter } from '../play/session.js'
+import { injectPlayClick, injectPlayPointer, paintList, playSnapshot, hitPlayControl, playAdapter } from '../play/session.js'
 import { renderScenePng, renderPaintPng } from '../host-png.js'
 import { PixiPlayRenderer } from '../play/pixi-renderer.js'
 import { replayCase } from '../autotest/runner.js'
@@ -107,12 +108,87 @@ test('PNG and Pixi text use identical wrapping/offset and draw the scrollbar', a
 function gridFixture(t, extra = {}) {
   const f = fixture(t, { kind: 'grid', itemPrefabIndex: 123, cellSizeX: 70, cellSizeY: 30, spacingX: 0, spacingY: 0,
     padding1X: 0, padding1Y: 0, padding2X: 0, padding2Y: 0, ...extra })
-  f.runtime.registerTemplate(123, { kind: 'button', name: 'item', active: true, children: [
+  f.runtime.registerTemplate(123, { kind: 'button', name: 'item', active: true, sizeDeltaX:70, sizeDeltaY:30, children: [
     { kind: 'image', active: true, sizeDeltaX: 70, sizeDeltaY: 30, imageId: 100001, imageColor: 0xffff0000 },
   ] })
   f.control.RefreshItems(10, (item, index) => { item.name = `item-${index}` })
   return f
 }
+
+const verticalGrid = {
+  cellSizeX: 103, cellSizeY: 127, spacingX: 13, spacingY: 13,
+  padding1X: 20, padding1Y: 20, padding2X: 20, padding2Y: 20,
+}
+
+test('GRID73: vertical grid binds ahead, reuses handles on jumps and releases them on clear', t => {
+  const { runtime, control } = gridFixture(t, verticalGrid)
+  control.SetSizeDelta(230,126)
+  runtime.mountScript({ path:'grid73', control, source:`
+    function OnStart()
+      local g, seen, rows, reused = script.object, {}, {}, 0
+      local function bind(c,i)
+        assert(g:GetItemIndex(c)==i)
+        if seen[c] then reused=reused+1 end
+        seen[c]=true;rows[#rows+1]=i
+      end
+      g:RefreshItems(40,bind)
+      print(tostring(g:GetContentLength()),tostring(g.scrollProgress),table.concat(rows,','))
+      rows={};g:ScrollToItemAt(8,Enum.ScrollAlignType.Top)
+      print(string.format('%.3f',g.scrollProgress),table.concat(rows,','),reused)
+      rows={};g.scrollProgress=1
+      print(table.concat(rows,','),reused)
+      g:RefreshItems(0,bind)
+      for c in pairs(seen) do assert(not c.alive) end
+      print('cleared',g.itemCount)
+    end` })
+  assert.deepEqual(runtime.logs.map(row=>row.text), [
+    '5627.0\t1.0\t0,1,2', '0.789\t8,9,10\t3', '0,1,2\t6', 'cleared\t0',
+  ])
+})
+
+test('GRID86: progress reads zero until the list exceeds the viewport', t => {
+  const { control: g } = gridFixture(t, verticalGrid)
+  g.SetSizeDelta(230,350)
+  for (const [count,length] of [27,167,307,447].entries()) {
+    g.RefreshItems(count,()=>{})
+    assert.equal(g.GetContentLength(),length)
+    const values=[g.scrollProgress]
+    for (const p of [0,0.5]) { g.scrollProgress=p; values.push(g.scrollProgress) }
+    g.ScrollToItemAt(0,'Center')
+    assert.ok(Math.abs(g.scrollProgress)<0.000002)
+    g.scrollProgress=1
+    values.push(g.scrollProgress)
+    assert.deepEqual(values,count<3 ? [0,0,0,0] : [1,0,0.5,1])
+  }
+})
+
+test('GRID74: viewport-dependent pool, adjacent rebind, refresh reset and empty length', t => {
+  const { control: g } = gridFixture(t, verticalGrid)
+  const bound = []
+  const bind = (_, index) => bound.push(index)
+  for (const [w,h,n] of [[230,140,3],[230,280,4],[230,400,5],[400,280,12],[230,126,3]]) {
+    g.SetSizeDelta(w,h)
+    g.RefreshItems(40,bind)
+    assert.deepEqual(bound.splice(0),Array.from({length:n},(_,i)=>i))
+    assert.equal(g.GetContentLength(),w===400 ? 1987 : 5627)
+  }
+  g.scrollProgress=0
+  assert.deepEqual(bound.splice(0),[39,38,37])
+  g.scrollProgress=0.5
+  assert.deepEqual(bound.splice(0),[19,20,21])
+  g.ScrollToItemAt(8,'Top')
+  assert.deepEqual(bound.splice(0),[8,9,10])
+  g.ScrollToItemAt(9,'Top')
+  assert.equal(g.scrollProgress.toFixed(5),'0.76350')
+  assert.deepEqual(bound.splice(0),[11])
+  g.RefreshItems(40,bind)
+  assert.equal(g.scrollProgress,1)
+  assert.deepEqual(bound.splice(0),[0,1,2])
+  g.RefreshItems(1,bind)
+  assert.equal(g.GetContentLength(),167)
+  g.RefreshItems(0,bind)
+  assert.equal(g.GetContentLength(),27)
+})
 
 test('grid refresh uses Lua callback/control/index, zero-based indexes, reuse, size getters and programmatic scrolling', t => {
   const { runtime, control, session } = gridFixture(t)
@@ -121,32 +197,110 @@ test('grid refresh uses Lua callback/control/index, zero-based indexes, reuse, s
 function OnStart()
   local grid = script.object
   local count = 0
-  grid:RefreshItems(10, function(item, index)
+  grid:RefreshItems(14, function(item, index)
     assert(grid:GetItemIndex(item) == index)
     item.name = 'row-' .. index
     count = count + 1
   end)
-  assert(count == 10 and grid.itemCount == 10)
+  assert(count == 10 and grid.itemCount == 14)
   local w, h = grid:GetItemSize()
   assert(w == 70 and h == 30)
   local x, y = grid:GetItemSpacing()
   assert(x == 0 and y == 0)
   local top, bottom, left, right = grid:GetPadding()
   assert(top == 0 and bottom == 0 and left == 0 and right == 0)
-  assert(grid:GetContentLength() == 150)
-  grid:ScrollToItemAt(9, Enum.ScrollAlignType.Bottom)
-  assert(grid.scrollProgress == 1)
+  assert(grid:GetContentLength() == 210)
+  assert(math.type(grid:GetContentLength()) == 'float')
+  grid:ScrollToItemAt(13, Enum.ScrollAlignType.Bottom)
+  assert(grid.scrollProgress == 0 and count == 14)
+  assert(grid:GetChild('row-0') == nil and grid:GetItemIndex(grid:GetChild('row-13')) == 13)
 end` })
   assert.deepEqual(runtime.logs.filter(n => n.level === 'lua-error'), [])
-  assert.equal(control._gridItems[0], firstItem)
-  assert.equal(scrollNode(session).scroll.offset, 70)
-  assert.equal(control._gridItems[8].anchoredPositionY, -65)
+  assert.equal(control.GetItemIndex(firstItem), 10)
+  assert.equal(scrollNode(session).scroll.offset, 130)
+  assert.equal(hitPlayControl(session,75,55),control.GetChild('row-12'))
+  control.scrollProgress = 1
   const old = control._gridItems.slice()
   control.RefreshItems(2, () => {})
   assert.equal(old[2].alive, false)
-  assert.equal(control._gridItems[0], firstItem)
+  assert.equal(control._gridItems[0], old[0])
   assert.equal(scrollNode(session).scroll.max, 0)
   assert.throws(() => control.RefreshItems(2001, () => {}), /2000/)
+})
+
+test('GRID76: vertical Center scrolls in the opposite direction to Top and Bottom', t => {
+  const { control: g } = gridFixture(t, verticalGrid)
+  g.SetSizeDelta(230,350)
+  g.RefreshItems(40,()=>{})
+  for (const [index,top,center,bottom] of [[8,0.7877582,0.1591814,0.8224370],
+    [18,0.5224559,0.4244837,0.5571347],[28,0.2571537,0.6897858,0.2918324]]) {
+    for (const [align,expected] of Object.entries({Top:top,Center:center,Bottom:bottom})) {
+      g.ScrollToItemAt(index,align)
+      assert.ok(Math.abs(g.scrollProgress-expected)<1.5e-7,`${index} ${align}: ${g.scrollProgress}`)
+    }
+  }
+  for (const [height,center,bottom] of [[280,0.1701889,0.8116701],[126,0.1781494,0.7964007]]) {
+    g.SetSizeDelta(230,height)
+    g.RefreshItems(40,()=>{})
+    g.ScrollToItemAt(8,'Center')
+    assert.ok(Math.abs(g.scrollProgress-center)<1.5e-7)
+    g.ScrollToItemAt(8,'Bottom')
+    assert.ok(Math.abs(g.scrollProgress-bottom)<1.5e-7)
+  }
+})
+
+test('GRID83: moving cells preserve local item geometry and only the template area is clickable', t => {
+  const { runtime, control:g, session } = fixture(t, { kind:'grid', itemPrefabIndex:123,
+    sizeDeltaX:230, sizeDeltaY:126, cellSizeX:103, cellSizeY:127, spacingX:13, spacingY:13 })
+  runtime.registerTemplate(123, { kind:'cursor', active:true, sizeDeltaX:80, sizeDeltaY:80 })
+  const seen = []
+  g.RefreshItems(40, (item,index) => {
+    assert.equal(item.parent,g)
+    assert.equal(g.GetItemIndex(item),index)
+    assert.deepEqual(item.GetAnchoredPosition(),[0,0])
+    assert.deepEqual(item.GetSizeDelta(),[80,80])
+    assert.deepEqual(item.GetAnchorMin(),[0.5,0.5])
+    assert.deepEqual(item.GetAnchorMax(),[0.5,0.5])
+    seen.push(index)
+  })
+  assert.equal(g.GetItemIndex(hitPlayControl(session,77,60)),0)
+  assert.equal(g.GetItemIndex(hitPlayControl(session,30,60)),-1)
+  g.scrollProgress=0.5
+  g.scrollProgress=0
+  assert.deepEqual(seen,[0,1,2,19,20,21,39,38,37])
+  assert.equal(g.GetItemIndex(hitPlayControl(session,77,100)),39)
+})
+
+test('GRID81: Lua progress reads preserve the observed binary32 fractions', t => {
+  const { runtime, control } = gridFixture(t, verticalGrid)
+  runtime.mountScript({ path:'grid81',control,source:`
+    function OnStart()
+      local g=script.object
+      g:SetSizeDelta(230,350);g:RefreshItems(40,function() end)
+      for _,i in ipairs({1,3,8,12}) do
+        g.scrollProgress=0;g:ScrollToItemAt(i,Enum.ScrollAlignType.Top)
+        print(string.format('%.12f',g.scrollProgress))
+      end
+    end` })
+  assert.deepEqual(runtime.logs.map(row=>row.text),['0.973469793797','0.920409321785','0.787758171558','0.681637287140'])
+})
+
+test('GRID77: horizontal padding, progress, partial reuse and end backfill', t => {
+  const { control:g } = gridFixture(t,{scrollDirection:'Horizontal',cellSizeX:50,cellSizeY:50,spacingX:8,spacingY:8,
+    padding1Y:11,padding2Y:12,padding1X:13,padding2X:14})
+  g.SetSizeDelta(230,126)
+  const bound = []
+  g.RefreshItems(40,(_,i)=>bound.push(i))
+  assert.deepEqual(g.GetPadding(),[11,12,13,14])
+  assert.equal(g.GetContentLength(),2339)
+  assert.equal(g.scrollProgress,0)
+  assert.deepEqual(bound.splice(0),[0,1,2,3,4,5])
+  g.ScrollToItemAt(8,'Top')
+  assert.equal(g.scrollProgress.toFixed(3),'0.147')
+  assert.deepEqual(bound.splice(0),[6,7,8,9,10])
+  g.scrollProgress=1
+  assert.deepEqual([bound.length,bound[0],bound.at(-1)],[6,36,34])
+  assert.deepEqual(bound.sort((a,b)=>a-b),[34,35,36,37,38,39])
 })
 
 test('grid wheel/drag route through items, suppress item click, horizontal layout and static children stay fixed', t => {
@@ -161,7 +315,8 @@ test('grid wheel/drag route through items, suppress item click, horizontal layou
   assert.equal(scrollNode(session).scroll.offset, 30)
   pointer(session, 'wheel', 120, 80, { deltaY: 40 })
   assert.equal(scrollNode(session).scroll.offset, 70)
-  assert.equal(item.anchoredPositionX, -35)
+  assert.equal(hitPlayControl(session,75,105),control.GetChild('item-1'))
+  assert.equal(control.GetChild('item-0'), null)
   assert.notEqual(hitPlayControl(session, 20, 100), item, 'outside viewport is not clickable')
   const staticChild = runtime.instantiate(123, control, 'running')
   staticChild.SetAnchoredPosition(7, 9)
@@ -180,17 +335,14 @@ test('grid item clipping reaches PNG and Pixi, including descendants and increme
   const pixel = (x, y) => [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3)
   assert.deepEqual(pixel(50, 50), [255, 0, 0])
   assert.notDeepEqual(pixel(50, 125), [255, 0, 0], 'items beyond the 40..120 viewport must be clipped')
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  Object.assign(renderer, { ready: Promise.resolve(), nodes: new Map(), scratch: new Matrix(), canvasWidth: 240, canvasHeight: 160,
-    app: { stage: new Container(), render() {}, renderer: { resize() {} } } })
-  t.after(() => renderer.clearNodes())
+  const renderer = pixiScene(t)
   await renderer.applyScene(scene, 240, 160)
-  const item = scene.nodes.find(n => n.name === 'item-0')
+  const item = scene.nodes.find(n => n.name === 'item-2')
   assert.ok(renderer.nodes.get(item.id).mask)
   pointer(session, 'wheel', 120, 80, { deltaY: 40 })
   const patch = playSnapshot(session, { view: true, sceneRev: scene.revision }).scene
   await renderer.applyScene(patch, 240, 160)
-  assert.equal(renderer.nodes.get(item.id).y, -65)
+  assert.equal(renderer.nodes.get(item.id).y, -35)
   const bounds = renderer.nodes.get(item.id).__viewportClip.getLocalBounds()
   assert.equal(bounds.height, 80)
 })
@@ -208,9 +360,9 @@ test('Lua grid progress Tween drives scene movement, releases refresh callbacks 
   runtime.mountScript({ path: 'grid-tween', control, source: `
 function OnStart()
   for i=1,10 do script.object:RefreshItems(10, function() end) end
-  game.Tween(script.object, { scrollProgress = 1 }, 1):Play()
+  game.Tween(script.object, { scrollProgress = 0 }, 1):Play()
 end` })
-  assert.equal(runtime.luaFunctions.size, 0, 'synchronous refresh callbacks must not remain retained')
+  assert.equal(runtime.luaFunctions.size, 1, 'only the active scroll binding is retained')
   runtime.step(0.5)
   assert.equal(scrollNode(session).scroll.offset, 35)
   runtime.step(0.5)
@@ -218,6 +370,7 @@ end` })
   pointer(session, 'down', 120, 60)
   const item = control._gridItems[0]
   runtime.destroyControl(control)
+  assert.equal(runtime.luaFunctions.size, 0)
   pointer(session, 'move', 120, 95)
   pointer(session, 'up', 120, 95)
   assert.equal(item.alive, false)
@@ -225,12 +378,141 @@ end` })
   assert.equal(session.pointerScroll, null)
 })
 
+test('a row binding can cancel the final scroll write before any completion fires', t => {
+  const { runtime, control } = gridFixture(t)
+  runtime.mountScript({ path: 'cancel-scroll', control, source: `
+    function OnStart()
+      local g, tw = script.object, nil
+      g:RefreshItems(14, function(item, index)
+        if index == 13 then tw:Kill(false); print('cancel') end
+      end)
+      local function stale() print('stale') end
+      tw = game.Tween(g, {scrollProgress=0}, 1):SetOnStepComplete(stale):SetOnComplete(stale)
+      tw:Play()
+    end` })
+  runtime.step(1)
+  assert.deepEqual(runtime.logs.map(row => row.text), ['cancel'])
+  assert.equal(runtime.animations.size, 0)
+})
+
+test('a failing row reports its error but does not strand later visible rows on old bindings', t => {
+  const { runtime, control } = gridFixture(t)
+  runtime.mountScript({ path: 'binding', control, source: `
+    function OnStart()
+      local g = script.object
+      local ok, err = pcall(g.RefreshItems, g, 14, function(item, i)
+        if i == 1 or i == 11 then error('bad row ' .. i) end
+        item.name = 'bound-' .. i
+      end)
+      assert(not ok and err:find('bad row 1'))
+      g.scrollProgress = 0
+    end` })
+  assert.equal(runtime.logs.length, 1)
+  assert.match(runtime.logs[0].text, /bad row 11/)
+  for (const i of [4,5,6,7,8,9,10,12,13]) assert.equal(control.GetItemIndex(control.GetChild(`bound-${i}`)), i)
+})
+
+test('virtual grid keeps two extra bands, including jumps, resize and a partially visible edge', t => {
+  const { control, session, runtime } = gridFixture(t)
+  const bound = []
+  control.RefreshItems(1000, (item, index) => {
+    bound.push(index)
+    item.name = `cell-${index}`
+  })
+  assert.deepEqual(bound.splice(0), [0,1,2,3,4,5,6,7,8,9])
+  control.ScrollToItemAt(999, 'Bottom')
+  assert.deepEqual(bound.splice(0), [999,998,997,996,995,994,993,992,991,990])
+  assert.equal(hitPlayControl(session, 145, 55).name, 'cell-999')
+  assert.equal(control.children.length, 10)
+  control.SetSizeDelta(160, 30)
+  runtime.step()
+  assert.equal(control.children.length, 6)
+  assert.deepEqual(bound, [])
+  control.RefreshItems(0, () => assert.fail())
+  assert.equal(control.children.length, 0)
+})
+
+test('only delivered button clicks play their configured sound; hidden named clicks do not bypass ancestors', t => {
+  const { runtime, session, control } = fixture(t, { kind: 'button', clickAudioId: 50888 })
+  runtime.audioDuration = () => 1
+  let clicks = 0
+  control.AddCursorEventListener('CursorClick', () => clicks++)
+  control.parent.SetVisible(false)
+  injectPlayClick(session, 'Scroll')
+  control.parent.SetVisible(true)
+  control.interactable = false
+  pointer(session, 'click', 120, 80)
+  control.interactable = true
+  pointer(session, 'click', 120, 80)
+  control.clickAudioId = 0
+  injectPlayClick(session, 'Scroll')
+  assert.equal(clicks, 2)
+  assert.deepEqual(runtime.audioSnapshot().recent.map(row => row.audioId), [50888])
+})
+
+test('grid replaces lost visible rows, keeps detached controls and focuses the first bound index after scrolling', t => {
+  const { runtime, control } = gridFixture(t)
+  const [first, second] = control._gridItems
+  runtime.destroyControl(first)
+  second.parent = control.parent
+  runtime.step()
+  assert.equal(control.GetItemIndex(control.GetChild('item-0')), 0)
+  assert.equal(control.GetItemIndex(control.GetChild('item-1')), 1)
+  assert.equal(control.GetItemIndex(second), -1)
+  assert.equal(second.alive, true)
+  control.RefreshItems(20, item => { item.canControllerFocus = true })
+  control.scrollProgress = 0
+  assert.ok(control._gridFirst > 0)
+  runtime.setControllerFocus(control)
+  assert.equal(control.GetItemIndex(runtime.focus), 0)
+  assert.equal(control.scrollProgress, 1)
+})
+
+test('a grid button rebound between press and release cannot click the new data', t => {
+  const { session, control } = gridFixture(t)
+  const item = pointer(session, 'down', 75, 105)
+  const clicks = []
+  const ups = []
+  item.AddCursorEventListener('CursorUp', () => ups.push(item.name))
+  item.AddCursorEventListener('CursorClick', () => clicks.push(item.name))
+  control.RefreshItems(10, (row, index) => { row.name = `new-${index}` })
+  pointer(session, 'up', 75, 105)
+  assert.equal(item.pressed, false)
+  assert.deepEqual(ups, [])
+  pointer(session, 'click', 75, 105)
+  assert.deepEqual(ups, ['new-0'])
+  assert.deepEqual(clicks, ['new-0'])
+})
+
+test('HIT74: image masks clip child cursor hits by rectangle, independent of inversion and alpha', t => {
+  const { control, session } = fixture(t, {kind:'image', imageId:100002, sizeDeltaX:100, sizeDeltaY:100,
+    children:[{kind:'cursor',name:'hit',active:true,sizeDeltaX:194,sizeDeltaY:120}]})
+  const sample = () => [[0,0],[41,41],[85,0]].map(([x,y]) => hitPlayControl(session,120+x,80+y)?.name==='hit')
+  assert.deepEqual(sample(),[true,true,true])
+  control.enableMask=true
+  assert.deepEqual(sample(),[true,true,false])
+  control.reverseMaskArea=true
+  assert.deepEqual(sample(),[true,true,false])
+  control.enableMask=false
+  control.children[0].SetSizeDelta(194,80)
+  control.children[0].localRotationZ=45
+  assert.deepEqual(sample(),[true,true,false])
+})
+
+test('container click barrier blocks only inside its transformed area and lets its own children receive clicks', t => {
+  const { runtime, session, control } = fixture(t, { kind: 'cursor' })
+  const overlay = runtime.addRoot({ kind: 'container', active: true, disableCursorEventPassthrough: true, sizeDeltaX: 60, sizeDeltaY: 60,
+    children: [{ kind: 'cursor', active: true, sizeDeltaX: 10, sizeDeltaY: 10 }] })
+  assert.equal(hitPlayControl(session, 120, 80), overlay.children[0])
+  assert.equal(hitPlayControl(session, 140, 80), overlay)
+  assert.equal(hitPlayControl(session, 170, 80), control)
+  overlay.SetVisible(false)
+  assert.equal(hitPlayControl(session, 140, 80), control)
+})
+
 test('flattened Pixi path clips grid descendants and releases viewport masks', async t => {
   const { session } = gridFixture(t)
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  Object.assign(renderer, { ready: Promise.resolve(), nodes: new Map(), scratch: new Matrix(), canvasWidth: 240, canvasHeight: 160,
-    app: { stage: new Container(), render() {}, renderer: { resize() {} } } })
-  t.after(() => renderer.clearNodes())
+  const renderer = pixiScene(t)
   await renderer.render(paintList(session), 240, 160)
   const images = [...renderer.nodes.values()].filter(n => n.__sceneItem.kind === 'image')
   assert.equal(images.length, 10)

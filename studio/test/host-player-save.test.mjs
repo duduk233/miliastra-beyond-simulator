@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PlayerSaveStore, readPlayerSaveConfig } from '../host/player-saves.js'
@@ -56,49 +56,17 @@ async function gold(controller, seat = 'Player1') {
   return (await controller.play('serverGet', { entityType: seat, name: '1_chip_1' })).value
 }
 
-// Adapted from the first complete `logic` example in server/README.md: two player
-// seats, maxRows 2, a list field, and a Player1 signal rule that writes one row's Gold.
-const README_LOGIC = {
-  variables: {
-    version: 1,
-    defs: [
-      { entityType: 'Level', name: 'Round', type: 'Int', default: 1 },
-      { entityType: 'PlayerSelf', name: 'Ready', type: 'Bool', default: false },
-    ],
-    activeTemplateIndex: 1,
-    saveSlot: 1,
-    saveTemplates: [{
-      index: 1,
-      name: '玩家进度',
-      entries: [{
-        index: 1,
-        struct: 'Wallet',
-        maxRows: 2,
-        fields: [
-          { name: 'Gold', type: 'Int', default: 0 },
-          { name: 'Items', type: 'IntList', default: [], maxLength: 20 },
-        ],
-      }],
-    }],
-  },
-  rules: [{
-    entityType: 'Player1',
-    signalName: 'SetGold',
-    actions: [{
-      kind: 'setCustomVariable', entityType: 'PlayerSelf', name: '1_chip_1',
-      row: 1, field: 'Gold', value: { fromSignalParam: 0 },
-    }],
-  }],
-}
-
-test('no-workspace two-player play resumes Player2 after stop and start', async t => {
-  const controller = new SimulatorController('')
+test('without a workspace or explicit project ID, restarting restores only the edited seat', async t => {
+  const controller = new SimulatorController('', { clockMode: 'manual' })
   t.after(() => controller.dispose())
-  controller.patch({ op: 'setServerLogic', logic: README_LOGIC })
-  await controller.play('start', { clockMode: 'manual', playerCount: 2 })
+  const template = structuredClone(TEMPLATE)
+  template.entries[0].maxRows = 2
+  template.entries[0].fields.push({ name: 'Items', type: 'IntList', default: [], maxLength: 20 })
+  controller.patch({ op: 'setServerLogic', logic: { variables: { saveTemplates: [template] }, rules: [] } })
+  await controller.play('start', { playerCount: 2 })
   await setGold(controller, 999, 'Player2')
   await controller.play('stop')
-  await controller.play('start', { clockMode: 'manual', playerCount: 2 })
+  await controller.play('start', { playerCount: 2 })
   assert.deepEqual(await gold(controller, 'Player1'), [{ Gold: 0, Items: [] }, { Gold: 0, Items: [] }])
   assert.deepEqual(await gold(controller, 'Player2'), [{ Gold: 999, Items: [] }])
 })
@@ -243,12 +211,13 @@ test('start over a running game and device rebuild both save the old session fir
   assert.equal(readStored(saveFile(workspace)).revision, 2)
 })
 
-test('disabled saves and other slots never touch the host profile directory', async t => {
+test('disabling saves neither creates nor overwrites a profile; slots stay isolated', async t => {
   const { controller, workspace } = setup(t)
-  controller.studio = createStudio(seed({
+  const disabled = seed({
     activeTemplateIndex: 0,
     defs: [{ entityType: 'PlayerSelf', name: 'Coins', type: 'Int', default: 0 }],
-  }), { workspacePath: workspace })
+  })
+  controller.studio = createStudio(disabled, { workspacePath: workspace })
   await controller.play('start')
   await controller.play('serverSet', { entityType: 'Player1', name: 'Coins', value: 5 })
   await controller.play('stop')
@@ -259,8 +228,17 @@ test('disabled saves and other slots never touch the host profile directory', as
   assert.notDeepEqual(await gold(controller), [{ Gold: 5 }])
   await setGold(controller, 11)
   await controller.play('stop')
-  assert.equal(readStored(saveFile(workspace, 'demo-project', 2)).seats.Player1.entries['1_chip_1'][0].Gold, 11)
-  assert.equal(existsSync(saveFile(workspace, 'demo-project', 1)), false)
+  const slot2 = saveFile(workspace, 'demo-project', 2)
+  const original = readFileSync(slot2, 'utf8')
+  assert.equal(JSON.parse(original).seats.Player1.entries['1_chip_1'][0].Gold, 11)
+  assert.equal(existsSync(saveFile(workspace)), false)
+
+  disabled.serverLogic.variables.saveSlot = 2
+  controller.studio = createStudio(disabled, { workspacePath: workspace })
+  await controller.play('start')
+  await controller.play('serverSet', { entityType: 'Player1', name: 'Coins', value: 99 })
+  await controller.play('stop')
+  assert.equal(readFileSync(slot2, 'utf8'), original)
 })
 
 test('a preempted driver cannot stop the game or write its saves', async t => {
@@ -300,20 +278,4 @@ test('a save belongs to the project that started play, not a later import', asyn
 
   await controller.play('start')
   assert.notDeepEqual(await gold(controller), [{ Gold: 17 }])
-})
-
-test('a disabled config leaves an existing profile untouched', async t => {
-  const { controller, workspace } = setup(t)
-  const file = saveFile(workspace)
-  mkdirSync(join(workspace, '.qxqy', 'profiles', 'demo-project', '1'), { recursive: true })
-  const original = JSON.stringify({ version: 1, projectId: 'demo-project', saveSlot: 1, revision: 4, seats: {} })
-  writeFileSync(file, original)
-  controller.studio = createStudio(seed({
-    activeTemplateIndex: 0,
-    defs: [{ entityType: 'PlayerSelf', name: 'Coins', type: 'Int', default: 0 }],
-  }), { workspacePath: workspace })
-  await controller.play('start')
-  await controller.play('serverSet', { entityType: 'Player1', name: 'Coins', value: 99 })
-  await controller.play('stop')
-  assert.equal(readFileSync(file, 'utf8'), original)
 })

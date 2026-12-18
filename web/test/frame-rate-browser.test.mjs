@@ -1,24 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { createStudio } from '../../studio/index.js'
-import { createWebServer } from '../server.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 
 test('preview and shared Web/DSH controls switch FPS in place, step one frame and remember the selection', {
   skip: !process.env.QXQY_BROWSER, timeout: 60_000,
 }, async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'qxqy-frame-rate-'))
-  writeFileSync(join(directory, 'clock.save.json'), JSON.stringify(createStudio().archiveData()))
-  const app = await createWebServer({ workspace: directory, initialPath: 'clock.save.json', port: 0 })
-  let browser
-  t.after(async () => {
-    await browser?.close(); await app.close()
-    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
-  browser = await startTestBrowser(directory)
+  const { app, browser } = await browserFixture(t, { studio: createStudio(), file: 'clock.save.json' })
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }, browser.sessionId)
   for (const editor of [false, true]) {
     const endpoint = editor ? '/editor/api/play' : '/api/play'

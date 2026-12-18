@@ -11,6 +11,7 @@ import { computeRect, canvasBox, localRectMatrix } from '../ui/layout.js'
 import { hitPlayControl, paintList, playSnapshot } from '../play/session.js'
 import { flattenScenePaint, renderScenePng, renderPaintPng, renderEditorPng } from '../host-png.js'
 import { PixiPlayRenderer } from '../play/pixi-renderer.js'
+import { pixiScene } from './fixtures/pixi-scene.mjs'
 import { controlTransformStyle } from '../../editor-ui/control-transform.js'
 import { imageTiltFixture } from './fixtures/image-tilt.mjs'
 
@@ -134,10 +135,7 @@ end` })
 
 test('IMGGEOM Y rotations and parent Z scale give 100, 0, 100 and 150 percent widths', async t => {
   const { runtime, session, lua, scene, parent } = imageTiltFixture(t)
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  Object.assign(renderer, { ready: Promise.resolve(), nodes: new Map(), scratch: new Matrix(), canvasWidth: 240, canvasHeight: 160,
-    app: { stage: new Container(), render() {}, renderer: { resize() {} } } })
-  t.after(() => renderer.clearNodes())
+  const renderer = pixiScene(t)
   const face = parent.GetChild('Face'), hit = parent.GetChild('Hit')
   const [left, right] = face.children.map(c => c.Id)
   const opts = { background: 'transparent' }

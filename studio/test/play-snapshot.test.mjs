@@ -75,7 +75,7 @@ test('scene history is bounded by revision count and changed IDs; expired reader
     assert.equal(reset.reset, true)
     assert.equal(reset.revision, latest.revision)
     assert.equal(reset.count, count + 1)
-    assert.ok(reset.nodes.filter(n => n.kind === 'image').every(n => n.matrix.tx === changes))
+    assert.deepEqual(reset.nodes.filter(n => n.kind === 'image').map(n => n.matrix.tx), Array(count).fill(changes))
   }
 })
 
@@ -112,9 +112,11 @@ test('compact play snapshots copy only history tails and leave full history avai
   let oldCopies = 0
   const oldValue = { toJSON() { oldCopies++; return [7] } }
   for (let i = 0; i < 105; i++) {
-    const params = [{ type: 'IntList', value: i < 5 ? oldValue : [i] }]
-    server.receiveFromClient(`in-${i}`, params)
-    server.sendToClient(`out-${i}`, params)
+    const params = [{ type: 'IntList', value: [i] }]
+    const inbound = server.receiveFromClient(`in-${i}`, params)
+    const outbound = server.sendToClient(`out-${i}`, params)
+    // Instrument retained records after the transport has copied the payload.
+    if (i < 5) for (const row of [inbound, outbound]) row.params[0].value = oldValue
     server.log('info', `log-${i}`)
     runtime.log('info', `client-${i}`)
     session.history.events.push({ t: i, kind: 'key', payload: { key: 'KeyboardJumpKeyDown' } })

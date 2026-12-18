@@ -92,6 +92,12 @@ export async function startTestBrowser(directory, extraArgs = [], { language = '
       throw new Error(`Browser wait failed: ${expression}${detail}\n${body}\n${JSON.stringify(errors)}`)
     }
     return { send, evaluate, wait, close, sessionId, targetId,
+      // Exercise the DOM fallback without turning off WebGL on the play page.
+      disableEditorWebGL: () => send('Page.addScriptToEvaluateOnNewDocument', { source: `
+        new MutationObserver(records => {
+          for (const {target} of records) if (target.matches('.qxsim-play-surface[data-ready]'))
+            target.dispatchEvent(new Event('webglcontextlost'))
+        }).observe(document, {subtree:true, attributeFilter:['data-ready']})` }, sessionId),
       navigate: url => send('Page.navigate', { url }, sessionId),
       key: async (key, code) => {
         await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code }, sessionId)

@@ -87,6 +87,7 @@ test('changed export spans both trees and Lua, compares with open even after sav
 test('browser inspector export and partial-combination dialog preview/check/download selected controls', { skip: !process.env.QXQY_BROWSER, timeout: 60000 }, async t => {
   const env = await setup(t)
   const browser = env.browser = await startTestBrowser(env.directory)
+  await browser.disableEditorWebGL()
   await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.exportDownloads=[];
     const blobs=new Map(),create=URL.createObjectURL.bind(URL);

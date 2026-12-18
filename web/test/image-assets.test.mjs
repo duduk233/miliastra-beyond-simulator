@@ -81,6 +81,7 @@ test('editor retries an unknown sprite after manual catalog refresh, including a
   } })
   assert.deepEqual(checks, [])
   const browser = env.browser = await startTestBrowser(env.directory)
+  await browser.disableEditorWebGL()
   const { evaluate, wait } = browser
   await browser.navigate(env.app.url + '/editor')
   await wait(`performance.getEntriesByType('resource').some(r => r.name.endsWith('/api/asset-catalogs'))`)
@@ -118,6 +119,7 @@ test('real browser: DOM tint, HTTP cache, Pixi static completion, stale-ID races
   const env = await setup(t)
   const { directory, app, requests } = env
   const browser = env.browser = await startTestBrowser(directory)
+  await browser.disableEditorWebGL()
   const { evaluate, wait } = browser
   await browser.navigate(app.url + '/editor')
   await wait(`document.querySelector('canvas[data-image-id="101001"]')?.width === 10`)

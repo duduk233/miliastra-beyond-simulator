@@ -51,7 +51,7 @@ function logicDraftIssues(draft) {
   }
   for (const [index, rule] of draft.rules.entries()) {
     if (rule.event === 'signal' && !rule.signalName.trim()) return [t`规则 ${index + 1} 需要监听信号名`]
-    if (isCallbackEvent(rule.event) && !rule.eventName?.trim()) return [t`规则 ${index + 1} 需要回调事件名`]
+    if (isCallbackEvent(rule.event) && !(rule.event === 'notificationsReceived' && rule.struct) && !rule.eventName?.trim()) return [t`规则 ${index + 1} 需要回调事件名`]
     for (const [i, action] of rule.actions.entries()) {
       if (callbackOfAction(action.kind) && !action.eventName?.trim()) return [t`规则 ${index + 1} 动作 ${i + 1} 需要回调事件名`]
       if (action.kind === 'sendClientScriptSignal') {
@@ -167,6 +167,7 @@ export function createLogicPage(React) {
         return
       } else {
         const rule = newRule(event)
+        if (event === 'notificationsReceived') rule.struct = draft.mirrorCenter?.notificationTemplates?.[0]?.struct
         if (event === 'signal') {
           rule.entityType = current?.entityType || 'Level'
           if (rule.entityType === 'Level') rule.actions[0].entityType = 'Level'
@@ -212,7 +213,8 @@ export function createLogicPage(React) {
             const bindings = center && (!saveSchema ? { notificationTemplates: center.notificationTemplates.map(rename) } :
               center.templates ? { templates: center.templates.map(template => ({ ...template, entries: template.entries.map(rename) })) } :
                 { entries: center.entries.map(rename) })
-            setDraft({ ...draft, variables: renamed, mirrorCenter: center && { ...center, ...bindings } })
+            const rules = saveSchema ? draft.rules : draft.rules.map(rule => rule.event === 'notificationsReceived' ? rename(rule) : rule)
+            setDraft({ ...draft, rules, variables: renamed, mirrorCenter: center && { ...center, ...bindings } })
           }
           return !!renamed
         }, onChange: schema => configure({ [catalog]: rows.with(index, schema) }) })
@@ -234,7 +236,7 @@ export function createLogicPage(React) {
       const rule = rules[i]
       const created = rule.event === 'entityCreated'
       const signal = rule.event === 'signal'
-      const name = signal ? rule.signalName : created ? '' : rule.eventName || rule.name
+      const name = signal ? rule.signalName : created ? '' : (rule.event === 'notificationsReceived' && rule.struct) || rule.eventName || rule.name
       const detail = created ? rule.actions[0]?.name : name && eventName(rule)
       const count = rule.actions.length === 1 ? t('1 个动作') : t`${rule.actions.length} 个动作`
       return e('button', { key: i, title: ruleName(rule), 'aria-current': i === index, onClick: () => choose(i) },

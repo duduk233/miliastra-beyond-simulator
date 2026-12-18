@@ -26,6 +26,7 @@ test('rich text renders in editor and real WebGL, updates on the GPU and release
   })
   app = await createWebServer({ workspace: directory, port: 0 })
   browser = await startTestBrowser(directory)
+  await browser.disableEditorWebGL()
   const { evaluate, wait } = browser
   await browser.navigate(app.url + '/editor')
   await wait(`Boolean(document.querySelector('.qxsim-box.textbox span'))`)

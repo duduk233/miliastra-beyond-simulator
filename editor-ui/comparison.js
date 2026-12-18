@@ -1,5 +1,6 @@
 import { Columns2, Rows2, SquareSplitHorizontal, Pin, Undo2, X, ChevronsLeftRight } from 'lucide'
 import { hitTest, projectTree } from '../studio/ui/projection.js'
+import { stagePoint } from '../studio/play/browser-input.js'
 import { resolveKeyHint } from '../studio/key-hints.js'
 import { invertMatrix } from '../studio/ui/layout.js'
 import { t } from '../studio/i18n.js'
@@ -156,7 +157,7 @@ export function createComparison(React) {
       document.addEventListener('keydown', escape)
       return () => document.removeEventListener('keydown', escape)
     }, [c.mode])
-    const pick = (event, rect) => ({ x: (event.clientX - rect.left) * width / rect.width, y: (rect.bottom - event.clientY) * height / rect.height })
+    const pick = (event, rect) => stagePoint(event, rect, width, height)
     function start(event) {
       if (event.button !== 0 || !event.isPrimary || c.busy) return
       const stage = event.currentTarget, rect = stage.getBoundingClientRect()

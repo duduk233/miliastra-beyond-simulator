@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
-import { Container, DOMAdapter, Matrix } from 'pixi.js'
 import { createRuntime } from '../../client/lua-runtime/src/index.js'
 import { createStudio } from '../index.js'
 import { walk } from '../ui/authoring.js'
@@ -10,7 +9,7 @@ import { keyHintWireCode, resolveKeyHint } from '../key-hints.js'
 import { keyHintSize, paintKeyHintCanvas } from '../play/key-hint-paint.js'
 import { paintList, playSnapshot } from '../play/session.js'
 import { renderEditorPng, renderPaintPng, renderScenePng } from '../host-png.js'
-import { PixiPlayRenderer } from '../play/pixi-renderer.js'
+import { pixiScene } from './fixtures/pixi-scene.mjs'
 import { SimulatorController } from '../host/controller.js'
 import './fixtures/render-font.mjs'
 
@@ -258,12 +257,7 @@ test('long keycaps inherit parent rotation and mask clipping; hidden and inactiv
 })
 
 test('Pixi reuses same-size hint textures, releases resized/None/hidden textures and leaves no cross-scene resources', async t => {
-  const previous = DOMAdapter.get()
-  DOMAdapter.set({ ...previous, createCanvas })
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  Object.assign(renderer, { ready: Promise.resolve(), nodes: new Map(), scratch: new Matrix(), canvasWidth: 240, canvasHeight: 160,
-    app: { stage: new Container(), render() {}, renderer: { resize() {}, resolution: 1 } } })
-  t.after(() => { renderer.clearNodes(); DOMAdapter.set(previous) })
+  const renderer = pixiScene(t, { createCanvas, resolution: 1 })
   const { key, session } = fixture(t)
   let scene
   const update = async value => {

@@ -21,6 +21,7 @@ test('key hint dropdowns render editor icons, WebGL uploads Lua changes, and pla
   })
   app = await createWebServer({ workspace: directory, port: 0 })
   browser = await startTestBrowser(directory)
+  await browser.disableEditorWebGL()
   const { evaluate, wait } = browser
   await browser.navigate(app.url + '/editor')
   await wait(`Boolean(document.querySelector('.qxsim-key-hint'))`)

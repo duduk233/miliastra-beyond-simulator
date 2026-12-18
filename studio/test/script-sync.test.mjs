@@ -27,11 +27,13 @@ test('copy is explicit, uses runtime source precedence, preserves extra files an
   writeFileSync(join(target, 'extra.lua'), '-- untouched')
   writeFileSync(join(workspace, 'game/main.lua'), '-- disk')
   writeFileSync(join(workspace, 'game/module.lua'), '-- module')
-  add('game/main.lua', '-- inline'); add('game/module.lua')
+  const main = add('game/main.lua', '-- inline')
+  const module = add('game/module.lua')
   controller.saveArchive('game.save.json')
   const archive = controller.studio.archiveData()
-  assert.deepEqual(createStudio(archive).archiveData().scriptSync, archive.scriptSync)
-  assert.deepEqual(createStudio(archive).archiveData().assets.scripts, archive.assets.scripts)
+  const restored = createStudio(archive).archiveData()
+  assert.deepEqual(restored.scriptSync, archive.scriptSync)
+  assert.deepEqual(restored.assets.scripts, archive.assets.scripts)
   const plan = controller.scriptSyncAction('preview')
   assert.equal(plan.rows[0].sourceMismatch, true)
   assert.equal(plan.rows[1].sourceKind, '工作区文件')
@@ -48,7 +50,9 @@ test('copy is explicit, uses runtime source precedence, preserves extra files an
   assert.equal(readFileSync(join(result.backupRoot, 'game/main.lua'), 'utf8'), '-- original')
   assert.equal(existsSync(join(result.backupRoot, 'game/module.lua')), false)
   assert.throws(() => apply(plan), /确认/)
-  assert.ok(controller.scriptSync.preview().rows.every(row => row.status === '未变化'))
+  assert.deepEqual(controller.scriptSync.preview().rows.map(row => [row.id, row.status]), [
+    [main.id, '未变化'], [module.id, '未变化'],
+  ])
 })
 
 test('AI apply requires a boolean confirmation and copies only explicitly selected scripts', t => {

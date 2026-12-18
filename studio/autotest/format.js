@@ -133,6 +133,15 @@ function fromQueue(steps) {
   return { events, asserts, dt: DEFAULT_DT }
 }
 
+function caseContext(raw) {
+  return {
+    ...(raw.canvasId ? { canvasId: String(raw.canvasId) } : {}),
+    ...(raw.initialViewPlayerIndex != null ? { initialViewPlayerIndex: normalizePlayerIndex(raw.initialViewPlayerIndex, normalizePlayerCount(raw.playerCount)) } : {}),
+    ...(raw.language ? { language: String(raw.language) } : {}),
+    ...caseSaves(raw),
+  }
+}
+
 function caseSaves(raw) {
   if (raw.initialPlayerSaves == null) return {}
   if (typeof raw.initialPlayerSaves !== 'object' || Array.isArray(raw.initialPlayerSaves)) throw new Error('initialPlayerSaves must be an object')
@@ -159,7 +168,7 @@ export function normalizeCase(raw) {
       version: CASE_VERSION,
       name: String(raw.name || ''),
       playerCount: normalizePlayerCount(raw.playerCount),
-      ...caseSaves(raw),
+      ...caseContext(raw),
       dt: Number(raw.dt) > 0 ? Number(raw.dt) : converted.dt,
       events: converted.events,
       asserts: converted.asserts,
@@ -173,9 +182,8 @@ export function normalizeCase(raw) {
     version: CASE_VERSION,
     name: String(raw.name || ''),
     dt: Number(raw.dt) > 0 ? Number(raw.dt) : DEFAULT_DT,
-    ...(raw.canvasId ? { canvasId: String(raw.canvasId) } : {}),
     playerCount: normalizePlayerCount(raw.playerCount),
-    ...caseSaves(raw),
+    ...caseContext(raw),
     events,
     asserts,
   }
@@ -189,7 +197,7 @@ export function caseFromHistory(history, extras = {}) {
     name: String(extras.name || ''),
     dt: Number(extras.dt) > 0 ? Number(extras.dt) : DEFAULT_DT,
     playerCount: normalizePlayerCount(extras.playerCount),
-    ...caseSaves(extras),
+    ...caseContext(extras),
     events,
     asserts: (extras.asserts || []).map((row, i) => normalizeAssert(row, i)),
   }

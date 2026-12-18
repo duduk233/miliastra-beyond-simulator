@@ -94,9 +94,11 @@ test('shared viewers cannot read or change the owner project with its session id
 test('one plugin can restart repeatedly without leaking routes or splitting HTTP/tool state', async t => {
   const app = await host(t)
   const owner = await app.ctx.plugin(plugin)
+  const toolNames = () => app.tools.schemas().map(tool => tool.name).filter(name => name.startsWith('qxqy_')).sort()
+  const initialTools = toolNames()
   for (let cycle = 0; cycle < 3; cycle++) {
     assert.deepEqual([...app.routes.keys()], routeKeys)
-    assert.equal(app.tools.schemas().filter(tool => tool.name.startsWith('qxqy_')).length, 14)
+    assert.deepEqual(toolNames(), initialTools)
     const before = await app.post('get')
     assert.equal(before.save.name, '未命名存档')
     const choices = await app.call('qxqy_studio_export', { action: 'list' })
@@ -121,7 +123,7 @@ test('one plugin can restart repeatedly without leaking routes or splitting HTTP
   }
   await owner.dispose()
   assert.equal(app.routes.size, 0)
-  assert.equal(app.tools.schemas().filter(tool => tool.name.startsWith('qxqy_')).length, 0)
+  assert.deepEqual(toolNames(), [])
   for (const path of ['/qxqy-simulator/api/health', '/qxqy-simulator/play', '/qxqy-simulator/play-renderer.js', '/qxqy-assets', '/qxqy-audio']) {
     assert.equal((await fetch(app.url + path)).status, 404, path)
   }

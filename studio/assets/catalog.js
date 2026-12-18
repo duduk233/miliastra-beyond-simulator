@@ -33,13 +33,9 @@ function isStaticImage(id) {
 }
 
 // Lua field eligibility is not the download list or the editor's slice control.
-export function imageTypeAccess(id, source, fromTemplate) {
+export function imageTypeAccess(id, source) {
   if (imageSourceName(source) !== 'StaticReference' || !isStaticImage(id)) return null
-  if (id > 100006) return 'rw' // existing simulator policy for other known static images
-  if (fromTemplate) return null // IMGGEOM only tested preplaced controls
-  if (id === 100001) return 'rw'
-  if (id === 100002) return 'ro' // observed initial read, but not a write to the circle itself
-  return null
+  return 'rw' // JOINT73G/L: includes all six primitives, static and instantiated.
 }
 
 export function isRemoteImage(id, source) {

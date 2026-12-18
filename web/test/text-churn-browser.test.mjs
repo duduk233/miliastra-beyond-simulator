@@ -1,24 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createWebServer } from '../server.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 
 test('changing HUD text retains visuals and bounded Pixi resources across scene restarts', {
   skip: !process.env.QXQY_BROWSER, timeout: 90_000,
 }, async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'qxqy-text-churn-'))
-  const app = await createWebServer({ workspace: directory, port: 0 })
-  let browser
-  t.after(async () => {
-    await browser?.close(); await app.close()
-    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
-  browser = await startTestBrowser(directory)
+  const { app, browser } = await browserFixture(t)
   await browser.navigate(app.url)
-  await browser.wait('document.querySelector("#connection")?.textContent.includes("实时监听中")')
+  await browser.wait('!!document.querySelector(".qxsim-toolbar")')
   await browser.evaluate(`(async () => {
     const { PixiPlayRenderer } = await import('/play-renderer.js');
     const canvas = document.createElement('canvas'); document.body.append(canvas);

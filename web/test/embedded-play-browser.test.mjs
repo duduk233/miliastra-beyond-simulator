@@ -1,22 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createWebServer } from '../server.js'
 import { createStudio } from '../../studio/index.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 
 // QXQY_BROWSER=<Chrome/Edge executable> node --test test/embedded-play-browser.test.mjs
 test('blocked play popup falls back to an owned iframe with saved drafts, keyboard focus and deterministic close', { skip: !process.env.QXQY_BROWSER, timeout: 90_000 }, async t => {
-  const temp = mkdtempSync(join(tmpdir(), 'qxqy-embedded-play-'))
   const studio = createStudio()
   const source = 'function OnStart()\n script.object:AddKeyEventListener(Enum.KeyEventType.KeyboardCraftspersonKey1Down, function() print("iframe-key") end)\n print("saved-draft")\nend'
   studio.patch({ op: 'addScript', controlId: 'n1', controlAsset: 'server-control-template', path: 'main.lua', source: '-- original' })
-  writeFileSync(join(temp, 'game.save.json'), JSON.stringify(studio.archiveData()))
-  const app = await createWebServer({ workspace: temp, initialPath: 'game.save.json', port: 0 })
+  const { app, browser } = await browserFixture(t, { studio })
   const fixture = await build({ entryPoints: [fileURLToPath(new URL('./fixtures/play-lifecycle-client.js', import.meta.url))], bundle: true, write: false, format: 'iife', platform: 'browser' })
   const handler = app.server.listeners('request')[0]
   app.server.removeListener('request', handler)
@@ -25,13 +19,6 @@ test('blocked play popup falls back to an owned iframe with saved drafts, keyboa
     else if (request.url === '/fixture.js') { response.setHeader('content-type', 'text/javascript'); response.end(fixture.outputFiles[0].contents) }
     else void handler(request, response)
   })
-  let browser
-  t.after(async () => {
-    await browser?.close()
-    await app.close()
-    rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
-  browser = await startTestBrowser(temp)
   const { evaluate, wait } = browser
   const click = text => evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(text)}); if (!b || b.disabled) throw new Error('Missing button ' + ${JSON.stringify(text)}); b.focus(); b.click() })()`)
   await browser.navigate(`${app.url}/editor`)

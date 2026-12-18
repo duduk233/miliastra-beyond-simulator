@@ -1,28 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createWebServer } from '../server.js'
 import { createStudio } from '../../studio/index.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 
 test('entity creation rules can be edited, saved and reloaded alongside legacy signal rules', { skip: !process.env.QXQY_BROWSER, timeout: 60_000 }, async t => {
-  const temp = mkdtempSync(join(tmpdir(), 'qxqy-server-logic-'))
   const studio = createStudio()
   const signalRule = { id: 'earn', signalName: 'Earn', actions: [
     { kind: 'setCustomVariable', entityType: 'Level', name: 'Reward', value: { fromSignalParam: 0 } },
   ] }
   studio.patch({ op: 'setServerLogic', logic: { rules: [signalRule] } })
-  writeFileSync(join(temp, 'game.save.json'), JSON.stringify(studio.archiveData()))
-  const app = await createWebServer({ workspace: temp, initialPath: 'game.save.json', port: 0 })
-  let browser
-  t.after(async () => {
-    await browser?.close()
-    await app.close()
-    rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
-  browser = await startTestBrowser(temp)
+  const { app, browser } = await browserFixture(t, { studio })
   const { evaluate, wait } = browser
   const click = text => evaluate(`(() => {
     const button = [...document.querySelectorAll('button')].find(row => row.textContent === ${JSON.stringify(text)});

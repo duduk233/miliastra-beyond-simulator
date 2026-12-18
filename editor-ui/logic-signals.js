@@ -15,11 +15,20 @@ export function paramLabel(param) {
 
 function mapInputs(rule, fn) {
   function visit(value) {
+    if (value?.fromVariable?.key && typeof value.fromVariable.key === 'object') {
+      return { fromVariable: { ...value.fromVariable, key: visit(value.fromVariable.key) } }
+    }
     if (!value?.makeStruct) return fn(value)
     return { makeStruct: Object.fromEntries(Object.entries(value.makeStruct).map(([name, input]) => [name, visit(input)])) }
   }
-  return rule.actions.map(action => action.kind === 'sendClientScriptSignal'
-    ? { ...action, params: action.params.map(visit) } : { ...action, value: visit(action.value) })
+  return rule.actions.map(action => {
+    if (action.kind === 'sendClientScriptSignal') return { ...action, params: action.params.map(visit) }
+    const next = { ...action }
+    for (const key of ['value', 'key', 'credentials', 'to', 'contentSource']) {
+      if (Object.hasOwn(action, key)) next[key] = visit(action[key])
+    }
+    return next
+  })
 }
 
 export function signalUses(draft, item) {

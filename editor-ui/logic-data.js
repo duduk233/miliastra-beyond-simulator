@@ -5,6 +5,7 @@ import { incompatibleEntries, saveSpec } from '../server/player-saves.js'
 import { ArrowUpRight, LockKeyhole, Plus, Trash2 } from 'lucide'
 
 const typeNames = {
+  PlayerCredential: '玩家凭证',
   Int: '整数', Float: '浮点数', String: '字符串', Bool: '布尔值', Vector3: '三维向量', Entity: '实体', Guid: 'GUID',
   PrefabId: '元件ID', ConfigId: '配置ID', Faction: '阵营', Struct: '结构体', Dict: '字典',
 }
@@ -40,14 +41,15 @@ export function entryBytes(entry) {
 function defaultText(value) {
   return value === undefined ? '' : JSON.stringify(value)
 }
-const DICT_EDITABLE_VALUES = new Set(['Int', 'Float', 'String', 'Bool', 'Entity', 'Guid', 'PrefabId', 'ConfigId', 'Faction'])
+const DICT_EDITABLE_VALUES = new Set(['Int', 'Float', 'String', 'Bool', 'Entity', 'Guid', 'PrefabId', 'ConfigId', 'Faction', 'PlayerCredential'])
+const textType = type => type === 'String' || type === 'PlayerCredential'
 function plainDict(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 }
 function nextDictKey(value, keyType) {
   let n = 1
-  while (Object.hasOwn(value, keyType === 'String' ? `key${n}` : String(n))) n++
-  return keyType === 'String' ? `key${n}` : String(n)
+  while (Object.hasOwn(value, textType(keyType) ? `key${n}` : String(n))) n++
+  return textType(keyType) ? `key${n}` : String(n)
 }
 export function schemaUses(vars, name, save) {
   if (save) return vars.saveTemplates.filter(template => template.entries[0]?.struct === name)
@@ -131,7 +133,7 @@ export function createDataForms(React) {
     const value = spec.default === undefined ? defaultForType(type) : spec.default
     if (type === 'Bool') return e('select', { value: String(value), 'aria-label': label, onChange: event => onChange(event.target.value === 'true') },
       e('option', { value: 'true' }, t('是')), e('option', { value: 'false' }, t('否')))
-    if (type === 'String') return e('input', { type: 'text', value, 'aria-label': label, onChange: event => onChange(event.target.value) })
+    if (textType(type)) return e('input', { type: 'text', value, 'aria-label': label, onChange: event => onChange(event.target.value) })
     if (type === 'Vector3') return e('div', { className: 'qxsim-vector3' }, ['x', 'y', 'z'].map(axis =>
       e(Numeric, { key: axis, label: `${label} ${axis.toUpperCase()}`, step: 'any', value: value[axis] ?? 0, onChange: n => onChange({ ...value, [axis]: n }) })))
     if (!isList(type) && !isStruct(type) && type !== 'Dict') return e(Numeric, { value, label, step: type === 'Float' ? 'any' : 1, onChange })
@@ -152,7 +154,7 @@ export function createDataForms(React) {
     return e('div', { className: 'qxsim-dict' },
       editable ? e(React.Fragment, null,
         rows.length ? rows.map(([key, item], i) => e('div', { className: 'qxsim-dict-row', key: i },
-          e('input', { type: 'text', value: key, 'aria-label': `${t('字典键')} ${i + 1}`, inputMode: spec.keyType === 'String' ? undefined : 'numeric',
+          e('input', { type: 'text', value: key, 'aria-label': `${t('字典键')} ${i + 1}`, inputMode: textType(spec.keyType) ? undefined : 'numeric',
             onChange: event => rename(key, event.target.value) }),
           e('span', { className: 'qxsim-dict-sep', 'aria-hidden': true }, ':'),
           e(DefaultInput, { spec: { type: spec.valueType, default: item }, label: `${t('字典值')} ${i + 1}`, onChange: next => onChange({ ...value, [key]: next }) }),

@@ -80,7 +80,8 @@ test('GIA import → real index calibration → Lua correction → saved directo
     assert.match(logs, new RegExp(`copy-ready\\t${newIndex}\\t${template.guid}`))
   } finally { runtime.playStop() }
   plan = await call('script-sync', { action: 'preview' })
-  assert.ok(plan.rows.every(row => row.status === '未变化'))
+  assert.deepEqual(plan.rows.map(row => [row.id, row.status]).sort(),
+    persisted.assets.scripts.map(script => [script.id, '未变化']).sort())
   // A second edit must require a new preview and explicit confirmation.
   await patch({ op: 'updateScript', id: main.id, source: source(newIndex) + '\n-- next edit' })
   assert.equal(readFileSync(join(target, 'game/main.lua'), 'utf8'), source(newIndex))

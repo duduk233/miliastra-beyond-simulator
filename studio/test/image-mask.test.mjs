@@ -2,12 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
-import { Container, DOMAdapter, Matrix } from 'pixi.js'
 import { createRuntime } from '../../client/lua-runtime/src/index.js'
 import { createStudio } from '../index.js'
 import { paintList, playSnapshot } from '../play/session.js'
 import { renderEditorPng, renderPaintPng, renderScenePng, flattenScenePaint } from '../host-png.js'
-import { PixiPlayRenderer } from '../play/pixi-renderer.js'
+import { pixiScene } from './fixtures/pixi-scene.mjs'
 import { editorMaskProject, maskScenes, maskSamples, maskAlphas, contourScene, contourSamples, contourAlphas, disjointReverseMaskScene } from './fixtures/image-mask.mjs'
 import { imageMaskSpec, createMaskSampler, paintMaskCanvas } from '../play/image-mask.js'
 import { featherMaskAlpha } from '../play/image-mask-raster.js'
@@ -201,12 +200,7 @@ test('cropped mask layers keep backing-pixel offsets at high DPI and when partly
 })
 
 test('Pixi image and viewport masks update independently and release their resources', async t => {
-  const previous = DOMAdapter.get()
-  DOMAdapter.set({ ...previous, createCanvas })
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  Object.assign(renderer, { ready: Promise.resolve(), nodes: new Map(), scratch: new Matrix(), canvasWidth: 240, canvasHeight: 160,
-    app: { stage: new Container(), render() {}, renderer: { resize() {} } } })
-  t.after(() => { renderer.clearNodes(); DOMAdapter.set(previous) })
+  const renderer = pixiScene(t, { createCanvas })
   const scene = maskScenes().grid
   await renderer.applyScene(scene, 240, 160)
   const root = renderer.nodes.get('mask')

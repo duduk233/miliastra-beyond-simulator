@@ -1,36 +1,25 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { createStudio } from '../../studio/index.js'
-import { createWebServer } from '../server.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 
 test('control tree folds locally, keeps nested state per asset and reveals a search hit', {
   skip: !process.env.QXQY_BROWSER, timeout: 60_000,
 }, async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'qxqy-tree-browser-'))
   const studio = createStudio()
   const { selectedId, root } = studio.get()
   const host = root.children[0]
   for (let i = 0; i < 25; i++) studio.patch({ op: 'add', parentId: host.id, kind: 'textbox', name: `Entry-${i}` })
   const { tree } = studio.patch({ op: 'select', id: selectedId })
   const target = tree.at(-1).name
-  writeFileSync(join(directory, 'fixture.save.json'), JSON.stringify(studio.archiveData()))
-  const app = await createWebServer({ workspace: directory, initialPath: 'fixture.save.json', port: 0 })
-  let browser
-  t.after(async () => {
-    await browser?.close()
-    await app.close()
-    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
-  browser = await startTestBrowser(directory, ['--window-size=1366,900'])
+  const { app, browser } = await browserFixture(t, { studio, file: 'fixture.save.json', args: ['--window-size=1366,900'] })
+  await browser.disableEditorWebGL()
   const { evaluate, wait } = browser
   await browser.navigate(`${app.url}/editor`)
   await wait(`!!document.querySelector('button.qxsim-chevron')`)
   const sessionId = await evaluate(`document.querySelector('.qxsim').dataset.qxsimSessionId`)
   const state = async () => {
+    await wait(`!!document.querySelector('.qxsim-compat')`)
     const response = await fetch(`${app.url}/editor/api/get`, { method: 'POST',
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId }) })
     const { value: snap } = await response.json()

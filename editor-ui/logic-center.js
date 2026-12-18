@@ -1,6 +1,6 @@
 import { t } from '../studio/i18n.js'
 import { PLAYER_SLOTS, mirrorEntryName } from '../server/index.js'
-import { acceptsNotification, activeMirrorTemplate, DEFAULT_NOTIFICATION_LENGTH, MAX_NOTIFICATION_TEMPLATES, emptyMirrorCenter, executeCenterAction, normalizeCenterAction, normalizeMirrorCenter } from '../server/mirror-center.js'
+import { acceptsNotification, activeMirrorTemplate, MAX_INBOX_LENGTH, MAX_NOTIFICATION_TEMPLATES, MAX_TRIAL_MIRRORS, notificationQueueFull, emptyMirrorCenter, executeCenterAction, normalizeCenterAction, normalizeMirrorCenter } from '../server/mirror-center.js'
 import { MAX_LIST_LENGTH, normalizeVariables } from '../server/variables.js'
 import { ArrowUpRight, Copy, Database, Inbox, Mail, Plus, RotateCcw, Search, Trash2, UserPlus, UserRound } from 'lucide'
 import { createTools } from './tools.js'
@@ -25,9 +25,9 @@ function renameCredential(draft, index, credential) {
   const replace = value => value === old ? credential : value
   const changeMail = item => ({ ...item, to: replace(item.to), from: replace(item.from) })
   const rules = draft.rules.map(rule => ({ ...rule, actions: rule.actions.map(action => {
-    if (action.kind === 'requestMirrors' && action.mode === 'players') return { ...action, credentials: action.credentials.map(replace) }
+    if (Array.isArray(action.credentials)) return { ...action, credentials: action.credentials.map(replace) }
     if (action.kind === 'sendNotification') return changeMail(action)
-    if (action.kind === 'requestNotifications') return { ...action, to: replace(action.to) }
+    if (action.kind === 'requestNotifications' || action.kind === 'requestFriendCredentials') return { ...action, to: replace(action.to) }
     return action
   }) }))
   const rename = row => ({ ...row, credential: replace(row.credential) })
@@ -86,7 +86,7 @@ export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs, 
     const write = fields => update({ mirrors: mirrors.with(mirrors.indexOf(mirror), { ...mirror, ...fields }) })
     const otherMirror = templates?.some(item => item !== template && item.mirrors.some(row => row.credential === credential))
     const bound = otherMirror || notifications.some(row => row.from === credential || row.to === credential) || draft.rules.some(rule => rule.actions.some(action =>
-      action.from === credential || action.to === credential || action.credentials?.includes(credential)))
+      action.from === credential || action.to === credential || (Array.isArray(action.credentials) && action.credentials.includes(credential))))
     const without = mirrors.filter(item => item !== mirror)
     return e(React.Fragment, null,
       heading(t('模拟玩家'), null, remove(t(otherMirror ? '其他模板中仍有此玩家的镜像' : bound ? '玩家已被通知或节点引用' : '删除模拟玩家'), () => update({ players: remaining(players, index), mirrors: without }), bound)),
@@ -95,9 +95,9 @@ export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs, 
         input('玩家昵称', nickname, nickname => change({ nickname })),
         select('试玩座位', seat, [option('', t('离线玩家')), ...PLAYER_SLOTS.map((slot, i) => option(i + 1, slot, players.some(p => p !== player && p.seat === i + 1)))],
           value => change({ seat: value ? Number(value) : undefined }))),
-      heading(t('镜像存档数据'), template?.name, mirror && remove(t('删除镜像'), () => update({ mirrors: without }))),
+      heading(t('镜像存档数据'), template && `${template.name} · ${mirrors.length}/${MAX_TRIAL_MIRRORS}`, mirror && remove(t('删除镜像'), () => update({ mirrors: without }))),
       !template ? empty(Database, '未启用镜像存档', button('配置镜像模板', ArrowUpRight, configure)) :
-      !mirror ? empty(Database, '暂无镜像', button('创建镜像', Plus, () => update({ mirrors: [...mirrors, { credential, key: 0, rows: rowValues(entries) }] }))) :
+      !mirror ? empty(Database, '暂无镜像', button('创建镜像', Plus, () => update({ mirrors: [...mirrors, { credential, key: 0, rows: rowValues(entries) }] }), mirrors.length >= MAX_TRIAL_MIRRORS)) :
         e(React.Fragment, null,
           e('div', { className: 'qxsim-fixture-key' }, e('strong', null, `1. ${t('主键')}`), e('span', null, typeName('Int')),
             e(Numeric, { label: t('主键'), value: mirror.key, onChange: key => write({ key }) })),
@@ -120,13 +120,16 @@ export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs, 
     const item = notifications[index]
     const template = notificationTemplates.find(row => row.id === item.configId)
     const schema = draft.variables.structs.find(row => row.name === template?.struct)
+    const others = { notifications: remaining(notifications, index) }
     const write = fields => update({ notifications: notifications.with(index, { ...item, ...fields }) })
     return e(React.Fragment, null,
       heading(t('待收通知'), `#${index + 1}`, remove(t('删除通知'), () => update({ notifications: remaining(notifications, index) }))),
       e('div', { className: 'qxsim-center-fields' },
         select('发送者', item.from, playerOptions(center), from => write({ from })),
-        select('收件人', item.to, playerOptions(center), to => write({ to })),
-        select('通知模板', item.configId, templateOptions(center), id => write({ configId: Number(id), content: {} }))),
+        select('收件人', item.to, center.players.map(player => option(player.credential, nameOf(player),
+          player.credential !== item.to && template && notificationQueueFull(center, player.credential, template))), to => write({ to })),
+        select('通知模板', item.configId, notificationTemplates.map(row => option(row.id, `${row.id} · ${row.name}`,
+          row.id !== item.configId && notificationQueueFull(others, item.to, row))), id => write({ configId: Number(id), content: {} }))),
       heading(t('通知内容'), template?.struct),
       e(Members, { value: item.content, schema, onChange: content => write({ content }) }))
   }
@@ -143,7 +146,9 @@ export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs, 
         button('添加玩家通知模板', Plus, add, !choices.length || list.length >= MAX_NOTIFICATION_TEMPLATES)),
       list.map((item, i) => {
         const write = fields => update({ notificationTemplates: list.with(i, { ...item, ...fields }) })
-        const used = notifications.some(row => row.configId === item.id) || draft.rules.some(rule => rule.actions.some(action => action.configId === item.id))
+        const lastBinding = !list.some(other => other !== item && other.struct === item.struct)
+        const used = notifications.some(row => row.configId === item.id) || draft.rules.some(rule =>
+          (lastBinding && rule.event === 'notificationsReceived' && rule.struct === item.struct) || rule.actions.some(action => action.configId === item.id))
         const drop = () => update({ notificationTemplates: remaining(list, i) })
         return e('div', { key: i, className: 'qxsim-center-row' }, e('code', null, `#${i + 1}`),
           e('div', { className: 'qxsim-center-fields' }, input('通知模板名称', item.name, name => write({ name })),
@@ -153,7 +158,7 @@ export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs, 
             choices.map(schema => option(schema.name, schema.name)))),
             button('编辑基础结构体', ArrowUpRight, () => openSchemas(item.struct, false)),
             e(Switch, { label: t('限制通知队列最大长度'), checked: item.limitEnabled !== false, onChange: limitEnabled => write({ limitEnabled }) }),
-            item.limitEnabled !== false && number('通知队列最大长度', item.maxLength ?? DEFAULT_NOTIFICATION_LENGTH, maxLength => write({ maxLength }), 1, 2147483647),
+            item.limitEnabled !== false && number('通知队列最大长度', item.maxLength ?? MAX_INBOX_LENGTH, maxLength => write({ maxLength }), 1, MAX_INBOX_LENGTH),
             used ? e(Field, { label: t('配置 ID') }, e('div', { className: 'qxsim-logic-target' }, `${item.id} · ${t('已引用')}`)) :
               number('配置 ID', item.id, id => write({ id }), 1, 2147483647)),
           remove(t(used ? '模板已被通知或节点引用' : '删除模板'), drop, used))
@@ -260,15 +265,18 @@ export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs, 
       update({ players: [...players, ...more], mirrors: [...mirrors, ...more.map(({ credential }, i) => ({ credential, key: mirrors.length + i + 1, rows: rowValues(entries) }))] })
       setFilter(''); pick(players.length)
     }
+    const available = mail && notificationTemplates.length && players.find(player => notificationTemplates.some(item => !notificationQueueFull(center, player.credential, item)))
     function addMail() {
       if (!players.length) return switchArea('pool')
       if (!notificationTemplates.length) return setPage('template')
-      const item = { from: (players[1] || players[0]).credential, to: players[0].credential, configId: notificationTemplates[0].id, content: {} }
+      const to = available.credential
+      const { id: configId } = notificationTemplates.find(item => !notificationQueueFull(center, to, item))
+      const item = { from: (players.find(player => player !== available) || available).credential, to, configId, content: {} }
       update({ notifications: [...notifications, item] })
       setFilter(''); pick(notifications.length)
     }
     const mailLabel = !players.length ? '添加模拟玩家' : !notificationTemplates.length ? '配置通知模板' : '添加通知'
-    const add = mail ? button(mailLabel, players.length && notificationTemplates.length ? Plus : ArrowUpRight, addMail) : button('添加模拟玩家', UserPlus, () => addPlayers(1))
+    const add = mail ? button(mailLabel, players.length && notificationTemplates.length ? Plus : ArrowUpRight, addMail, !!players.length && !!notificationTemplates.length && !available) : button('添加模拟玩家', UserPlus, () => addPlayers(1), mirrors.length >= MAX_TRIAL_MIRRORS)
     return e(React.Fragment, null,
       e('aside', { className: 'qxsim-logic-sidebar' },
         e(Tabs, { items: areas, current: area, choose: switchArea }),
@@ -284,7 +292,7 @@ export function createMirrorCenter(React, { Field, Numeric, DefaultInput, Tabs, 
         })),
         e('div', { className: 'qxsim-logic-add' }, add, !mail && e('div', { className: 'qxsim-center-batch' },
           e(Numeric, { value: batch, label: t('批量生成数量'), onChange: setBatch, min: 1, max: MAX_LIST_LENGTH }),
-          button('批量生成', Copy, () => addPlayers(batch), !Number.isInteger(batch) || batch < 1)))),
+          button('批量生成', Copy, () => addPlayers(batch), !Number.isInteger(batch) || batch < 1 || (template && mirrors.length + batch > MAX_TRIAL_MIRRORS))))),
       e('main', { className: 'qxsim-logic-content' },
         e('div', { className: 'qxsim-center-toolbar' }, e(Tabs, { items: mail ? mailTabs : poolTabs, current: page, choose: setPage }),
           !mail && button('查看镜像模板', ArrowUpRight, openMirror)), alert,

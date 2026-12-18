@@ -1,21 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createWebServer } from '../server.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 
 test('WebMCP edits the open editor, respects pending drafts and checks a separate fresh round', { skip: !process.env.QXQY_BROWSER }, async t => {
-  const workspace = mkdtempSync(join(tmpdir(), 'qxqy-logic-tools-'))
-  const app = await createWebServer({ workspace, port: 0 })
-  let browser
-  t.after(async () => {
-    await browser?.close()
-    await app.close()
-    rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
-  browser = await startTestBrowser(workspace, ['--enable-features=WebMCP'])
+  const { app, browser, workspace } = await browserFixture(t, { args: ['--enable-features=WebMCP'] })
   const { evaluate, wait } = browser
   await browser.navigate(`${app.url}/editor`)
   await wait(`!!document.querySelector('.qxsim-editor-nav')`)

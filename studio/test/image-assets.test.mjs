@@ -279,7 +279,7 @@ end` }]
   }
 })
 
-test('the preplaced primitive image capability does not widen the existing template policy', t => {
+test('GRID73 and JOINT73G: dynamic image type is writable and swaps keep Stretch and fill state', t => {
   const archive = createStudio().archiveData()
   archive.assets.client.root.children = [createNode('image', { guid: 1073742100, imageId: 100001,
     children: [createNode('image', { name: 'Child', imageId: 100001 })] })]
@@ -290,8 +290,16 @@ test('the preplaced primitive image capability does not widen the existing templ
 function OnStart()
   local root = assert(game.InstantiateClientUIControl(1073742100, script.object))
   for _, image in ipairs({root, assert(root:GetChild("Child"))}) do
-    assert(image.imageType == nil)
-    assert(not pcall(function() image.imageType = Enum.ImageType.Stretch end))
+    image.imageType = Enum.ImageType.Stretch
+    image:SetFillHorizontal(Enum.ImageFillHorizontalType.Left,0.25)
+    for _,id in ipairs({100002,106030,101019,100001,100003,100004,100005,100006}) do
+      image:SetImage(Enum.ImageSource.StaticReference,id)
+      assert(image.imageType == Enum.ImageType.Stretch)
+      assert(image.fillType == Enum.ImageFillType.Horizontal and image.fillAmount == 0.25)
+      image.imageType = Enum.ImageType.Basic
+      assert(image.imageType == Enum.ImageType.Basic)
+      image.imageType = Enum.ImageType.Stretch
+    end
   end
 end` })
   assert.equal(studio.playStart().mountError, null)

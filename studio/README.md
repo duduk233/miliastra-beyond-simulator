@@ -50,6 +50,8 @@ Authoring JSON、GIA、四平台布局、试玩编排、日志、回放与断言
 
 旧存档入口迁移规则：已有平台值优先；缺少键鼠/触屏值时取同设备 16:9 画布，再按预设顺序取其他画布；手柄缺值继承对应键鼠/触屏值；完全无来源才用默认值。冲突和补缺通过 `migrationWarnings` 返回。迁移复制输入并移除旧画布表，不自动改写磁盘；五套旧布局不能保证无损转为四平台。
 
+v1–v3 单人档中，省略事件和监听实体、直接写 `PlayerSelf` 变量的旧信号规则迁移为 `Player1` 监听，并返回警告。显式关卡监听、多人档和 v4 仍执行现行校验。
+
 同步关闭只写当前平台；开启时按各平台自身父矩形投影到其余平台。切换宽高比不写参数。GIA 向量已存在时，省略的标量表示 0；只有整向量缺失才采用默认值。
 
 `test/platform-layout.test.mjs` 覆盖迁移、幂等、四平台/五视口、零分量与失败原子性；这些检查验证模拟器布局契约，真机像素一致性未确认。
@@ -89,7 +91,7 @@ Runtime 保留 Lua `EnumItem` 身份，`play/session.js` 在 scene/paint 边界�
 
 ## 图片填充渲染边界
 
-模拟器试玩及试玩 PNG 按 Lua 设置的 `fillType`、方向和 `fillAmount` 裁切图片，运行时投影不检查检视器的填充开关。`SetFillHorizontal`、`SetFillVertical`、`SetFillRadial90`、`SetFillRadial180`、`SetFillRadial360` 和字段赋值共用此路径，`fillAmount` 可以用 Tween 变化。`0` 不画图片，`1` 显示整图，`SetFillUnused()` 取消进度裁切。2026-12-07 PC 真机对照中，从关闭填充的 `100001` 图片模板实例化并换成 `100006`，调用 `SetFillRadial360(Top, 0.25)` 后读回 `0.25`，画面仍是整圈。需分别验证模板开关和换图的影响。完整工作区证据见 `probes/sibling-order-20260928/rain-layer-probe/README.md`。
+先在图片模板打开「按进度填充」。关闭时 Lua 仍能写入、读回进度，但试玩和试玩 PNG 显示整图。开启时按 `fillType`、方向和 `fillAmount` 裁切。`SetFillHorizontal`、`SetFillVertical`、`SetFillRadial90`、`SetFillRadial180`、`SetFillRadial360` 和字段赋值共用此路径，`fillAmount` 可以用 Tween 变化。`0` 不画图片，`1` 显示整图，`SetFillUnused()` 取消进度裁切。2026-12-07 PC 真机对照中，从关闭填充的 `100001` 图片模板实例化并换成 `100006`，调用 `SetFillRadial360(Top, 0.25)` 后读回 `0.25`，画面仍是整圈。完整工作区证据见 `probes/sibling-order-20260928/rain-layer-probe/README.md`。
 
 径向效果与 [Miliastra-image-editor-webui 的 `maskPreview.ts`](https://github.com/duduk233/Miliastra-image-editor-webui/blob/main/frontend/src/maskPreview.ts) 对齐：90° 从所选角、180° 从所选边的中点、360° 从图片中心朝所选边开始，均顺时针。`play/image-fill.js` 先在归一化图片坐标求裁切区域，再按宽高拉伸；编辑画布、编辑器 PNG、试玩 Pixi 与试玩 PNG 共用。2026-12-05 对齐了用户 Radial90 左下起点 50% 真机对照支持的尺寸行为：拉宽图片时分界随对角线变化。旧版直接用像素角度，非正方形图片会偏离此规则。填充随图片变换，只裁图片本身，不改变子控件、点击范围或遮罩轮廓。编辑画布不执行 Lua，按 Authoring 的 `enableFill` 与参数显示。
 
@@ -119,7 +121,7 @@ TORDER-01 同日六行原生端回传补充了 Radial180 Top 25%、Radial360 Top
 
 **后台**：页面隐藏或离开试玩视图时发送 `release`，Lua 改由 Worker 定时器继续推进；页面超过 1 秒没有发帧（崩溃或冻结）时同样交回 Worker。这与 PC 客户端在后台照常运行一致，依据见完整工作区 `knowledge/fact.md` 的 BGTICK 条。隐藏期间页面每分钟发一次 `release` 心跳，避免 Web 编辑器把无请求超过 15 分钟的 Worker 当作闲置清理；心跳同时让被抢占的隐藏页面得知已被接管。页面回到前台后，首帧 dt 为一个目标帧间隔，Worker 已经推进的时间不会重复计入。没有页面驱动时，工具调用 `get` 会先把 Worker 时钟追到当前时间。
 
-**回放边界**：回放用例仍按固定 `dt` 重放。由页面驱动的试玩保存的用例，输入事件会按录制时间落到固定步长网格上，重放的 Lua 逐帧状态不保证与录制时一致。
+**回放边界**：用例保存初始视角 `initialViewPlayerIndex`、人数、画布、语言与初始玩家存档，旧用例缺视角时从玩家 1 开始。按帧号乘固定 `dt` 重放，避免每帧取整产生累计偏移。页面录制的输入会落到固定步长网格上，重放的 Lua 逐帧状态不保证与录制时一致。
 
 `play/session.js` 的 `tree-v1` revision 只随场景实际变化推进；每个查看端传自己的 `sceneRev`，静止场景返回同版本空增量。缓存只存当前节点及有界变更 ID 历史（最多120次变更、累计10,000个ID），跨版本合并为当前 `changed` / `removed`。首次、过旧/未来版本或切换玩家返回完整 `reset`。浏览器同时传 `sceneSessionId`（快照中的 `audio.sessionId` 标识整局试玩），Worker 重建后标识不匹配即重置，避免跨局同号；只传 revision 的调用者须在新局主动读取完整场景。响应与缓存隔离，多个查看端互不消耗增量。
 

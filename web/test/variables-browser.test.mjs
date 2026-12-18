@@ -1,28 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createWebServer } from '../server.js'
 import { createStudio } from '../../studio/index.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 
 test('variable definitions, save templates and row-field rules survive edit and reload', { skip: !process.env.QXQY_BROWSER, timeout: 90_000 }, async t => {
-  const temp = mkdtempSync(join(tmpdir(), 'qxqy-variables-'))
   const studio = createStudio()
   studio.patch({ op: 'setServerLogic', logic: { rules: [{
     id: 'earn', entityType: 'PlayerSelf', signalName: 'Earn',
     actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Reward', value: { fromSignalParam: 0 } }],
   }] } })
-  writeFileSync(join(temp, 'game.save.json'), JSON.stringify(studio.archiveData()))
-  const app = await createWebServer({ workspace: temp, initialPath: 'game.save.json', port: 0 })
-  let browser
-  t.after(async () => {
-    await browser?.close()
-    await app.close()
-    rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
-  browser = await startTestBrowser(temp)
+  const { app, browser } = await browserFixture(t, { studio })
   const { evaluate, wait } = browser
   const click = text => evaluate(`(() => {
     const button = [...document.querySelectorAll('button')].find(row => row.textContent.trim() === ${JSON.stringify(text)});
@@ -119,7 +106,8 @@ test('variable definitions, save templates and row-field rules survive edit and 
   await click('玩家实体')
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.qxsim-logic-nav button strong')].map(el=>el.textContent)`), ['1_chip_1', 'Round'])
   assert.equal(await evaluate(`document.querySelector('.qxsim-logic-nav [aria-current=true]').title`), '1_chip_1')
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.qxsim-metric strong')].map(el=>el.textContent)`), ['12', '2', '624'])
+  // 7.3 editor sample: Int + IntList(max 10) occupies 172 units per row.
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.qxsim-metric strong')].map(el=>el.textContent)`), ['12', '2', '2064'])
   assert.equal(await evaluate(`document.querySelector('[aria-label="删除变量"]')`), null)
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.qxsim-save-detail .qxsim-data-meta code')].map(el=>el.textContent)`), ['1_chip_1', '结构体列表', '局内存档结构体 · WalletRow'])
   await click('查看存档模板')

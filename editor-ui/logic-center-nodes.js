@@ -11,6 +11,8 @@ export const callbackEvents = {
   mirrorReceived: { label: '镜像存档获取时', action: 'requestMirrors', actionLabel: '请求镜像存档' },
   notificationSent: { label: '通知发送结果获取时', action: 'sendNotification', actionLabel: '请求向玩家发送通知' },
   notificationsReceived: { label: '玩家通知获取时', action: 'requestNotifications', actionLabel: '请求玩家通知' },
+  playerNicknamesReceived: { label: '玩家昵称获取时', action: 'requestPlayerNicknames', actionLabel: '请求玩家昵称' },
+  friendCredentialsReceived: { label: '拥有存档数据的好友的玩家凭证获取时', action: 'requestFriendCredentials', actionLabel: '请求拥有存档数据的好友的玩家凭证' },
 }
 export const isCallbackEvent = event => Object.hasOwn(callbackEvents, event)
 export const callbackOfAction = kind => Object.keys(callbackEvents).find(event => callbackEvents[event].action === kind)
@@ -20,7 +22,7 @@ const resultFields = {
     { name: 'success', type: 'Bool', label: '是否成功' },
     { name: 'eventName', type: 'String', label: '回调事件名' },
     { name: 'count', type: 'Int', label: '镜像数量' },
-    { name: 'credentials', type: 'StringList', label: '镜像玩家凭证' },
+    { name: 'credentials', type: 'PlayerCredentialList', label: '镜像玩家凭证' },
     { name: 'mirrors', type: 'Dict', label: '镜像字典' },
   ],
   notificationSent: [
@@ -34,8 +36,16 @@ const resultFields = {
     { name: 'configId', type: 'ConfigId', label: '通知模板ID' },
     { name: 'count', type: 'Int', label: '通知数量' },
     { name: 'contents', type: 'StructList', label: '通知内容' },
-    { name: 'senders', type: 'StringList', label: '发送者凭证' },
+    { name: 'senders', type: 'PlayerCredentialList', label: '发送者凭证' },
+    { name: 'recipient', type: 'Entity', label: '获取通知的玩家实体' },
   ],
+  playerNicknamesReceived: [{ name: 'nicknames', type: 'Dict', label: '玩家昵称字典' }],
+  friendCredentialsReceived: [{ name: 'credentials', type: 'PlayerCredentialList', label: '玩家凭证列表' }],
+}
+for (const fields of Object.values(resultFields)) {
+  if (!fields.some(field => field.name === 'success')) fields.unshift(
+    { name: 'success', type: 'Bool', label: '是否成功' }, { name: 'eventName', type: 'String', label: '回调事件名' })
+  fields.push({ name: 'status', type: 'String', label: '请求结果' })
 }
 export const resultSpecs = event => resultFields[event] || []
 export const resultRef = name => ({ fromResult: name })
@@ -49,9 +59,11 @@ export function defaultResultRef(event, target) {
   const prefer = {
     Bool: ['success'], Int: ['count', 'configId'], Float: ['count', 'configId'], Faction: ['count', 'configId'],
     String: ['eventName'], ConfigId: ['configId'], StringList: ['credentials', 'senders'],
-    StructList: ['contents'], Dict: ['mirrors'],
+    PlayerCredential: ['credentials', 'senders'], PlayerCredentialList: ['credentials', 'senders'],
+    StructList: ['contents'], Dict: ['mirrors', 'nicknames'], Entity: ['recipient'],
   }[target?.type] || []
   const field = prefer.map(name => fields.find(item => item.name === name)).find(Boolean) || fields[0]
+  if (target?.type === 'PlayerCredential' && field?.type === 'PlayerCredentialList') return { fromResult: field.name, index: 0 }
   return field ? resultRef(field.name) : { fromResult: 'success' }
 }
 
@@ -124,7 +136,15 @@ export function createCenterNodes(React, { Field, Numeric, Switch }) {
         !known && value && option(String(value), `${t('配置ID')} ${value} · ${t('不在中心')}`),
         templates.map(template => option(String(template.id), templateLabel(template)))))
   }
-  function RequestMirrors({ action, onChange, center, openCenter }) {
+  function CredentialList({ action, onChange, center, openCenter, valuePort }) {
+    const dynamic = action.credentials && !Array.isArray(action.credentials)
+    const update = credentials => onChange({ credentials })
+    return e(React.Fragment, null,
+      e(Switch, { label: t('连接凭证列表'), checked: !!dynamic, onChange: on => update(on ? { fromVariable: { entityType: 'Level', name: '' } } : []) }),
+      dynamic ? valuePort(action.credentials, update, t('玩家凭证列表'), { type: 'PlayerCredentialList' })
+        : e(PlayerChecks, { value: action.credentials, onChange: update, center, openCenter }))
+  }
+  function RequestMirrors({ action, onChange, center, openCenter, valuePort }) {
     const mode = action.mode || 'random'
     return e('div', { className: 'qxsim-logic-fields' },
       e(EventName, { value: action.eventName, placeholder: 'Mirror', onChange: eventName => onChange({ eventName }) }),
@@ -135,9 +155,9 @@ export function createCenterNodes(React, { Field, Numeric, Switch }) {
       mode === 'range' && e(React.Fragment, null,
         e(Field, { label: t('主键最小值') }, e(Numeric, { label: t('主键最小值'), value: action.min ?? 0, onChange: min => onChange({ min }) })),
         e(Field, { label: t('主键最大值') }, e(Numeric, { label: t('主键最大值'), value: action.max ?? 0, onChange: max => onChange({ max }) }))),
-      mode === 'players' && e(PlayerChecks, { value: action.credentials, onChange: credentials => onChange({ credentials }), center, openCenter }))
+      mode === 'players' && e(CredentialList, { action, onChange, center, openCenter, valuePort }))
   }
-  function SendNotification({ action, onChange, center, openCenter, vars, DefaultInput, allowSelf }) {
+  function SendNotification({ action, onChange, center, participants, openCenter, vars, DefaultInput, allowSelf, valuePort }) {
     const players = center?.players || []
     const templates = center?.notificationTemplates || []
     const template = templates.find(item => item.id === action.configId)
@@ -145,29 +165,33 @@ export function createCenterNodes(React, { Field, Numeric, Switch }) {
     const content = action.content && typeof action.content === 'object' && !Array.isArray(action.content) ? action.content : {}
     function pickTemplate(configId) {
       const nextTemplate = templates.find(item => item.id === configId)
-      onChange({ configId, content: contentForTemplate(nextTemplate, vars) })
+      onChange({ configId, content: contentForTemplate(nextTemplate, vars), contentSource: undefined })
     }
     return e('div', { className: 'qxsim-logic-fields' },
       e(EventName, { value: action.eventName, placeholder: 'Sent', onChange: eventName => onChange({ eventName }) }),
-      e(PlayerSelect, { label: t('发送者'), value: action.from, allowSelf, center, onChange: from => onChange({ from }) }),
-      e(PlayerSelect, { label: t('接收者'), value: action.to || '', center, onChange: to => onChange({ to }) }),
+      e(PlayerSelect, { label: t('发送者'), value: action.from, allowSelf, center: { players: participants }, onChange: from => onChange({ from }) }),
+      e(Switch, { label: t('连接目标玩家凭证'), checked: typeof action.to === 'object', onChange: on => onChange({ to: on ? { fromPlayer: { entityType: allowSelf ? 'PlayerSelf' : 'Player1', field: 'credential' } } : players[0]?.credential || '' }) }),
+      typeof action.to === 'object' ? valuePort(action.to, to => onChange({ to }), t('目标玩家凭证'), { type: 'PlayerCredential' })
+        : e(PlayerSelect, { label: t('接收者'), value: action.to || '', center, onChange: to => onChange({ to }) }),
       e(TemplateSelect, { value: action.configId, onChange: pickTemplate, center }),
       !players.length && e(CenterHint, { text: t('中心还没有玩家。'), openCenter }),
       !templates.length && e(CenterHint, { text: t('中心还没有通知模板。'), openCenter }),
       template && !schema && e(CenterHint, { text: t`找不到通知结构体 ${template.struct}，请先在基础结构体里创建。` }),
-      template && schema && e('div', { className: 'wide' },
+      schema && e(Switch, { label: t('连接通知结构体'), checked: !!action.contentSource, onChange: on => onChange({ contentSource: on ? { makeStruct: {} } : undefined }) }),
+      schema && action.contentSource && valuePort(action.contentSource, contentSource => onChange({ contentSource }), t('通知内容'), { type: 'Struct', struct: schema.name, fields: schema.fields }),
+      template && schema && !action.contentSource && e('div', { className: 'wide' },
         e('div', { className: 'qxsim-query-route' }, e('strong', null, t('通知内容')), e('small', { className: 'qxsim-muted' }, template.struct)),
         e('div', { className: 'qxsim-logic-fields' }, schema.fields.map(field => e(Field, { key: field.name, label: `${field.name} · ${typeName(field.type)}` },
           e(DefaultInput, { spec: { ...field, default: content[field.name] ?? field.default }, label: `${t('通知内容')} ${field.name}`,
             onChange: value => onChange({ content: { ...content, [field.name]: value } }) }))))))
   }
-  function RequestNotifications({ action, onChange, center, openCenter, allowSelf }) {
+  function RequestNotifications({ action, onChange, center, participants, openCenter, allowSelf }) {
     const templates = center?.notificationTemplates || []
     return e('div', { className: 'qxsim-logic-fields' },
       e(EventName, { value: action.eventName, placeholder: 'Inbox', onChange: eventName => onChange({ eventName }) }),
-      e(PlayerSelect, { label: t('接收对象'), value: action.to, allowSelf, center, onChange: to => onChange({ to }) }),
+      e(PlayerSelect, { label: t('接收对象'), value: action.to, allowSelf, center: { players: participants }, onChange: to => onChange({ to }) }),
       e(TemplateSelect, { value: action.configId, onChange: configId => onChange({ configId }), center }),
       !templates.length && e(CenterHint, { text: t('中心还没有通知模板。'), openCenter }))
   }
-  return { CenterHint, EventName, PlayerSelect, PlayerChecks, TemplateSelect, RequestMirrors, SendNotification, RequestNotifications }
+  return { CenterHint, EventName, PlayerSelect, PlayerChecks, TemplateSelect, RequestMirrors, SendNotification, RequestNotifications, CredentialList }
 }

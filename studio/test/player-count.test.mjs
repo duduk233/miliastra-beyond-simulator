@@ -4,20 +4,8 @@ import { createStudio } from '../index.js'
 import { SimulatorController } from '../host/controller.js'
 
 function logic(playerCount) {
-  return {
-    version: 1,
-    ...(playerCount === undefined ? {} : { playerCount }),
-    rules: [],
-  }
+  return { version: 1, playerCount, rules: [] }
 }
-
-test('no configured player count keeps the existing one-player default', t => {
-  const studio = createStudio()
-  t.after(() => studio.playStop())
-  const started = studio.playStart()
-  assert.equal(started.playerCount, 1)
-  assert.equal(started.players.length, 1)
-})
 
 test('configured player count seeds play and survives archive save/load', t => {
   const studio = createStudio({ serverLogic: logic(3) })
@@ -28,16 +16,25 @@ test('configured player count seeds play and survives archive save/load', t => {
   assert.equal(started.players.length, 3)
   assert.ok(started.server.vars.Player3)
 
-  const archive = JSON.parse(Buffer.from(studio.exportData('save').data, 'base64').toString('utf8'))
+  const { data } = studio.exportData('save')
+  const archive = JSON.parse(Buffer.from(data, 'base64').toString('utf8'))
   assert.equal(archive.serverLogic.playerCount, 3)
   const restored = createStudio(archive)
   t.after(() => restored.playStop())
+  assert.equal(restored.playStart().playerCount, 3)
+  restored.playStop()
+  restored.patch({ op: 'setServerLogic', logic: logic(1) })
+  restored.importData('json', data)
+  assert.equal(restored.get().serverLogic.playerCount, 3)
   assert.equal(restored.playStart().playerCount, 3)
 })
 
 test('setServerLogic applies on the next start; explicit counts stay sticky and reset on stop', t => {
   const studio = createStudio()
   t.after(() => studio.playStop())
+  const initial = studio.playStart()
+  assert.equal(initial.playerCount, 1)
+  assert.equal(initial.players.length, 1)
   studio.patch({ op: 'setServerLogic', logic: logic(2) })
   assert.equal(studio.playStart().playerCount, 2)
 
@@ -62,16 +59,6 @@ test('shrinking the configured count repairs an out-of-range current view', t =>
   const one = studio.playStart()
   assert.equal(one.playerCount, 1)
   assert.equal(one.viewPlayerIndex, 1)
-})
-
-test('archive import carries the configured count into play', t => {
-  const source = createStudio({ serverLogic: logic(4) })
-  const target = createStudio()
-  t.after(() => source.playStop())
-  t.after(() => target.playStop())
-  target.importData('json', source.exportData('save').data)
-  assert.equal(target.get().serverLogic.playerCount, 4)
-  assert.equal(target.playStart().playerCount, 4)
 })
 
 test('replay keeps its explicit player count over the project setting', t => {

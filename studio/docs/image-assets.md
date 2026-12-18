@@ -95,7 +95,7 @@ image.imageType = Enum.ImageType.Basic
 image.imageType = Enum.ImageType.Stretch
 ```
 
-**Lua 策略：** Studio 对内置静态引用白名单中非基础图元维持 `Basic` / `Stretch` 读写。动态收录的 ID 只扩充预览目录。预置控件当前使用 `100001` 时也可读写，使用 `100002` 时只开放已验证的读取（包括换图前后按当前素材判定）。其余基础图元、模板动态实例上的基础图元、Prefab 和其他未知来源维持原有限制。字段不依赖联网或边框。可读但未指定类型时，Lua 读 `Basic`（GIA 的默认值）。编辑器和渲染端对未指定的类型仍按素材边框自动选择。Lua `SetImage` 在受支持素材间保留已指定的 `Basic`。未验证的 `Stretch` 起点换图维持模拟器原有的清除策略。直接使用独立 Runtime 时，可注入 `imageTypeAccess(id, source, fromTemplate)` 并返回 `'rw'`、`'ro'` 或 `null`。缺省不开字段，旧 `canSelectImageType` 仍可用于注入可读写条件。
+**Lua 策略：** Studio 对内置静态引用白名单开放 `Basic` / `Stretch` 读写，含预置和动态图片。JOINT73G/L 与 GRID73 实测覆盖六种基础图元。动态收录的 ID 只扩充预览目录。Prefab 和其他未知来源维持原有限制。字段不依赖联网或边框。可读但未指定类型时，Lua 读 `Basic`（GIA 的默认值）。编辑器和渲染端对未指定的类型仍按素材边框自动选择。`SetImage` 在支持的素材间保留已指定的类型；JOINT73G 实测 Stretch 在边框图与普通图、矩形与圆形互换后保留。独立 Runtime 可注入 `imageTypeAccess(id, source, fromTemplate)` 并返回 `'rw'`、`'ro'` 或 `null`。缺省不开字段，旧 `canSelectImageType` 仍可用于注入可读写条件。
 
 **真机证据与边界**　完整知识工作区 `probes/image-transform-type/device-20261121.md` 的 PC 回传中，预置 `106030`、`101019`、`100001` 都能读写，使用 `SetImage` 换到这三种素材后，写入前读 `Basic`，写入后读回 `Stretch`。`101019` 无边框，`100001` 为基础矩形，类型变更都未见外观差异。用户报告原生编辑器不开放这两种素材的拉伸，这不影响 Lua 字段。换图起点均为 `Basic`，不能分辨保留还是重置。旧 Flappy Fish 动态实例拒写是独立观察，未确认实例可用 `pcall`。
 

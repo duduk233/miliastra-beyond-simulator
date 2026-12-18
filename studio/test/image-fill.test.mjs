@@ -8,7 +8,7 @@ import { renderPaintPng, renderScenePng, renderEditorPng } from '../host-png.js'
 import { PixiPlayRenderer } from '../play/pixi-renderer.js'
 import { imageFillClip } from '../play/image-fill.js'
 
-function fixture(t, imageId = 100001, children = []) {
+function fixture(t, imageId = 100001, children = [], enableFill = true) {
   const runtime = createRuntime({ canvasWidth: 240, canvasHeight: 160 })
   t.after(() => runtime.destroy())
   const root = runtime.addRoot({
@@ -20,13 +20,14 @@ function fixture(t, imageId = 100001, children = []) {
       name: 'Image', kind: 'image', active: true, visible: true,
       sizeDeltaX: 100, sizeDeltaY: 80,
       anchorMinX: 0.5, anchorMaxX: 0.5, anchorMinY: 0.5, anchorMaxY: 0.5,
-      pivotX: 0.5, pivotY: 0.5, imageId, imageColor: 0xffffffff, children,
+      pivotX: 0.5, pivotY: 0.5, imageId, imageColor: 0xffffffff, children, enableFill,
     }],
   })
   const control = root.GetChild('Image')
   const session = { runtime, compiled: { canvasId: 'pc-16-9', platform: 'PC' }, history: [] }
   const script = runtime.mountScript({ path: 'fill-test', control: root, source: `
 local image = script.object:GetChild('Image')
+function ReadProgress() return image.fillAmount end
 function FillHorizontal(direction, amount)
   image:SetFillHorizontal(Enum.ImageFillHorizontalType[direction], amount)
   assert(image.fillHorizontalType == Enum.ImageFillHorizontalType[direction])
@@ -132,13 +133,18 @@ test('PNG horizontal and vertical fill obey independent quarter pixels for 0, ha
   assert.deepEqual(quarterPoints.map(([x, y]) => isWhite(at(x, y))), [true, true, true, true], 'Unused cancels clipping even after amount zero')
 })
 
-test('Pixi uses image-local masks for all four half fills, hides zero, and removes masks for Unused', t => {
-  const f = fixture(t)
+function pixiFill(t) {
   const renderer = Object.create(PixiPlayRenderer.prototype)
   renderer.scratch = new Matrix()
   renderer.canvasHeight = 160
   const root = new Container()
-  t.after(() => root.destroy({ children: true }))
+  t.after(() => { renderer.clearVisual(root); root.destroy() })
+  return { renderer, root }
+}
+
+test('Pixi uses image-local masks for all four half fills, hides zero, and removes masks for Unused', t => {
+  const f = fixture(t)
+  const { renderer, root } = pixiFill(t)
   for (const entry of directions) for (const amount of [0, 0.5, 1]) {
     f.setFill(entry.axis, entry.direction, amount)
     renderer.updateNode(root, f.node())
@@ -162,6 +168,18 @@ test('Pixi uses image-local masks for all four half fills, hides zero, and remov
   assert.equal(root.__visual.children.length, 1)
 })
 
+test('RAIN-LAYER: progress is readable but cannot clip a template with fill disabled', async t => {
+  const f = fixture(t, 100001, [], false)
+  f.setFill('Radial360', 'Top', 0.25)
+  assert.equal(f.invoke('ReadProgress'), 0.25)
+  for (const png of [renderScenePng(f.scene(), 240, 160), renderPaintPng(paintList(f.session), 240, 160)]) {
+    const at = await pixels(png)
+    assert.ok(quarterPoints.every(([x,y]) => isWhite(at(x,y))))
+  }
+  f.invoke('DirectFields')
+  assert.equal(f.node().fillType, 'Unused')
+})
+
 // Screen quadrants of a non-square rectangle, away from sector boundaries.
 // The cut is computed in normalized image coordinates and stretched afterward.
 const radialSamples = [[90, 50], [150, 50], [90, 110], [150, 110]]
@@ -183,12 +201,7 @@ const radialCases = [
 
 test('radial fills match independent pixels in editor PNG, play PNG and Pixi for all origins', async t => {
   const f = fixture(t)
-  assert.equal(f.control.enableFill, false, 'Lua fill does not require the authoring switch')
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  renderer.scratch = new Matrix()
-  renderer.canvasHeight = 160
-  const root = new Container()
-  t.after(() => { renderer.clearVisual(root); root.destroy() })
+  const { renderer, root } = pixiFill(t)
   for (const [mode, origin, amount, expected] of radialCases) {
     f.setFill(mode, origin, amount)
     const scene = f.scene()
@@ -224,11 +237,7 @@ test('radial fills match independent pixels in editor PNG, play PNG and Pixi for
 
 test('radial origin-only edits and Lua Tween progress reach scene deltas and replace stale Pixi clips', async t => {
   const f = fixture(t)
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  renderer.scratch = new Matrix()
-  renderer.canvasHeight = 160
-  const root = new Container()
-  t.after(() => { renderer.clearVisual(root); root.destroy() })
+  const { renderer, root } = pixiFill(t)
   for (const [mode, edit, key, start, end] of [
     ['Radial90', 'CornerOrigin', 'fillRadial90Type', 'BottomLeft', 'TopLeft'],
     ['Radial360', 'RadialOrigin', 'fillRadialType', 'Top', 'Right'],
@@ -260,11 +269,7 @@ test('radial origin-only edits and Lua Tween progress reach scene deltas and rep
 test('Radial90 50% keeps the supplied device sample filled when the image is widened', async t => {
   const f = fixture(t, 100003)
   f.setFill('Radial90', 'BottomLeft', .5)
-  const renderer = Object.create(PixiPlayRenderer.prototype)
-  renderer.scratch = new Matrix()
-  renderer.canvasHeight = 160
-  const root = new Container()
-  t.after(() => { renderer.clearVisual(root); root.destroy() })
+  const { renderer, root } = pixiFill(t)
   for (const [width, height] of [[140, 140], [200, 140], [140, 100]]) {
     f.control.SetSizeDelta(width, height)
     const at = await pixels(renderScenePng(f.scene(), 240, 160))

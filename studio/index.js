@@ -244,6 +244,19 @@ function projectLogic(raw, previous) {
   return logic
 }
 
+export function migrateLegacySignalRules(logic, warnings = []) {
+  if ((logic?.playerCount ?? 1) !== 1 || !Array.isArray(logic?.rules)) return logic
+  // An implicit single-player listener ran once. Never fan out the write
+  // to every seat if the user overrides the play session's player count.
+  const rules = logic.rules.map(rule => {
+    if (!rule?.signalName || rule.entityType !== undefined || rule.event !== undefined ||
+        !Array.isArray(rule.actions) || !rule.actions.some(a => a?.kind === 'setCustomVariable' && a.entityType === 'PlayerSelf')) return rule
+    warnings.push(`旧单人信号 ${rule.signalName} 缺少监听实体，已自动迁移为 Player1`)
+    return { ...rule, entityType: 'Player1' }
+  })
+  return { ...logic, rules }
+}
+
 export function createStudio(seed, options = {}) {
   if (seed?.format === SAVE_FORMAT) assertSaveVersion(seed.version)
   let migrationWarnings = []
@@ -299,7 +312,8 @@ export function createStudio(seed, options = {}) {
     return { ...entry, guid, id: String(guid) }
   }
   absorbScripts(seedScriptList(seed))
-  let serverLogic = projectLogic(seed?.serverLogic)
+  let serverLogic = projectLogic(isSave && seed.version < 4
+    ? migrateLegacySignalRules(seed.serverLogic, migrationWarnings) : seed?.serverLogic)
   let play = null
   const localSaves = new Map()
   // 试玩侧设备画布：显式指定后粘性生效（隐式重启沿用），playStop 后回到跟随编辑器画布。
@@ -1273,7 +1287,8 @@ export function createStudio(seed, options = {}) {
     const snap = playGet()
     return toJson({
       events: snap.history || [],
-      case: caseFromHistory(snap.history || [], { playerCount: snap.playerCount || 1, initialPlayerSaves: play?.initialPlayerSaves }),
+      case: caseFromHistory(snap.history || [], { playerCount: snap.playerCount || 1, initialPlayerSaves: play?.initialPlayerSaves,
+        initialViewPlayerIndex: play?.initialViewPlayerIndex, canvasId: snap.canvasId, language: play?.runtime.language }),
     })
   }
 
@@ -1284,6 +1299,8 @@ export function createStudio(seed, options = {}) {
       canvasId: raw.canvasId || snap.canvasId,
       dt: raw.dt,
       playerCount: raw.playerCount || snap.playerCount || 1,
+      initialViewPlayerIndex: raw.initialViewPlayerIndex ?? play?.initialViewPlayerIndex,
+      language: raw.language || play?.runtime.language,
       initialPlayerSaves: raw.initialPlayerSaves ?? play?.initialPlayerSaves,
       events: raw.events || snap.history || [],
       asserts: raw.asserts || [],
@@ -1293,7 +1310,9 @@ export function createStudio(seed, options = {}) {
 
   function playRunCase(rawCase, options = {}) {
     const spec = normalizeCase(rawCase)
-    playStart({ ...options, canvasId: options.canvasId || spec.canvasId, playerCount: options.playerCount || spec.playerCount || 1, replay: true, playerSaves: spec.initialPlayerSaves })
+    playStart({ ...options, canvasId: options.canvasId || spec.canvasId, playerCount: options.playerCount || spec.playerCount || 1,
+      viewPlayerIndex: options.viewPlayerIndex ?? spec.initialViewPlayerIndex ?? 1, language: options.language || spec.language,
+      replay: true, playerSaves: spec.initialPlayerSaves })
     const session = requirePlay()
     session.recording = false
     try {
