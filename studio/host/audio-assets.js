@@ -1,4 +1,5 @@
 import { DiskAssetStore, defaultAssetCacheDir } from './asset-cache.js'
+import { errorReason } from './diagnostics.js'
 import { AUDIO_SOURCE, AUDIO_CACHE_VERSION, AUDIO_ASSET_PREFIX, audioDuration } from '../assets/audio-catalog.js'
 
 const MAX_BYTES = 32 * 1024 * 1024
@@ -63,7 +64,7 @@ export async function serveAudioAsset(request, response, store = sharedAudioAsse
   } catch (error) {
     response.writeHead(error.status || 502, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store',
       ...(error.status === 416 ? { 'content-range': `bytes */${error.size}` } : {}) })
-    response.end(request.method === 'HEAD' ? undefined : error.message)
+    response.end(request.method === 'HEAD' ? undefined : errorReason(error, store.timeout))
   }
   return true
 }

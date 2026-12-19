@@ -105,6 +105,22 @@ test('preview follows archive changes through annotation without taking over the
     await wait(`!!${doc}.defaultView.copiedPng`)
     const digest = await crypto.subtle.digest('SHA-256', readFileSync(markedPath))
     assert.deepEqual(await evaluate(`${doc}.defaultView.copiedPng`), Array.from(new Uint8Array(digest)))
+    await evaluate(`(() => {
+      const page = ${doc}.defaultView
+      page.navigator.clipboard.writeText = async () => { throw new DOMException('denied', 'NotAllowedError') }
+      page.document.execCommand = () => false
+      page.document.querySelector('.anno-primary').click()
+    })()`)
+    const copyError = `${doc}.querySelector('.anno-title [role=alert]:not([hidden])')`
+    await wait(`${copyError}?.textContent.includes('NotAllowedError')`)
+    assert.match(await evaluate(`${copyError}.textContent`), /execCommand.*false/)
+    assert.equal(await evaluate(`!!${doc}.querySelector('.anno-copy-fallback')`), false)
+    await evaluate(`(() => {
+      const page = ${doc}.defaultView
+      page.navigator.clipboard.write = async () => { throw new Error('PNG write denied') }
+      page.document.querySelector('.anno-copy-annotated').click()
+    })()`)
+    await wait(`${copyError}?.textContent.includes('PNG write denied')`)
     assert.deepEqual([marked.width, marked.height], [original.width, original.height])
     const ctx = createCanvas(original.width, original.height).getContext('2d')
     const region = (img, x, y) => {

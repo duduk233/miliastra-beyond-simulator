@@ -47,6 +47,8 @@ export function createWorkspacePicker(React) {
         e('button', { className: 'qxsim-action', disabled: busy, onClick: refresh }, t('刷新'))),
       busy || discovery?.truncated ? e('small', { role: 'status', className: 'qxsim-muted' }, busy ? t('加载中…') :
         discovery.matchedArchives > rows.length ? t`仅列出最近 ${rows.length} 个存档，其他存档可输入相对路径打开。` : t('部分目录未扫描，可直接输入相对路径。')) : null,
+      !busy && discovery?.readErrors?.length ? e('small', { role: 'alert', style: { overflowWrap: 'anywhere' } },
+        t`自动发现无法读取 ${discovery.unreadableEntries} 个文件或目录：${discovery.readErrors.join('; ')}`) : null,
       e('div', { className: 'qxsim-archives', 'aria-busy': busy },
         exact ? e('button', { disabled: busy, onClick: () => choose(filter) }, t('打开'), ' ', filter) : null,
         matches.map(({ name, path }) => e('button', { key: path, disabled: busy, onClick: () => choose(path), 'aria-current': path === currentPath },

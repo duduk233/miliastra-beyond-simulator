@@ -135,6 +135,13 @@ test('copy refuses junction destinations, supports discovery and validates archi
   const candidate = join(temp, '123/Beyond_Local_Save_Level/456/external_lua_file/default_import_file')
   mkdirSync(candidate, { recursive: true })
   assert.deepEqual(discoverScriptDirectories(temp).candidates, [{ uid: '123', editorId: '456', path: candidate }])
+  mkdirSync(join(temp, '789'))
+  writeFileSync(join(temp, '789/Beyond_Local_Save_Level'), '')
+  const partial = discoverScriptDirectories(temp)
+  assert.equal(partial.candidates[0].path, candidate)
+  assert.equal(partial.unreadableEntries, 1)
+  assert.match(partial.readErrors[0], /^789\/Beyond_Local_Save_Level: .*ENOTDIR/)
+  assert.match(discoverScriptDirectories(join(temp, 'missing')).readErrors[0], /BeyondLocal: .*ENOENT/)
   const before = controller.studio.archiveData()
   const invalid = structuredClone(before)
   invalid.scriptSync.clientSubdir = '../escape'

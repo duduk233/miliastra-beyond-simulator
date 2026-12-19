@@ -239,7 +239,13 @@ export function createScriptSyncPanel(React) {
                   e('div', { className: 'qxsim-sync-root' },
                     field('clientImportRoot', t('千星沙箱脚本文件夹'), t('粘贴以 default_import_file 结尾的完整路径'), t('运行模拟器这台电脑上的完整路径，结尾应为 default_import_file。'), true),
                     e('div', { className: 'qxsim-sync-actions' },
-                      button(t('发现本机目录'), async () => { const found = await sync('discover'); setCandidates(found.candidates); if (!found.candidates.length) setError(t('没有找到游戏脚本文件夹。可以手动粘贴 default_import_file 文件夹的完整路径；如果还没导入脚本，请先在千星沙箱完成导入。')); else setNotice(t`找到 ${found.candidates.length} 个游戏脚本文件夹，请选择要更新的账号和关卡。`) }))),
+                      button(t('发现本机目录'), async () => {
+                        const found = await sync('discover')
+                        setCandidates(found.candidates)
+                        if (found.unreadableEntries) setError(t`找到 ${found.candidates.length} 个游戏脚本文件夹，另有 ${found.unreadableEntries} 个目录无法读取：${found.readErrors.join('; ')}。可手动填写导入路径。`)
+                        else if (!found.candidates.length) setError(t('没有找到游戏脚本文件夹。可以手动粘贴 default_import_file 文件夹的完整路径；如果还没导入脚本，请先在千星沙箱完成导入。'))
+                        else setNotice(t`找到 ${found.candidates.length} 个游戏脚本文件夹，请选择要更新的账号和关卡。`)
+                      }))),
                   candidates.length ? e('label', { className: 'qxsim-field qxsim-sync-candidates' },
                     e('span', { className: 'qxsim-sync-label' }, t('选择要更新的账号和关卡')),
                     e('select', { value: '', disabled: busy, onChange: event => { setConfig({ ...config, clientImportRoot: event.target.value }); setPlan(null); setNotice('') } },

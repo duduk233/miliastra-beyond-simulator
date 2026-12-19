@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 export function captureDownloads(browser) {
@@ -27,15 +27,16 @@ export async function startTestBrowser(directory, extraArgs = [], { language = '
   }
   try {
     const endpoint = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Browser startup timeout')), 15_000)
       let output = ''
+      const startupError = reason => new Error(`${basename(process.env.QXQY_BROWSER)} ${reason} before reporting the DevTools endpoint. ${output.trim() || 'No stderr output; check QXQY_BROWSER or use Chrome for Testing.'}`)
+      const timer = setTimeout(() => reject(startupError('timed out after 15 s')), 15_000)
       child.stderr.on('data', chunk => {
-        output += chunk
+        output = (output + chunk).slice(-4096)
         const match = output.match(/DevTools listening on (ws:\/\/[^\s]+)/)
         if (match) { clearTimeout(timer); resolve(match[1]) }
       })
       child.once('error', error => { clearTimeout(timer); reject(error) })
-      child.once('exit', () => { clearTimeout(timer); reject(new Error(output)) })
+      child.once('exit', (code, signal) => { clearTimeout(timer); reject(startupError(`exited (${signal || `code ${code}`})`)) })
     })
     socket = new WebSocket(endpoint)
     await once(socket, 'open')

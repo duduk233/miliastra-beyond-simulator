@@ -61,6 +61,16 @@ test('audio HTTP endpoint is lazy, persistent, range-capable and cacheable', asy
   assert.equal(requests.length, 1)
 })
 
+test('audio route preserves filesystem codes without exposing local cache paths', async t => {
+  const { app, directory, store } = await setup(t)
+  t.mock.method(store, 'get', async () => { throw Object.assign(new Error(`failed ${directory}`), { code: 'EACCES', syscall: 'open' }) })
+  const response = await fetch(app.url + audioAssetUrl(50888))
+  assert.equal(response.status, 502)
+  const message = await response.text()
+  assert.match(message, /open.*EACCES/)
+  assert.ok(!message.includes(directory))
+})
+
 test('browser decodes MP3, unlocks on gesture, plays Lua once, pauses/stops and cancels cold-load playback', {
   skip: !process.env.QXQY_BROWSER, timeout: 90_000,
 }, async t => {

@@ -111,7 +111,13 @@ test('header discovery keeps malformed candidates visible and leaves JSON valida
   assert.equal(archives[0].name, 'broken.save')
   assert.equal(discovery.unreadableEntries, 0)
   assert.equal(discovery.policy.validatesJson, false)
-  assert.throws(() => new SimulatorController(workspace).loadArchive('broken.save.json'), /JSON|escape|Unexpected|position/i)
+  const controller = new SimulatorController(workspace)
+  t.after(() => controller.dispose())
+  const before = controller.studio.archiveData()
+  assert.throws(() => controller.loadArchive('broken.save.json'), /JSON.*position \d+.*line 1 column \d+/i)
+  assert.deepEqual(controller.studio.archiveData(), before)
+  assert.throws(() => controller.importData('json', Buffer.from('{"private":bad}').toString('base64')),
+    error => /unexpected token/i.test(error.message) && !error.message.includes('private'))
 })
 
 test('header discovery requires a top-level format declaration, not a quoted marker', (t) => {
@@ -155,6 +161,9 @@ test('unreadable archives and directories produce one aggregated diagnostic', (t
   assert.equal(discovery.unreadableEntries, 2)
   assert.equal(discovery.warnings.length, 1)
   assert.match(discovery.warnings[0], /无法读取 2/)
+  assert.match(discovery.warnings[0], /denied-directory: EACCES/)
+  assert.match(discovery.warnings[0], /denied.save.json: EACCES/)
+  assert.ok(!discovery.warnings[0].includes(workspace))
   assert.equal(resolveWorkspaceFile(workspace, 'readable.save.json'), fs.realpathSync(readableFile))
 })
 

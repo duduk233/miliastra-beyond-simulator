@@ -17,6 +17,7 @@ test('control tree folds locally, keeps nested state per asset and reveals a sea
   const { evaluate, wait } = browser
   await browser.navigate(`${app.url}/editor`)
   await wait(`!!document.querySelector('button.qxsim-chevron')`)
+  await wait(`document.querySelector('.qxsim-compat')?.textContent.includes('WebGL: context lost')`)
   const sessionId = await evaluate(`document.querySelector('.qxsim').dataset.qxsimSessionId`)
   const state = async () => {
     await wait(`!!document.querySelector('.qxsim-compat')`)

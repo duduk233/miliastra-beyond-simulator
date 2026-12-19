@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { normalizeScriptSync } from './script-sync-config.js'
+import { errorReason } from './host/diagnostics.js'
 import { mergeLogicChanges } from './logic-patch.js'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { exportServerLogic, logicChoices } from './gia/server-logic.js'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { applyPatch, createProject, snapshotProject } from './ui/project.js'
 import { assertSaveVersion } from './ui/migrate-layout.js'
@@ -984,8 +985,8 @@ export function createStudio(seed, options = {}) {
     if (normalized === 'json' || normalized === 'archive') {
       try {
         next = JSON.parse(bytes.toString('utf8'))
-      } catch {
-        throw new Error('JSON 文件无效')
+      } catch (cause) {
+        throw new Error(`JSON 文件无效，当前工程未修改：${errorReason(cause)}`, { cause })
       }
       if (next?.project) next = next.project
       if (next?.format === SAVE_FORMAT && next?.assets) {

@@ -557,7 +557,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       async function syncCatalogs(needs, force = false) {
         if (force) { setRefreshingCatalogs(true); setError(''); setNotice(t('正在刷新素材目录…')) }
         try {
-          const { additions, failed, disabled } = await callApi(sessionId, 'asset-catalogs', { needs, force })
+          const { additions, failed, reasons = {}, disabled } = await callApi(sessionId, 'asset-catalogs', { needs, force })
           installCatalogs(additions)
           const current = snapRef.current
           if (current && Object.keys(additions).length) {
@@ -566,11 +566,16 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
           }
           if (force) {
             if (disabled) setNotice(t('当前仅使用内置素材目录'))
-            else if (failed.length) { setNotice(''); setError(`${t('素材目录刷新失败，已保留原目录')} (${failed.join(', ')})`) }
+            else if (failed.length) {
+              const details = failed.map(kind => reasons[kind] ? `${kind}: ${reasons[kind]}` : kind)
+              setNotice('')
+              setError(`${t('素材目录刷新失败，已保留原目录')} (${details.join('; ')})`)
+            }
             else setNotice(t('素材目录已刷新'))
           }
         } catch (error) {
           if (force) { setNotice(''); setError(error.message) }
+          else console.warn('[asset-catalogs] Auto refresh request failed:', Object.keys(needs), error.message)
         } finally { if (force) setRefreshingCatalogs(false) }
       }
       // Agent requests share the editor's queue, but keep the revision observed by
@@ -845,7 +850,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
           const result = await callApi(sessionId, 'import', { format, filename: file.name, data: await fileBase64(file) })
           accept(result.snapshot, { replaceProject: true }); setError('')
           setNotice([t`已导入 ${file.name}`, ...(result.warnings || [])].join('\n'))
-        } catch (reason) { setError(reason?.message || String(reason)) }
+        } catch (reason) { setError(t`导入 ${file.name} 失败：${t(reason?.message || String(reason))}`) }
         finally { if (fileInputRef.current) fileInputRef.current.value = '' }
       }
       function startPlay() {

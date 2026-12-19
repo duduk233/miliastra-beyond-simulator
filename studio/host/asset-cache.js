@@ -7,12 +7,14 @@ import { setTimeout as delay } from 'node:timers/promises'
 const hash = data => createHash('sha256').update(data).digest('hex')
 
 export async function readAssetBytes(response, limit) {
-  if (Number(response.headers.get('content-length')) > limit) throw new Error('Asset response too large')
+  const tooLarge = size => new Error(`Asset response too large (at least ${size} bytes, limit: ${limit} bytes)`)
+  const declared = Number(response.headers.get('content-length'))
+  if (declared > limit) throw tooLarge(declared)
   const chunks = []
   let size = 0
   for await (const chunk of response.body) {
     size += chunk.length
-    if (size > limit) throw new Error('Asset response too large')
+    if (size > limit) throw tooLarge(size)
     chunks.push(chunk)
   }
   return Buffer.concat(chunks)

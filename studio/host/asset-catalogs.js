@@ -1,20 +1,24 @@
 import { defaultAssetCacheDir } from './asset-cache.js'
 import { CatalogCache } from './catalog-cache.js'
+import { errorReason } from './diagnostics.js'
 import { parseVfxCatalog } from './ui-vfx-assets.js'
 import { catalogKinds, installCatalogs, knownAsset } from '../assets/catalog-sync.js'
 
 function parseImages(json, prefab) {
+  if (!json?.imageData || typeof json.imageData !== 'object') throw new Error('Invalid image catalog: expected imageData')
   if (prefab && (json.schemaVersion !== 2 || json.rendering?.imageSource !== 'Prefab')) throw new Error('Unsupported Prefab catalog')
   const rows = []
-  for (const [key, item] of Object.entries(json.imageData)) {
+  for (const [index, [key, item]] of Object.entries(json.imageData).entries()) {
     if (item?.img === null) continue
-    const { id, img, border, width, height } = item
-    if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== key || img !== `sprite/${id}.png`) throw new Error('Invalid sprite entry')
+    const { id, img, border, width, height } = item || {}
+    if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== key) throw new Error(`Invalid sprite entry: ID at imageData entry ${index + 1}`)
+    if (img !== `sprite/${id}.png`) throw new Error(`Invalid sprite entry: expected img sprite/${id}.png`)
     if (prefab) {
-      if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 8192) || width * height > 16_777_216) throw new Error('Invalid Prefab dimensions')
+      if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 8192) || width * height > 16_777_216) throw new Error(`Invalid Prefab dimensions for ID ${id}`)
       rows.push({ id, width, height })
     } else {
-      if (border !== `border/${id}.json` || id < 100001) throw new Error('Invalid static image entry')
+      if (id < 100001) throw new Error(`Invalid static image ID ${id}: minimum 100001`)
+      if (border !== `border/${id}.json`) throw new Error(`Invalid static image entry: expected border/${id}.json`)
       rows.push({ id })
     }
   }
@@ -22,10 +26,12 @@ function parseImages(json, prefab) {
 }
 
 function parseAudio(json) {
-  return json.data.map(item => {
-    const id = Number(item.id), duration = Number(item.duration)
-    if (!Number.isSafeInteger(id) || id <= 0 || (item.id !== id && item.id !== String(id)) || item.path !== `audio/${id}.mp3`
-      || !['string', 'number'].includes(typeof item.duration) || !Number.isFinite(duration) || duration <= 0) throw new Error('Invalid audio entry')
+  if (!Array.isArray(json?.data)) throw new Error('Invalid audio catalog: expected data array')
+  return json.data.map((item, index) => {
+    const id = Number(item?.id), duration = Number(item?.duration)
+    if (!Number.isSafeInteger(id) || id <= 0 || (item.id !== id && item.id !== String(id))) throw new Error(`Invalid audio ID at data[${index}]`)
+    if (item.path !== `audio/${id}.mp3`) throw new Error(`Invalid audio path: expected audio/${id}.mp3`)
+    if (!['string', 'number'].includes(typeof item.duration) || !Number.isFinite(duration) || duration <= 0) throw new Error(`Invalid duration for audio ID ${id}: expected positive seconds`)
     return { id, duration }
   })
 }
@@ -42,6 +48,8 @@ export class AssetCatalogs {
   constructor({ cacheDir = process.env.QXQY_CATALOG_CACHE_DIR || defaultAssetCacheDir('catalogs'), fetch } = {}) {
     this.caches = new Map(catalogKinds.map(kind => [kind, new CatalogCache({
       cacheDir, url: `https://oss.070077.xyz/${kind}/data.json`, fetch, parse: parsers[kind],
+      // Audio also carries search metadata, exceeding the default 2 MiB.
+      maxBytes: kind === 'audio' ? 8 * 1024 * 1024 : undefined,
     })]))
     this.cooldown = new Map()
     this.pending = new Map()
@@ -61,7 +69,7 @@ export class AssetCatalogs {
   async load(kind, ids, force) {
     const cache = this.caches.get(kind)
     let rows
-    try { rows = await cache.resolve({ ids, force }) }
+    try { rows = await cache.resolve({ ids, force, throwOnFailure: true }) }
     catch (error) {
       // Even a first, unsuccessful manual refresh can have a usable disk copy.
       if (cache.local) this.install(kind, cache.local.rows)
@@ -94,6 +102,7 @@ export class AssetCatalogs {
     if (!force && this.pending.has(kind)) return this.pending.get(kind)
     const pending = this.load(kind, ids, force).catch(error => {
       this.cooldown.set(kind, Date.now() + 60_000)
+      if (!force) console.warn(`[asset-catalogs] ${kind} auto refresh failed; kept previous catalog: ${errorReason(error, this.caches.get(kind).timeout)}`)
       throw error
     }).finally(() => {
       if (pending === this.pending.get(kind)) this.pending.delete(kind)
@@ -104,12 +113,16 @@ export class AssetCatalogs {
 
   async resolve({ needs = {}, force = false } = {}) {
     const failed = []
+    const reasons = {}
     await Promise.all(catalogKinds.map(async kind => {
       const ids = Array.isArray(needs?.[kind]) ? needs[kind].filter(id => Number.isSafeInteger(id) && id > 0 && !knownAsset(kind, id)) : []
       if (!force && (!ids.length || this.cooldown.get(kind) > Date.now())) return
-      try { await this.lookup(kind, ids, force) } catch { failed.push(kind) }
+      try { await this.lookup(kind, ids, force) } catch (error) {
+        failed.push(kind)
+        reasons[kind] = errorReason(error, this.caches.get(kind).timeout)
+      }
     }))
-    return { additions: this.since(), failed }
+    return { additions: this.since(), failed, reasons }
   }
 }
 

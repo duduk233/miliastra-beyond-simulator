@@ -92,6 +92,7 @@ test('editor retries an unknown sprite after manual catalog refresh, including a
   await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent === '刷新素材目录').click()`)
   const loaded = `document.querySelector('canvas[data-image-id="113301"]')?.width === 10`
   await wait(loaded)
+  await wait(`Array.from(document.querySelectorAll('[role="alert"]')).some(el => /audio: .*HTTP 503/.test(el.textContent))`)
   assert.equal(checks.length, 5)
   await browser.navigate(env.app.url + '/editor')
   await wait(loaded)

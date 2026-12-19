@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PlayerSaveStore, readPlayerSaveConfig } from '../host/player-saves.js'
@@ -111,6 +111,19 @@ test('host storage merges seats, keeps uninvolved seats and rejects stale revisi
   assert.match(stale.warning, /revision 2/)
   assert.equal(readStored(file).revision, 2)
   assert.deepEqual(readStored(file).seats.Player1.entries['1_chip_1'], [{ Gold: 3 }])
+
+  const lock = `${file}.lock`
+  mkdirSync(lock)
+  writeFileSync(join(lock, 'blocked'), '')
+  const save = () => store.save(workspace, config, { Player1: loaded.seats.Player1 }, 2)
+  assert.match(save().warning, /锁正在使用/)
+  utimesSync(lock, 1, 1)
+  const blocked = save()
+  assert.equal(blocked.written, false)
+  assert.match(blocked.warning, /player-saves.json.lock.*ENOTEMPTY/)
+  assert.ok(!blocked.warning.includes(workspace))
+  assert.equal(readStored(file).revision, 2)
+  rmSync(lock, { recursive: true })
 
   const invalidSeat = { ...readStored(file), seats: { Player1: null, Player2: loaded.seats.Player2 } }
   for (const text of ['{broken', JSON.stringify(invalidSeat)]) {

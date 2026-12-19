@@ -337,6 +337,9 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   overlay.setAttribute('aria-label', t('截图批注'))
   const bar = el('header', 'anno-bar')
   const title = el('div', 'anno-title')
+  const copyError = el('span', 'anno-state')
+  copyError.setAttribute('role', 'alert')
+  copyError.hidden = true
   title.append(el('strong', null, t('截图批注')))
   title.append(el('span', 'anno-state', `${W}×${H} · Frame ${state.frame ?? 0} · ${state.paused === false ? t('运行中') : t('已暂停')}`))
   const actions = el('div', 'anno-actions')
@@ -354,6 +357,7 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   download.title = t('下载原始截图，不含批注')
   const closeButton = el('button', null, t('返回试玩'))
   actions.append(copyButton, copyAnnotated, annotated, copyPngButton, download, closeButton)
+  title.append(copyError)
   bar.append(title, actions)
 
   const toolbar = el('div', 'anno-toolbar')
@@ -1037,25 +1041,40 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
     renderTextBubbles()
   }
 
+  function reportCopyError(button, reason) {
+    button.textContent = t('复制失败')
+    button.title = reason
+    copyError.textContent = reason
+    copyError.title = reason
+    copyError.hidden = false
+  }
+
   async function copyPrompt() {
     const prompt = currentPrompt()
+    copyError.hidden = true
+    copyButton.title = ''
     try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard.writeText unavailable')
       await navigator.clipboard.writeText(prompt.text)
       copyButton.textContent = t('已复制提示词')
-    } catch {
+    } catch (error) {
       const area = el('textarea', 'anno-copy-fallback')
       area.value = prompt.text
       document.body.append(area)
       area.select()
-      try { document.execCommand('copy'); copyButton.textContent = t('已复制提示词') }
-      catch { copyButton.textContent = t('复制失败，请重试') }
-      area.remove()
+      try {
+        if (!document.execCommand('copy')) throw new Error('execCommand(copy) returned false')
+        copyButton.textContent = t('已复制提示词')
+      } catch (fallback) {
+        reportCopyError(copyButton, `${error}; ${fallback}`)
+      } finally { area.remove() }
     }
     setTimeout(() => { copyButton.textContent = t('复制提示词') }, 1800)
   }
 
   async function copyPng(withAnnotations = false) {
     const button = withAnnotations ? copyAnnotated : copyPngButton
+    copyError.hidden = true
     if (!withAnnotations) showThumb()
     try {
       if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) throw new Error('clipboard image unavailable')
@@ -1066,9 +1085,8 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
       button.textContent = t('已复制 PNG')
       button.title = ''
-    } catch {
-      button.textContent = t('复制失败')
-      button.title = withAnnotations ? t('请检查剪贴板权限，或点击「下载批注 PNG」') : t('请检查剪贴板权限，或点击「下载原图」')
+    } catch (error) {
+      reportCopyError(button, `${error} · ${withAnnotations ? t('下载批注 PNG') : t('下载原图')}`)
     }
     setTimeout(() => { button.textContent = withAnnotations ? t('复制批注 PNG') : t('复制原图') }, 1800)
   }

@@ -21,13 +21,18 @@ export function createPlaySurface(React) {
   const e = React.createElement
   return function PlaySurface({ boxes, canvasWidth, canvasHeight, fontFamily, fallback }) {
     const ref = React.useRef(null)
-    const [failed, setFailed] = React.useState(false)
+    const [failed, setFailed] = React.useState('')
+    function fallbackReason(stage, error) {
+      const detail = `${stage}: ${error?.message || error}`
+      console.warn('[editor] Compatibility preview:', detail)
+      setFailed(detail)
+    }
     const [renderer, setRenderer] = React.useState(null)
     React.useEffect(() => {
       if (failed) return
       const canvas = ref.current
       let active = true, instance
-      const fail = () => { if (active) setFailed(true) }
+      const fail = event => { if (active) fallbackReason('WebGL', event.statusMessage || 'context lost') }
       canvas.addEventListener('webglcontextlost', fail)
       async function open() {
         const { PixiPlayRenderer } = await import('../studio/play/pixi-renderer.js')
@@ -36,7 +41,7 @@ export function createPlaySurface(React) {
         await instance.ready
         if (active) setRenderer(instance)
       }
-      open().catch(fail)
+      open().catch(error => { if (active) fallbackReason('Pixi init', error) })
       return () => {
         active = false
         canvas.removeEventListener('webglcontextlost', fail)
@@ -55,12 +60,13 @@ export function createPlaySurface(React) {
         await renderer.render(editorPaint(boxes), canvasWidth, canvasHeight)
         if (active) canvas.dataset.ready = 'true'
       }
-      paint().catch(() => { if (active) setFailed(true) })
+      paint().catch(error => { if (active) fallbackReason('Pixi render', error) })
       return () => { active = false }
     }, [renderer, failed, boxes, canvasWidth, canvasHeight, fontFamily])
     if (failed) return e(React.Fragment, null, fallback(), e('small', {
-      className: 'qxsim-compat', style: { position: 'absolute', right: 4, bottom: 4, pointerEvents: 'none' },
-    }, t('兼容预览')))
+      className: 'qxsim-compat', role: 'status', style: { position: 'absolute', right: 4, bottom: 4, pointerEvents: 'none',
+        maxWidth: '90%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+    }, `${t('兼容预览')} · ${failed}`))
     return e('canvas', { ref, className: 'qxsim-play-surface', 'aria-label': t('试玩渲染预览'),
       style: { position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' } })
   }

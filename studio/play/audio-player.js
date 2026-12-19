@@ -98,7 +98,11 @@ export class BrowserAudioPlayer {
     entry.promise = (async () => {
       const url = typeof id === 'string' && id.startsWith('audio/') ? uiVfxUrl(id) + (retry ? '?retry=1' : '') : audioAssetUrl(id)
       const response = await this.fetcher(url, { signal: entry.abort.signal })
-      if (!response.ok) throw new Error(`音效 ${id} 加载失败：HTTP ${response.status}`)
+      if (!response.ok) {
+        const plain = response.headers?.get('content-type')?.startsWith('text/plain')
+        const detail = plain ? (await response.text().catch(() => '')).trim().slice(0, 240) : ''
+        throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ''}`)
+      }
       const bytes = await response.arrayBuffer()
       if (this.disposed) throw new Error('audio player disposed')
       const buffer = await this.ensureContext().decodeAudioData(bytes)
@@ -112,7 +116,8 @@ export class BrowserAudioPlayer {
       return buffer
     })().catch(error => {
       entry.failed = true; entry.retryAt = this.now() + 60_000
-      throw error
+      const reason = error.name === 'AbortError' ? 'Timeout (30000 ms)' : error.message || String(error)
+      throw new Error(`音效 ${id} 加载失败：${reason}`, { cause: error })
     }).finally(() => clearTimeout(timer))
     this.buffers.set(id, entry)
     return entry.promise

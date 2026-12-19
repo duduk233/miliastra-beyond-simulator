@@ -128,6 +128,7 @@ test('a new effect provides the worker audio selection without preloading any of
 })
 
 test('moving a missing image and keeping an effect visible do not poll after the offline cooldown', async t => {
+  const warnings = t.mock.method(console, 'warn', () => {})
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
   const { catalogs, requests } = await setup(t, () => new Response('offline', { status: 503 }))
@@ -138,7 +139,9 @@ test('moving a missing image and keeping an effect visible do not poll after the
   const frame = { scene: { changed: [image] }, effects: [effect],
     audio: { sessionId: 'round', playerIndex: 1, sequence: 1, recent: [sound] } }
   const observe = () => catalogs.resolve({ needs: catalogNeeds(frame, live) })
-  await observe()
+  const result = await observe()
+  assert.match(result.reasons.audio, /HTTP 503/)
+  assert.ok(warnings.mock.calls.some(call => /audio.*HTTP 503/.test(call.arguments[0])))
   const initial = ['/audio/data.json', '/images/data.json', '/uivfx/data.json']
   assert.deepEqual(requests.sort(), initial)
   now += 61_000
@@ -147,6 +150,7 @@ test('moving a missing image and keeping an effect visible do not poll after the
   frame.audio.recent.push({ instanceId: 2, audioId: 50888, duration: 0.495 })
   await observe()
   assert.deepEqual(requests, initial)
+  assert.equal(warnings.mock.callCount(), 3)
   effect.generation++
   await observe()
   assert.deepEqual(requests, [...initial, '/uivfx/data.json'])
@@ -156,7 +160,8 @@ test('explicit refresh can recover a cached miss, rejects invalid paths and pres
   let available = false
   const { catalogs, requests } = await setup(t, path => {
     if (path === '/images/data.json') return Response.json(images(101001, ...(available ? [113102] : [])))
-    if (path === '/audio/data.json') return Response.json({ data: [{ id: '50888', duration: '30', path: 'audio/50888.mp3' }] })
+    if (path === '/audio/data.json') return Response.json({ data: [{ id: '50888', duration: '30', path: 'audio/50888.mp3',
+      searchMetadata: 'x'.repeat(3 * 1024 * 1024) }] })
     if (path === '/prefabs/data.json') return Response.json({ schemaVersion: 2, rendering: { imageSource: 'Prefab' },
       imageData: { 20004003: { id: 20004003, img: 'https://example.invalid/remote.png', width: 32, height: 32 } } })
     return new Response('offline', { status: 503 })
@@ -169,8 +174,24 @@ test('explicit refresh can recover a cached miss, rejects invalid paths and pres
   assert.deepEqual(requests, ['/images/data.json'])
   const result = await catalogs.resolve({ force: true })
   assert.deepEqual(result.failed.sort(), ['prefabs', 'uivfx'])
+  assert.match(result.reasons.prefabs, /Invalid sprite entry.*20004003/)
+  assert.match(result.reasons.uivfx, /HTTP 503/)
   assert.equal(isRemoteImage(113102), true)
   assert.equal(isRemoteImage(20004003, 'Prefab'), false)
   assert.equal(audioDuration(50888), 0.495)
   assert.equal(requests.length, 5)
+})
+
+test('catalog diagnostics distinguish size, network, timeout and invalid audio metadata', async t => {
+  const { catalogs } = await setup(t, path => {
+    if (path === '/images/data.json') return new Response(null, { headers: { 'content-length': '3000000' } })
+    if (path === '/audio/data.json') return Response.json({ data: [{ id: 50888, duration: 0, path: 'audio/50888.mp3' }] })
+    if (path === '/prefabs/data.json') throw new DOMException('aborted', 'AbortError')
+    throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } })
+  })
+  const { reasons } = await catalogs.resolve({ force: true })
+  assert.match(reasons.images, /3000000.*2097152/)
+  assert.match(reasons.audio, /duration.*50888/)
+  assert.match(reasons.prefabs, /Timeout.*4000/)
+  assert.match(reasons.uivfx, /ECONNRESET/)
 })

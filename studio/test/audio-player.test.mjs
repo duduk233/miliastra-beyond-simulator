@@ -99,6 +99,17 @@ test('StopAudio/reset during cold fetch never starts late audio; natural expiry 
   assert.equal(starts.length, 1)
 })
 
+test('playback errors include the audio ID, HTTP status and plain-text host diagnosis', async t => {
+  const { player } = harness(t)
+  player.fetcher = async () => new Response('Invalid MP3 frame', { status: 502 })
+  player.unlock()
+  player.sync(snap([row()]), { fresh: true })
+  await flush()
+  assert.match(player.status().error, /50888.*HTTP 502.*Invalid MP3 frame/)
+  player.fetcher = async () => new Response('<html>proxy</html>', { status: 503, headers: { 'content-type': 'text/html' } })
+  await assert.rejects(player.buffer(50888, { retry: true }), error => /HTTP 503/.test(error.message) && !error.message.includes('proxy'))
+})
+
 test('locked autoplay waits for unlock, errors do not re-fetch every poll', async t => {
   const { player, starts } = harness(t)
   player.sync(snap([row()]), { fresh: true })

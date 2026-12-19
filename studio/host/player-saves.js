@@ -5,6 +5,7 @@ import {
 import { dirname, isAbsolute, relative } from 'node:path'
 import { PLAYER_SLOTS } from 'qxqy-server'
 import { resolveWorkspaceOutput, resolveWorkspaceRoot } from './workspace.js'
+import { errorReason } from './diagnostics.js'
 
 // Host-side storage for the in-play player saves that Studio exports at the end
 // of a play session. Studio/Server own the schema of one seat's save; this module
@@ -67,7 +68,7 @@ function readRecord(root, config) {
   try {
     record = JSON.parse(readFileSync(target, 'utf8'))
   } catch (error) {
-    return { revision: 0, seats: {}, warning: `局内存档读取失败：${error?.message || error}` }
+    return { revision: 0, seats: {}, warning: `局内存档读取失败：${errorReason(error)}` }
   }
   const seats = normalizeSeats(record?.seats)
   if (!seats || record.version !== FILE_VERSION
@@ -86,12 +87,15 @@ function acquireLock(lock) {
     if (error?.code !== 'EEXIST') throw error
   }
   try {
-    if (Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS) return false
+    const stat = statSync(lock)
+    if (!stat.isDirectory()) throw new Error('ENOTDIR')
+    if (Date.now() - stat.mtimeMs <= LOCK_STALE_MS) return false
     rmdirSync(lock)
     mkdirSync(lock)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    if (error.code === 'EEXIST') return false
+    throw error
   }
 }
 
@@ -172,7 +176,11 @@ export class PlayerSaveStore {
       return { written: false, revision: 0, warning: `局内存档路径无效：${error?.message || error}` }
     }
     const lock = `${target}.lock`
-    if (!acquireLock(lock)) return { written: false, revision: 0, warning: '另一个会话正在写入局内存档，本次未保存' }
+    try {
+      if (!acquireLock(lock)) return { written: false, revision: base, warning: '局内存档锁正在使用，本次未保存，请稍后重试' }
+    } catch (error) {
+      return { written: false, revision: base, warning: `无法获取局内存档锁 ${saveRelativePath(config)}.lock，本次未保存：${errorReason(error)}` }
+    }
     try {
       const current = readRecord(root, config)
       if (current.warning) return { written: false, revision: current.revision, warning: current.warning }
@@ -191,9 +199,9 @@ export class PlayerSaveStore {
       writeAtomically(target, `${JSON.stringify(record, null, 2)}\n`)
       return { written: true, revision, seats: record.seats }
     } catch (error) {
-      return { written: false, revision: base, warning: `局内存档写入失败：${error?.message || error}` }
+      return { written: false, revision: base, warning: `局内存档写入失败：${errorReason(error)}` }
     } finally {
-      try { rmdirSync(lock) } catch {}
+      try { rmdirSync(lock) } catch (error) { console.warn(`局内存档锁释放失败 ${saveRelativePath(config)}.lock：${errorReason(error)}`) }
     }
   }
 }

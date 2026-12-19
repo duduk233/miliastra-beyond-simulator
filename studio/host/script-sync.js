@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { normalizeScriptSync, scriptRelativePath } from '../script-sync-config.js'
 import { resolveWorkspaceFile, resolveWorkspaceOutput } from './workspace.js'
+import { recordScanError } from './diagnostics.js'
 
 export const contentHash = value => createHash('sha256').update(value).digest('hex')
 const fileHash = path => existsSync(path) ? contentHash(readFileSync(path)) : null
@@ -23,19 +24,30 @@ function targetPath(root, name) {
 }
 
 export function discoverScriptDirectories(base = join(homedir(), 'AppData', 'LocalLow', 'miHoYo', '原神', 'BeyondLocal')) {
-  const directories = path => { try { return readdirSync(path, { withFileTypes: true }).filter(row => row.isDirectory() && /^\d+$/.test(row.name)).map(row => row.name) } catch { return [] } }
+  const scan = { unreadableEntries: 0, readErrors: [] }
+  function report(path, error) {
+    // A game account or level may have no imported scripts yet.
+    if (path !== base && error.code === 'ENOENT') return
+    recordScanError(scan, relative(base, path) || 'BeyondLocal', error)
+  }
+  function directories(path) {
+    try { return readdirSync(path, { withFileTypes: true }).filter(row => row.isDirectory() && /^\d+$/.test(row.name)).map(row => row.name) }
+    catch (error) { report(path, error); return [] }
+  }
   const candidates = []
   for (const uid of directories(base)) {
     const levels = join(base, uid, 'Beyond_Local_Save_Level')
     for (const editorId of directories(levels)) {
       const path = join(levels, editorId, 'external_lua_file', 'default_import_file')
-      if (!existsSync(path)) continue
-      const stat = statSync(path)
-      if (stat.isDirectory()) candidates.push({ uid, editorId, path, mtimeMs: stat.mtimeMs })
+      try {
+        const stat = statSync(path)
+        if (stat.isDirectory()) candidates.push({ uid, editorId, path, mtimeMs: stat.mtimeMs })
+        else report(path, new Error('ENOTDIR'))
+      } catch (error) { report(path, error) }
     }
   }
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path))
-  return { candidates: candidates.map(({ uid, editorId, path }) => ({ uid, editorId, path })) }
+  return { ...scan, candidates: candidates.map(({ uid, editorId, path }) => ({ uid, editorId, path })) }
 }
 
 export class ScriptSync {

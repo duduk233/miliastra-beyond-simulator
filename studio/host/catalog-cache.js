@@ -31,7 +31,8 @@ export class CatalogCache extends DiskAssetStore {
     if (!Array.isArray(rows) || !rows.length) throw new Error('Empty catalog')
     const ids = new Set()
     for (const row of rows) {
-      if (!Number.isSafeInteger(row?.id) || row.id <= 0 || ids.has(row.id)) throw new Error('Invalid catalog ID')
+      if (!Number.isSafeInteger(row?.id) || row.id <= 0) throw new Error(`Invalid catalog ID at row ${ids.size + 1}`)
+      if (ids.has(row.id)) throw new Error(`Duplicate catalog ID ${row.id}`)
       ids.add(row.id)
     }
     return { rows, ids, fetchedAt: envelope.fetchedAt, envelope }
@@ -71,7 +72,7 @@ export class CatalogCache extends DiskAssetStore {
   // ids only decides whether the local snapshot is sufficient. Rows always
   // contain the whole normalized catalog, including when a refresh still
   // does not know some requested ids.
-  async resolve({ force = false, ids = [] } = {}) {
+  async resolve({ force = false, ids = [], throwOnFailure = force } = {}) {
     // A different host can publish additions during this process's lifetime.
     // On a miss, consult its copy before applying our own freshness window.
     if (!force && this.local && ids.length && ids.every(id => this.local.ids.has(id))) return this.local.rows
@@ -91,7 +92,7 @@ export class CatalogCache extends DiskAssetStore {
       return value.rows
     } catch (error) {
       this.failures.set(CATALOG_ID, { until: Date.now() + this.failureCooldown, error })
-      if (force) throw error
+      if (throwOnFailure) throw error
       return local?.rows ?? []
     }
   }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SimulatorController } from '../host/controller.js'
@@ -47,6 +47,22 @@ test('automatic sync applies overlapping values once, updates project and archiv
   assert.equal(controller.get().scripts[0].source, expected)
   const play = controller.studio.playStart()
   assert.equal(play.logs.filter(row => row.level === 'error').length, 0)
+})
+
+test('failed rollback identifies the affected script, reason and recoverable backup', t => {
+  const source = `local tpl=${G}`
+  const { controller, workspace, change, preview, apply } = setup(t, source)
+  change()
+  const plan = preview()
+  t.mock.method(controller.studio, 'importData', () => {
+    const target = join(workspace, 'main.lua')
+    rmSync(target)
+    mkdirSync(target)
+    throw new Error('commit failed')
+  })
+  assert.throws(() => apply(plan), error => /commit failed.*main\.lua.*E[A-Z]+/.test(error.message)
+    && error.message.includes(plan.id) && !error.message.includes(workspace))
+  assert.equal(readFileSync(join(workspace, '.qxqy-guid-sync-backups', plan.id, '1073741920.lua'), 'utf8'), source)
 })
 
 test('chained edits compose by control identity; going back to original is a no-op', t => {

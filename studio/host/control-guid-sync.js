@@ -5,6 +5,7 @@ import { createStudio } from '../index.js'
 import { composeControlGuidChanges, planLuaGuidReplacements } from '../control-guid-lua.js'
 import { contentHash } from './script-sync.js'
 import { resolveWorkspaceFile, resolveWorkspaceOutput } from './workspace.js'
+import { errorReason } from './diagnostics.js'
 
 function replaceFile(path, source) {
   const temp = `${path}.${randomUUID()}.tmp`
@@ -99,9 +100,12 @@ export class ControlGuidSync {
       this.controller.studio.importData('json', encoded)
     } catch (error) {
       const failed = []
-      for (const row of written.reverse()) { try { replaceFile(row.file, row.fileBefore) } catch { failed.push(row.file) } }
+      for (const row of written.reverse()) {
+        try { replaceFile(row.file, row.fileBefore) }
+        catch (cause) { failed.push(`${row.path} (${errorReason(cause)})`) }
+      }
       this.plan = null
-      throw new Error(`${error.message}${failed.length ? `；回滚失败，请从 ${backupRoot} 恢复：${failed.join('、')}` : '；存档未提交，已写入的项目文件已回滚'}`)
+      throw new Error(`${errorReason(error)}${failed.length ? `；回滚失败，请从 .qxqy-guid-sync-backups/${plan.id} 恢复：${failed.join('、')}` : '；存档未提交，已写入的项目文件已回滚'}`, { cause: error })
     }
     this.plan = null
     return { ...this.controller.get(), controlGuidSyncResult: {

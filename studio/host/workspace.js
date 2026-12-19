@@ -1,5 +1,6 @@
 import { closeSync, existsSync, openSync, opendirSync, readSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { recordScanError } from './diagnostics.js'
 
 // Shared filesystem boundary for local host adapters such as MCP and Web.
 
@@ -125,8 +126,8 @@ function walk(dir, root, out, depth, discovery) {
     // traversal budget by allocating an unbounded readdir array first.
     discovery.scannedDirectories += 1
     entries = opendirSync(dir)
-  } catch {
-    discovery.unreadableEntries += 1
+  } catch (error) {
+    recordScanError(discovery, relative(root, dir), error)
     return
   }
   try {
@@ -169,14 +170,14 @@ function walk(dir, root, out, depth, discovery) {
           bytes: stat.size,
           mtime: stat.mtimeMs,
         })
-      } catch {
-        discovery.unreadableEntries += 1
+      } catch (error) {
+        recordScanError(discovery, relative(root, full), error)
       }
     }
-  } catch {
-    discovery.unreadableEntries += 1
+  } catch (error) {
+    recordScanError(discovery, relative(root, dir), error)
   } finally {
-    try { entries.closeSync() } catch { discovery.unreadableEntries += 1 }
+    try { entries.closeSync() } catch (error) { recordScanError(discovery, relative(root, dir), error) }
   }
 }
 
@@ -193,6 +194,7 @@ export function listWorkspaceArchives(workspaceRoot) {
     skippedDirectories: 0,
     skippedEntries: 0,
     unreadableEntries: 0,
+    readErrors: [],
     depthLimitedDirectories: 0,
     entryLimitReached: false,
     directoryLimitReached: false,
@@ -208,7 +210,7 @@ export function listWorkspaceArchives(workspaceRoot) {
   if (discovery.entryLimitReached || discovery.directoryLimitReached) discovery.warnings.push(`自动发现达到扫描上限（${discovery.limits.entries} 项 / ${discovery.limits.directories} 个目录），列表可能不完整；可通过指定路径打开存档。`)
   if (discovery.depthLimitedDirectories) discovery.warnings.push(`自动发现跳过 ${discovery.depthLimitedDirectories} 个超过 ${discovery.limits.depth} 层的目录；可通过指定路径打开其中的存档。`)
   if (discovery.skippedEntries) discovery.warnings.push('自动发现跳过隐藏项及生成目录（如 node_modules、dist）；可通过指定路径打开其中的存档。')
-  if (discovery.unreadableEntries) discovery.warnings.push(`自动发现无法读取 ${discovery.unreadableEntries} 个文件或目录；请检查访问权限，或通过指定路径查看具体错误。`)
+  if (discovery.unreadableEntries) discovery.warnings.push(`自动发现无法读取 ${discovery.unreadableEntries} 个文件或目录：${discovery.readErrors.join('; ')}`)
   discovery.truncated = archives.length > MAX_FILES || discovery.entryLimitReached || discovery.directoryLimitReached || discovery.depthLimitedDirectories > 0
   return { bound: true, workspace: root, archives: archives.slice(0, MAX_FILES), discovery }
 }
