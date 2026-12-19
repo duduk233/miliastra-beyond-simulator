@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import * as plugin from 'dsh-plugin-beyond-simulator'
-import { executeTool, toolSchemas } from './smoke-tool-api.mjs'
+import { assertSimulatorTools, executeTool, toolSchemas } from './smoke-tool-api.mjs'
 
 export async function smokeDshTools(workspace) {
   const ctx = new Context()
@@ -49,7 +49,7 @@ export async function smokeDshTools(workspace) {
     return result
   }
   try {
-    assert.equal(toolSchemas(tools).filter(tool => tool.name.startsWith('qxqy_')).length, 14)
+    assertSimulatorTools(tools)
     const before = (await call('qxqy_studio_get')).value
     assert.equal(before.workspace.path, workspace)
     await call('qxqy_studio_patch', { op: { op: 'renameSave', name: 'Tool pipeline', expectedRevision: before.version } })
@@ -67,8 +67,12 @@ export async function smokeDshTools(workspace) {
     assert.ok((await call('qxqy_studio_ui_screenshot')).content.some(block => block.type === 'image'))
     assert.equal((await call('qxqy_studio_play', { action: 'start' })).value.running, true)
     await call('qxqy_studio_play', { action: 'step', args: { dt: 1 / 30 } })
-    assert.ok((await call('qxqy_studio_play_screenshot')).content.some(block => block.type === 'image'))
+    const frame = await call('qxqy_studio_play_screenshot', { inspect: true })
+    assert.ok(frame.content.some(block => block.type === 'image'))
     await call('qxqy_studio_play', { action: 'stop' })
+    const { reviewId } = (await call('qxqy_studio_play_annotate', { action: 'show', captureId: frame.value.captureId,
+      annotations: [{ type: 'box', targetId: 2, text: 'Review' }] })).value
+    assert.equal((await call('qxqy_studio_play_annotate', { action: 'get', reviewId })).value.annotations[0].text, 'Review')
     const stale = await execute('qxqy_studio_patch', {
       op: { op: 'set', id: 'n2', key: 'text', value: 'stale', expectedRevision: before.version },
     }, agent, 5_000)
@@ -77,7 +81,7 @@ export async function smokeDshTools(workspace) {
     for (let cycle = 0; cycle < 2; cycle++) {
       await owner.restart()
       assert.equal(routes.size, registeredRouteCount)
-      assert.equal(toolSchemas(tools).filter(tool => tool.name.startsWith('qxqy_')).length, 14)
+      assertSimulatorTools(tools)
       assert.equal((await call('qxqy_studio_get')).value.save.name, '未命名存档')
     }
   } finally {

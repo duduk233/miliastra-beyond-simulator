@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot'
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import * as simulator from 'dsh-plugin-beyond-simulator'
-import { executeTool, toolSchemas } from './smoke-tool-api.mjs'
+import { assertSimulatorTools, executeTool, toolSchemas } from './smoke-tool-api.mjs'
 
 export const inject = ['webServer', 'tools', 'agentPresets', 'skills', 'sessions', 'agents', 'sessionPersistence', 'systemPrompt', 'workspaceController', 'sessionController', 'llm', 'settings']
 export function apply(ctx, config) {
@@ -108,7 +108,7 @@ export function apply(ctx, config) {
       assert.equal(created.agentPreset, presetId)
       assert.equal(ctx.agentPresets.composedPreset(ctx.agents.get(created.sessionId).ctx), presetId)
       assert.ok(await ctx.skills.get('qxqy-simulator'))
-      assert.equal(toolSchemas(ctx.tools, agent).filter(tool => tool.name.startsWith('qxqy_')).length, 14)
+      assertSimulatorTools(ctx.tools, agent)
       const before = (await call('qxqy_studio_get')).value
       assert.equal(before.workspace.path, config.workspace)
       await call('qxqy_studio_patch', { op: { op: 'set', id: 'n2', key: 'text', value: 'Harness smoke', expectedRevision: before.version } })
@@ -158,7 +158,7 @@ export function apply(ctx, config) {
         await call('qxqy_studio_play', { action: 'start' })
         await owners[0].restart()
         assert.deepEqual(await editorCall('locale', {}), language, 'locale route survives plugin restart')
-        assert.equal(toolSchemas(ctx.tools, agent).filter(tool => tool.name.startsWith('qxqy_')).length, 14)
+        assertSimulatorTools(ctx.tools, agent)
         const beforeRestartEdit = (await call('qxqy_studio_get')).value
         await call('qxqy_studio_patch', { op: { op: 'renameSave', name: `restart-${cycle}`, expectedRevision: beforeRestartEdit.version } })
         const reloaded = await editorCall('get')

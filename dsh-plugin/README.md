@@ -45,7 +45,7 @@ DSH 通过当前会话使用[共享工具](../web/README.md#webmcp)中的工程�
 ## 宿主兼容契约
 
 - 宿主准入与 npm peer 的预发布匹配规则不同；兼容范围以根 `package.json` 为准，不用忽略 peer 代替适配。依据：[插件兼容](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.0-rc.2/packages/boot/plugin-manager/README.md#version-compatibility-and-exemptions)。
-- 0.3 的 [Native / PTC 根注册表](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/docs/upgrade-guide/v0.2.3-alpha.2/tool-registry-roots/guide.zh.md) 由宿主选择。插件通过 `ctx.tools.register(defineTool(...))` 注册 14 个工具。Native 模式可直接调用，PTC 模式经 `run_code` 调用，后者的根列表只显示 `run_code`。检查预设工具时应使用实际会话作用域。
+- 0.3 的 [Native / PTC 根注册表](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/docs/upgrade-guide/v0.2.3-alpha.2/tool-registry-roots/guide.zh.md) 由宿主选择。插件通过 `ctx.tools.register(defineTool(...))` 注册工具，含[双向试玩批注](../studio/docs/play-annotation.md#ai-双向批注)。Native 模式可直接调用，PTC 模式经 `run_code` 调用，后者的根列表只显示 `run_code`。检查预设工具时应使用实际会话作用域。
 - 0.3 的 [Web 路由](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/host/webserver/README.md) 需要宿主认证。模拟器只向所有者连接开放本地工程、试玩和资源，分享会话的访客没有这些权限。旧版由宿主处理登录。模拟器绑定本机的原始工程目录，进入其他工作树或使用 SSH 时，请核对编辑器显示的工程路径。
 - 新版默认使用声明式预设；构建从主维护源生成注册项与旧目录副本，更新旧 `.agent-presets` 不一定生效。Persona 变量与用户副本处理见[预设说明](../agent/wonderland-lua-builder/README.md#persona-工作目录变量兼容性)，`list-agents` 入口及持久化接口见[会话恢复](docs/session-recovery.md)。
 - 0.3.0-rc.2 移除了 `workflow-worker-thread`、`tool-subagent-control/list-agents` 子路径和 `backgroundMode` / `enableRunInBackground` 配置。预设按 `baseUrl`（缺失时回退 `process.argv[1]`）解析可选行：解析失败一律禁用该行；`workflow-worker-thread` 只有确认 PTC 不存在且自身包存在时才启用，避免 Electron 宿主因入口路径缺失而误加载已删除的包。
