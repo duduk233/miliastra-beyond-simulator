@@ -71,7 +71,7 @@ execute_webmcp_tool({ pageId: 2, toolName: 'qxqy_studio_get', input: '{}' })
 | `qxqy_studio_get` / `qxqy_studio_patch` | `{}` 读取工程。修改传 `op`，其中带最新的 `expectedRevision`。控件与 Lua 示例见 [MCP 编辑示例](../mcp/README.md#新建控件绑定按钮四态和挂载脚本)，在网页省略 `handle`。 |
 | `qxqy_studio_load` / `qxqy_project_open` | `load` 不传 `path` 时列出存档。传 `path` 和 `expectedRevision` 打开存档。`open` 省略 `path` 时新建空工程。这两种替换操作先保存当前修改。 |
 | `qxqy_studio_import` | 传 `format`（gia、lua、json 或 archive）、`filename`、文件的 base64 `data` 和 `expectedRevision`。成功后检查 `snapshot` 和 `warnings`，另存时指定新路径。 |
-| `qxqy_studio_export` | `action` 为 list、preview 或 export。`args.format` 用 `gia-partial` 勾选 `controlIds`，用 `gia-changes` 勾选 `changeIds`。把 list 返回的 `revision` 原样传给 `args.expectedRevision`。`args.path` 可写工作区新文件。 |
+| `qxqy_studio_export` | `action` 为 list、preview 或 export。`args.format` 用 `gia-partial` 勾选 `controlIds`，用 `gia-changes` 勾选 `changeIds`，用 `gia-server` 按 `entityType` [导出服务端实体节点图](../mcp/README.md#服务端实体节点图导出)（省略 `handle`）。把 list 返回的 `revision` 原样传给 `args.expectedRevision`。`args.path` 可写工作区新文件。 |
 | `qxqy_studio_play` | `action` 用 start、step、get、click、runCase、stop 等，参数放 `args`。网页与 DSH 默认实时运行，逐帧测试在 start 传 `args.clockMode` 为 `manual`。 |
 | `qxqy_studio_ui_screenshot` / `qxqy_studio_play_screenshot` | 分别返回编辑舞台、当前试玩帧的 PNG，`data` 为 base64。试玩截图前先 start；`inspect:true` 时同一帧额外返回运行控件树。 |
 | `qxqy_script_sync` | 同一会话中配置、保存、预览并按计划复制脚本，详见[脚本同步](../studio/docs/script-sync.md)。 |

@@ -85,11 +85,15 @@ export function agentTools(host) {
     },
     {
       name: 'qxqy_studio_export',
-      description: '导出 GIA/JSON/Lua。list 取 rows 和 revision，再 preview 或 export。默认 gia-partial 用 controlIds 选客户端子树，includeScripts 默认 true。gia-changes 用 changeIds 选改动项。gia-combined 导出整合包，save 导出含 serverLogic 的完整 JSON。path 写工作区新文件，省略则返回 base64。',
+      description: '导出 GIA/JSON/Lua。list 取 rows 和 revision，再 preview 或 export。默认 gia-partial 用 controlIds 选客户端子树，includeScripts 默认 true。gia-changes 用 changeIds 选改动项。gia-combined 导出整合包，gia-server 按 entityType 导出服务端实体节点图，save 导出含 serverLogic 的完整 JSON。path 写工作区新文件，省略则返回 base64。',
       inputSchema: project({
         action: { type: 'string', enum: ['list', 'preview', 'export'] },
         args: { type: 'object', description: 'format、assetType、controlIds 或 changeIds、includeScripts、expectedRevision（list 返回的 revision）、canvasId、path。', properties: {
           format: { type: 'string' }, assetType: { type: 'string' },
+          entityType: { type: 'string' }, graphId: { type: 'integer' }, levelGuid: { type: 'integer' },
+          entityBindings: { type: 'object', description: '将模拟 Entity 数字映射为 Level、PlayerSelf 或指定玩家。' },
+          notificationBindings: { type: 'object', description: '将模拟通知模板 ID 映射为目标工程的玩家通知配置 ID。' },
+          referenceGias: { type: 'array', items: { type: 'string' }, description: '目标工程参考实体图 base64，提供信号节点、镜像模板或通知基础结构体及配套附件。镜像和通知绑定、查询、拼装和拆分自动生成。' },
           controlIds: { type: 'array', items: { type: 'string' }, minItems: 1 },
           changeIds: { type: 'array', items: { type: 'string' }, minItems: 1 },
           includeScripts: { type: 'boolean' }, expectedRevision: { oneOf: [{ type: 'integer' }, { type: 'string' }] },

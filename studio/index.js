@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { normalizeScriptSync } from './script-sync-config.js'
 import { mergeLogicChanges } from './logic-patch.js'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { exportServerLogic, logicChoices } from './gia/server-logic.js'
 import { isDeepStrictEqual } from 'node:util'
 import { applyPatch, createProject, snapshotProject } from './ui/project.js'
 import { assertSaveVersion } from './ui/migrate-layout.js'
@@ -747,6 +748,7 @@ export function createStudio(seed, options = {}) {
 
   function exportChoices(options = {}) {
     if (options.format === 'gia-changes') return changedChoices(archiveRecord(), options.baseline)
+    if (options.format === 'gia-server') return { assetType: 'server-node-graph', revision: currentProject().version, rows: logicChoices(serverLogic) }
     return toJson({ assetType: CLIENT_ASSET, revision: projects.client.version,
       rows: clientExportChoices(projects.client, scriptsInProject(CLIENT_ASSET)) })
   }
@@ -766,6 +768,10 @@ export function createStudio(seed, options = {}) {
 
   function exportPreview(options = {}) {
     if (options.format === 'gia-changes') return prepareChanges(archiveData(), options.baseline, options, true)
+    if (options.format === 'gia-server') {
+      const { filename, selection, warnings } = exportData('gia-server', '', options)
+      return { filename, selection, warnings }
+    }
     const result = partialExport(options)
     return toJson({ snapshot: snapshotProject(result.project), selection: result.selection, warnings: result.warnings })
   }
@@ -782,6 +788,10 @@ export function createStudio(seed, options = {}) {
   function exportDataRaw(format = 'json', requestedAssetType = '', options = {}) {
     const normalized = String(format).toLowerCase()
     if (normalized === 'gia-changes') {
+    if (normalized === 'gia-server') {
+      checkRevision(options)
+      return exportServerLogic(serverLogic, safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME), options)
+    }
       const result = prepareChanges(archiveData(), options.baseline, options)
       return { filename: `${safeFilePart(currentSaveName(), DEFAULT_SAVE_NAME)} - 已改动项.gia`,
         mimeType: 'application/octet-stream', encoding: 'base64', data: result.buffer.toString('base64'), warnings: result.warnings }

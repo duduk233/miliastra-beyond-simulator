@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { createWebServer } from '../server.js'
 import { exportFixture } from '../../studio/test/fixtures/partial-export.js'
 import { importGia, importScriptGia } from '../../studio/gia/codec.js'
-import { startTestBrowser } from './browser-helper.mjs'
+import { captureDownloads, startTestBrowser } from './browser-helper.mjs'
 
 async function setup(t) {
   const directory = mkdtempSync(join(tmpdir(), 'qxqy-export-'))
@@ -88,12 +88,7 @@ test('browser inspector export and partial-combination dialog preview/check/down
   const env = await setup(t)
   const browser = env.browser = await startTestBrowser(env.directory)
   await browser.disableEditorWebGL()
-  await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `
-    window.exportDownloads=[];
-    const blobs=new Map(),create=URL.createObjectURL.bind(URL);
-    URL.createObjectURL=function(blob){const url=create(blob);blobs.set(url,blob);return url};
-    HTMLAnchorElement.prototype.click=function(){if(this.download){const name=this.download;blobs.get(this.href).arrayBuffer().then(b=>exportDownloads.push({name,bytes:Array.from(new Uint8Array(b))}));}};
-  ` }, browser.sessionId)
+  await captureDownloads(browser)
   await browser.navigate(env.app.url + '/editor')
   await browser.wait(`!!document.querySelector('.qxsim-asset-switch')`)
   const click = async text => {

@@ -161,6 +161,28 @@ test('MCP imports a script and checks server logic without replacing the running
   await play('stop')
 })
 
+test('MCP lists, previews and exports a server graph for one listener entity', async t => {
+  const { server, call, handle, workspace } = await projectFixture(t, 'server-export')
+  const { result } = await server.request('tools/list')
+  const fields = result.tools.find(tool => tool.name === 'qxqy_studio_export').inputSchema.properties.args.properties
+  for (const key of ['entityType', 'graphId', 'levelGuid', 'entityBindings', 'notificationBindings', 'referenceGias']) assert.ok(fields[key], key)
+  const { version } = await call('qxqy_server_logic_get', { handle })
+  const rules = ['Level', 'PlayerSelf'].map(entityType => ({ id: `init${entityType}`, entityType, event: 'entityCreated',
+    actions: [{ kind: 'setCustomVariable', entityType, name: 'Score', value: 1 }] }))
+  await call('qxqy_server_logic_patch', { handle, expectedRevision: version, changes: { enabled: true, rules } })
+  const run = (action, args) => call('qxqy_studio_export', { handle, action, args: { format: 'gia-server', ...args } })
+  const { rows, revision } = await run('list')
+  assert.deepEqual(rows, rules.map(r => ({ entityType: r.entityType, ruleIds: [r.id] })))
+  const args = { entityType: 'Level', expectedRevision: revision }
+  const preview = await run('preview', args)
+  assert.equal(preview.selection.ruleCount, 1)
+  assert.equal(preview.selection.entityType, 'Level')
+  assert.ok(preview.warnings.some(w => w.includes('Level.Score')))
+  const saved = await run('export', { ...args, path: 'exports/level.gia' })
+  assert.deepEqual(saved.selection, preview.selection)
+  assert.ok(readFileSync(join(workspace, saved.path)).includes('Level'))
+})
+
 test('MCP advertises button authoring and runs a saved template script without a sync directory', async t => {
   const { server, call, handle, workspace } = await projectFixture(t, 'button')
   const { result } = await server.request('tools/list')

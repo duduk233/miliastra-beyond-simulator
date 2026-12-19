@@ -198,6 +198,20 @@ Web 的 `/` 预览页会监听磁盘：启动时还没有存档，会在 Codex �
 
 ## 工具边界
 
+### 服务端实体节点图导出
+
+先检查工程和草稿。以下示例中 `handle` 来自独立 MCP 的 `qxqy_project_open`；WebMCP 和 Harness 使用当前会话，省略 `handle`。每步都传 `format`，否则默认选客户端控件。
+
+```js
+qxqy_studio_export({ handle, action: 'list', args: { format: 'gia-server' } })
+// 从 rows 选择 entityType，N 为本次 list 返回的 revision。按需补充绑定。
+const args = { format: 'gia-server', entityType: 'Level', expectedRevision: N }
+qxqy_studio_export({ handle, action: 'preview', args })
+qxqy_studio_export({ handle, action: 'export', args: { ...args, path: 'exports/level.gia' } })
+```
+
+`preview` 返回 `filename`、`selection` 和 `warnings`。核对实体、规则数、节点数和依赖后再导出，每张图用新路径。版本冲突后重新 list。按需传 `referenceGias`（原始文件的 base64 字符串数组）、`notificationBindings`（模拟模板 ID → 目标配置 ID）、`entityBindings`（模拟数字 → 实体名）、`levelGuid` 和可选 `graphId`。缺少绑定时说明具体缺项，不猜编号。若工具目录缺少 `args.entityType`，先保存内存工程，再更新并重连 MCP。见[导出和挂载步骤](../docs/user-guide.md#导出和挂载服务端节点图)。
+
 ### 单项 / 部分组合导出
 
 ```text

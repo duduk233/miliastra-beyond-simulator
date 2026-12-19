@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createStudio } from '../../studio/index.js'
+import { inspectGia } from '../../studio/gia/codec.js'
 import { browserFixture } from './browser-fixture.mjs'
+import { captureDownloads } from './browser-helper.mjs'
 
 test('entity creation rules can be edited, saved and reloaded alongside legacy signal rules', { skip: !process.env.QXQY_BROWSER, timeout: 60_000 }, async t => {
   const studio = createStudio()
@@ -21,6 +23,7 @@ test('entity creation rules can be edited, saved and reloaded alongside legacy s
     Object.getOwnPropertyDescriptor(${type}.prototype, 'value').set.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new Event(${type === 'HTMLSelectElement' ? "'change'" : "'input'"}, { bubbles: true }));
   })()`)
+  await captureDownloads(browser)
   await browser.navigate(`${app.url}/editor`)
   await wait(`!!document.querySelector('.qxsim-editor-nav')`)
   await click('服务端逻辑')
@@ -54,6 +57,17 @@ test('entity creation rules can be edited, saved and reloaded alongside legacy s
     id: saved.rules[1].id, event: 'entityCreated', entityType: 'PlayerSelf',
     actions: [{ kind: 'setCustomVariable', entityType: 'PlayerSelf', name: 'Gold', value: 15 }],
   })
+
+  await click('导出')
+  await wait(`!!document.querySelector('[aria-label="服务端逻辑 GIA"]')`)
+  await evaluate(`document.querySelector('button[aria-label="服务端逻辑 GIA"]').click()`)
+  await wait(`!!document.querySelector('.qxsim-save-dialog select')`)
+  await set('.qxsim-save-dialog select', 'PlayerSelf')
+  await evaluate(`document.querySelector('.qxsim-save-dialog .primary').click()`)
+  await wait(`exportDownloads.length === 1`)
+  const graph = inspectGia(Buffer.from(await evaluate('exportDownloads[0].bytes')))
+  assert.equal(graph.assetType, 'server-node-graph')
+  assert.match(graph.graphName, /PlayerSelf$/)
 
   // A page reload reconstructs the draft from the saved server snapshot.
   await browser.navigate(`${app.url}/editor`)

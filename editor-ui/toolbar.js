@@ -24,6 +24,7 @@ export function createToolbar(React) {
     e(FormatRow, { label: '服务端控件模板', formats: [['GIA', () => onExport('gia', 'server-control-template')], ['JSON', () => onExport('json', 'server-control-template')]] }),
     e(FormatRow, { label: '客户端控件模板', formats: [['GIA', () => onExport('gia', 'client-control-template')], ['JSON', () => onExport('json', 'client-control-template')]] }),
     e(FormatRow, { label: 'Lua 脚本', formats: [['GIA', () => onExport('scripts-gia')], ['JSON', () => onExport('scripts')]] }),
+    e(FormatRow, { label: '服务端逻辑', formats: [['GIA', () => onPartial('gia-server')]] }),
     e('button', { type: 'button', className: 'qxsim-export-backup', onClick: () => onExport('save') },
       icon(FileJson), t('下载完整存档 JSON'), icon(Download, 15)))
   }

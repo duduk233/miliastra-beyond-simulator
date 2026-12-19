@@ -75,6 +75,9 @@ qxqy_studio_play { "action": "view",  "args": { "playerIndex": 2 } }     ← 切
 | 交换单项 UI 工程 | Authoring JSON；完整存档与四平台布局规则见 [Studio](../studio/README.md#json-画布布局与-gia-平台槽) |
 | 与真实编辑器/GIA 链路交换 | 根据范围选择当前界面、分类资产包、整合包或部分组合。独立脚本 GIA 不含挂载；整合包和包含脚本的部分组合会写入挂载。各入口源码与映射范围统一见 [GIA 导出与脚本挂载](../studio/README.md#gia-导出与脚本挂载) |
 | 单个脚本 | 分项导出 Lua |
+| 服务端规则 | `gia-server` 按监听实体分别导出原生实体节点图，控件脚本整合包不含这些图。 |
+
+服务端交付：`qxqy_studio_export` 的 list、preview、export 均传 `args.format: 'gia-server'`。从 `rows` 核对 `ruleIds`，逐个传 `entityType` 和 `expectedRevision`。预览后只向用户索取缺失的目标工程材料：信号或结构体参考图、通知配置 ID、实体映射或关卡 GUID。固定凭证列表检查座位，无需索要账号 UID 或真实凭证。按 `warnings` 列出每张图的挂载实体、变量类型与初值、信号及镜像启用步骤。提醒先保存关卡再转存，区分导出、导入和真机执行结果。见[参数示例](../mcp/README.md#服务端实体节点图导出)与[用户操作](../docs/user-guide.md#导出和挂载服务端节点图)。
 
 引导用户导入 GIA 尝试时必须同步说明边界，管理预期：
 
@@ -197,7 +200,7 @@ qxqy_studio_play { "action": "serverSend", "args": { "target": "PlayerSelf", "na
 |---|---|---|
 | `qxqy_studio_get` | 读工程无损 JSON 快照 | 无参数；严格 JSON |
 | `qxqy_studio_patch` | 编辑工程，参数 `{ "op": { ... } }` | 带 `expectedRevision`；成功后 revision +1 |
-| `qxqy_studio_export` | 单项 / 部分组合 / 原有格式导出 | list → preview → export；controlIds 是客户端 Authoring id，父子去重，path 不覆盖 |
+| `qxqy_studio_export` | 控件、脚本、服务端实体图和完整存档导出 | list → preview → export；服务端图按 entityType，客户端子树按 controlIds，path 不覆盖 |
 | `qxqy_studio_ui_screenshot` | 获取编辑器舞台 PNG | Host 根据 boxes 渲染；不需要打开模拟器标签；不含完整 DOM 工具栏 |
 | `qxqy_studio_play_screenshot` | 获取当前试玩 Runtime PNG | Host 根据 scene 渲染；需要已 start，不需要打开试玩页；传 `inspect:true` 同帧返回运行树；不推进 Runtime |
 | `qxqy_studio_load` | 从会话工作区列出/拉取存档 | 不传 `path` 列出；传相对路径加载 |

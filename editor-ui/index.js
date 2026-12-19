@@ -30,6 +30,7 @@ import { loadBrowserFont } from '../studio/play/browser-font.js'
 import { createFontSettings } from './font-settings.js'
 import { createFooter } from './footer.js'
 import { createPartialExportDialog, PARTIAL_EXPORT_CSS } from './partial-export.js'
+import { createServerExportDialog } from './server-export.js'
 import { createQuickStart, QUICK_START_CSS, QUICK_START_ID } from './quick-start.js'
 import { t, createUseLocale } from '../studio/i18n.js'
 
@@ -59,6 +60,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
     const FontSettings = createFontSettings(React)
     const Footer = createFooter(React)
     const PartialExportDialog = createPartialExportDialog(React)
+    const ServerExportDialog = createServerExportDialog(React)
     const useLocale = createUseLocale(React)
     const useQuickStart = createQuickStart(React)
 
@@ -792,7 +794,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
           downloadBase64(result)
           if (format === 'gia-combined') setExported(result.filename)
           setError(''); setNotice(result.warnings?.length ? t`已导出 ${result.filename}；请查看上方导出说明。` : t`已导出 ${result.filename}`)
-        } catch (reason) { setError(reason?.message || String(reason)); if (format === 'gia-partial' || format === 'gia-changes') throw reason }
+        } catch (reason) { setError(reason?.message || String(reason)); if (['gia-partial', 'gia-changes', 'gia-server'].includes(format)) throw reason }
       }
       async function openPartialExport(format) {
         try {
@@ -994,7 +996,9 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         picker && picker !== 'starting' ? e(WorkspacePicker, { workspace: snap.workspace, currentPath: snap.storage?.path, dirty: showSave || syncDraft, reload: picker === 'reload',
           list: () => callApi(sessionId, 'archives'), onLoad: path => loadWorkspaceArchive(path, { reload: picker === 'reload', confirmed: true }), onClose: () => setPicker(null) }) : null,
         playLauncher.overlay,
-        exportMode ? e(PartialExportDialog, { sessionId, api: callApi, format: exportMode,
+        exportMode === 'gia-server' ? e(ServerExportDialog, { logic: snap.serverLogic, fileBase64,
+          onClose: () => setExportMode(''), onExport: options => exportFile('gia-server', '', options) })
+        : exportMode ? e(PartialExportDialog, { sessionId, api: callApi, format: exportMode,
           initialId: clientTemplates ? snap.selectedId : '',
           onClose: () => setExportMode(''),
           onExport: options => exportFile(exportMode, exportMode === 'gia-partial' ? 'client-control-template' : '', options),

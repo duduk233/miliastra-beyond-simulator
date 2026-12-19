@@ -3,6 +3,15 @@ import { once } from 'node:events'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
+export function captureDownloads(browser) {
+  return browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    window.exportDownloads=[];
+    const blobs=new Map(),create=URL.createObjectURL.bind(URL);
+    URL.createObjectURL=function(blob){const url=create(blob);blobs.set(url,blob);return url};
+    HTMLAnchorElement.prototype.click=function(){if(this.download){const name=this.download;blobs.get(this.href).arrayBuffer().then(b=>exportDownloads.push({name,bytes:Array.from(new Uint8Array(b))}));}};
+  ` }, browser.sessionId)
+}
+
 export async function startTestBrowser(directory, extraArgs = [], { language = 'zh-CN', preference = 'zh' } = {}) {
   const child = spawn(process.env.QXQY_BROWSER, [
     '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-popup-blocking',
