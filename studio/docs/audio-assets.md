@@ -29,7 +29,7 @@ end
 
 ## 素材目录与缓存
 
-目录来源：`https://oss.070077.xyz/audio/data.json`，2026-10-06 核对 1,997 个不同 ID，均有 `audio/<id>.mp3` 路径和正数时长。路径相对于域名根，例：
+目录来源：`https://oss.070077.xyz/audio/data.json`，7.3 快照（2026-12-20 核对）含 2,047 个不同 ID，均有 `audio/<id>.mp3` 路径和正数时长。路径相对于域名根，例：
 
 ```text
 https://oss.070077.xyz/audio/50888.mp3

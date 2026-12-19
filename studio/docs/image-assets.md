@@ -6,7 +6,7 @@
 
 图片控件选择图片源并填入 `imageId` 后，编辑器画布、Pixi 试玩和 Host PNG 截图均可显示目录内的素材。首次实际使用时按需下载，重启后读取磁盘缓存。目录和素材均已缓存时可以离线使用。未知来源、查不到的 ID 和下载失败的素材显示占位。
 
-- **静态引用 `StaticReference`**：`studio/assets/catalog.js` 固定[素材源清单](https://oss.070077.xyz/images/data.json)的 1,543 个非空条目（2026-11-21 快照）；`100001–100006` 走图元代理，其余 1,537 个 ID 按需请求同源 `sprite/<id>.png` 与 `border/<id>.json`。
+- **静态引用 `StaticReference`**：`studio/assets/catalog.js` 内置[素材源清单](https://oss.070077.xyz/images/data.json)的 1,730 个非空条目（v7.3，2026-12-20 核对）；`100001–100006` 走图元代理，其余 1,724 个 ID 按需请求同源 `sprite/<id>.png` 与 `border/<id>.json`。
 - **元件 `Prefab`**：素材源 `https://oss.070077.xyz/prefabs/`。`studio/assets/prefab-catalog.js` 固定目录和尺寸（2026-11-15在线核对、schemaVersion 2、dataVersion 7.2.0），含2949个非空图标，排除7个空条目；只请求 `sprite/<id>.png`，不请求 border JSON。来源/类型和尺寸依据素材提供方清单，不是新增真机证据。
 - 上述快照随包提供。新增 ID 通过[按需更新素材目录](#按需更新素材目录)获取。存档只指定来源和 ID，无法指定下载地址。
 - 选中远程图片，在属性面板点击 **「↻ 重新下载此素材」** 可重新请求源文件并替换缓存。刷新失败保留之前的可用文件；刷新不会扩充 ID 白名单。
@@ -19,7 +19,7 @@ Web、DSH 和 MCP 共用宿主的目录加载逻辑。启动、空闲和使用�
 - 先查磁盘。已收录的 ID 即使目录过期也直接使用。仍缺失时，距该目录上次成功检查满 12 小时才再次请求 `https://oss.070077.xyz/<目录>/data.json`，有 ETag 时做条件请求。缺少缓存时可立即查询。查不到的 ID 不请求媒体文件。
 - 不设轮询。实时试玩中，移动缺失图片、持续显示同一动效或保留历史音效都不会触发重查。查询失败后，同类目录冷却 60 秒。冷却结束后，再次使用未知素材时才重试。
 - **设置 → 刷新素材目录** 可立即检查四类目录。各类独立更新，网络失败或目录格式异常时保留已有数据。已经收录的内置条目优先，基础图元和 Lua `imageType` 权限按原规则处理。已有图片内容变化时用属性面板的「重新下载此素材」。
-- 音频目录包含搜索元数据，响应上限为 8 MiB，其他三类为 2 MiB。手动刷新返回失败类别 `failed` 及按类别对应的 `reasons`。自动刷新失败时宿主向标准错误流写入 `[asset-catalogs]` 警告，不打断编辑或试玩。
+- 四类目录的单次请求默认超时为 15 秒。音频目录包含搜索元数据，响应上限为 8 MiB，其他三类为 2 MiB。手动刷新返回失败类别 `failed` 及按类别对应的 `reasons`。自动刷新失败时宿主向标准错误流写入 `[asset-catalogs]` 警告，不打断编辑或试玩。
 - 目录缓存默认在下表 `images` 的同级目录 `catalogs`，可用 `QXQY_CATALOG_CACHE_DIR` 指定。需要固定目录做回归时，在宿主启动前设置 `QXQY_ASSET_CATALOG=builtin`，仅使用内置清单。`pnpm test` 默认使用该模式，目录更新用例注入合成数据。
 
 ### 设置元件图标
@@ -96,7 +96,7 @@ image.imageType = Enum.ImageType.Basic
 image.imageType = Enum.ImageType.Stretch
 ```
 
-**Lua 策略：** Studio 对内置静态引用白名单开放 `Basic` / `Stretch` 读写，含预置和动态图片。JOINT73G/L 与 GRID73 实测覆盖六种基础图元。动态收录的 ID 只扩充预览目录。Prefab 和其他未知来源维持原有限制。字段不依赖联网或边框。可读但未指定类型时，Lua 读 `Basic`（GIA 的默认值）。编辑器和渲染端对未指定的类型仍按素材边框自动选择。`SetImage` 在支持的素材间保留已指定的类型；JOINT73G 实测 Stretch 在边框图与普通图、矩形与圆形互换后保留。独立 Runtime 可注入 `imageTypeAccess(id, source, fromTemplate)` 并返回 `'rw'`、`'ro'` 或 `null`。缺省不开字段，旧 `canSelectImageType` 仍可用于注入可读写条件。
+**Lua 策略：** Studio 对 `IMAGE_TYPE_RANGES` 中的静态引用开放 `Basic` / `Stretch` 读写，含预置和动态图片。JOINT73G/L 与 GRID73 实测覆盖六种基础图元。7.3 快照新增的 187 个 ID 和动态收录的 ID 只扩充预览目录。Prefab 和其他未知来源维持原有限制。字段不依赖联网或边框。可读但未指定类型时，Lua 读 `Basic`（GIA 的默认值）。编辑器和渲染端对未指定的类型仍按素材边框自动选择。`SetImage` 在支持的素材间保留已指定的类型；JOINT73G 实测 Stretch 在边框图与普通图、矩形与圆形互换后保留。独立 Runtime 可注入 `imageTypeAccess(id, source, fromTemplate)` 并返回 `'rw'`、`'ro'` 或 `null`。缺省不开字段，旧 `canSelectImageType` 仍可用于注入可读写条件。
 
 **真机证据与边界**　完整知识工作区 `probes/image-transform-type/device-20261121.md` 的 PC 回传中，预置 `106030`、`101019`、`100001` 都能读写，使用 `SetImage` 换到这三种素材后，写入前读 `Basic`，写入后读回 `Stretch`。`101019` 无边框，`100001` 为基础矩形，类型变更都未见外观差异。用户报告原生编辑器不开放这两种素材的拉伸，这不影响 Lua 字段。换图起点均为 `Basic`，不能分辨保留还是重置。旧 Flappy Fish 动态实例拒写是独立观察，未确认实例可用 `pcall`。
 

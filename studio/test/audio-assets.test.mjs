@@ -12,7 +12,9 @@ import { createStudio } from '../index.js'
 test('audio lookup returns durations in seconds and rejects unknown or invalid IDs', () => {
   assert.equal(audioDuration(50888), 0.495)
   assert.equal(audioDuration(10003), 106.857)
-  for (const id of [0, 10075, 20205, 30150, 40475, 51097, 50888.5, '50888']) assert.equal(audioDuration(id), null)
+  assert.equal(audioDuration(51097), 0.626)
+  assert.equal(audioDuration(51146), 0.775)
+  for (const id of [0, 10075, 20205, 30150, 40475, 51147, 50888.5, '50888']) assert.equal(audioDuration(id), null)
 })
 
 test('MP3 cache is lazy, singleflight across stores, survives offline restart and rejects corrupt responses', async t => {

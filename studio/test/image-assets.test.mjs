@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { ImageAssetStore } from '../host/image-assets.js'
-import { isRemoteImage, imageAssetKey } from '../assets/catalog.js'
+import { isRemoteImage, imageAssetKey, imageTypeAccess } from '../assets/catalog.js'
 import { prefabImageSize } from '../assets/prefab-catalog.js'
 import { restoreSprite } from '../assets/raster.js'
 import { imagePrimitive } from '../constants.js'
@@ -55,7 +55,11 @@ test('image lookup distinguishes primitives, remote assets and unsupported IDs',
   for (const id of [101019, 105141, 106048, 107008, 107279, 108018, 109035]) {
     assert.equal(imagePrimitive(id, 'StaticReference'), 'sprite')
   }
-  for (const id of [0, -1, 100007, 100214, 107021, 107030, 112043, 999999, '100101', 100101.5]) assert.equal(isRemoteImage(id), false)
+  for (const id of [100214, 111140, 111266, 112043, 112090, 113001, 113002, 114001, 114009]) {
+    assert.equal(imagePrimitive(id, 'StaticReference'), 'sprite')
+    assert.equal(imageTypeAccess(id, 'StaticReference'), null)
+  }
+  for (const id of [0, -1, 100007, 100215, 107021, 107030, 112091, 113003, 114010, 999999, '100101', 100101.5]) assert.equal(isRemoteImage(id), false)
   for (const source of ['Item', 'Equipment', 'Skill', 'UnitStatus', 'Faction', 'Currency']) {
     assert.equal(imagePrimitive(101019, source), 'missing')
   }

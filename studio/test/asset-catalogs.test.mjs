@@ -72,15 +72,15 @@ test('a Lua-only Prefab and audio resolve without rerunning OnStart or reviving 
       20004001: { id: 20004001, img: 'sprite/20004001.png', width: 32, height: 16 },
       20004002: { id: 20004002, img: null },
     } })
-    if (path === '/audio/data.json') return Response.json({ data: [{ id: '51097', path: 'audio/51097.mp3', duration: '0.75' }] })
+    if (path === '/audio/data.json') return Response.json({ data: [{ id: '59999', path: 'audio/59999.mp3', duration: '0.75' }] })
     assert.equal(path, '/prefabs/sprite/20004001.png')
     return new Response(createCanvas(32, 16).toBuffer('image/png'))
   })
   controller.patch({ op: 'addScript', controlId: 'n9', path: 'dynamic.lua', source: `
 function OnStart()
   script.object:SetImage(Enum.ImageSource.Prefab, 20004001)
-  game.PlayAudio2D(51097)
-  game.StopAudio(game.PlayAudio2D(51097))
+  game.PlayAudio2D(59999)
+  game.StopAudio(game.PlayAudio2D(59999))
 end` })
   const start = await controller.play('start', { view: true })
   assert.equal(start.frame, 0)
@@ -192,6 +192,6 @@ test('catalog diagnostics distinguish size, network, timeout and invalid audio m
   const { reasons } = await catalogs.resolve({ force: true })
   assert.match(reasons.images, /3000000.*2097152/)
   assert.match(reasons.audio, /duration.*50888/)
-  assert.match(reasons.prefabs, /Timeout.*4000/)
+  assert.match(reasons.prefabs, /Timeout.*15000/)
   assert.match(reasons.uivfx, /ECONNRESET/)
 })

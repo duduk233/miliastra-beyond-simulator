@@ -7,7 +7,7 @@ const HOUR = 60 * 60 * 1000
 // One fixed remote directory listing per URL, normalized by the caller's parse().
 // The disk copy keeps the original JSON so a restart never trusts unverified rows.
 export class CatalogCache extends DiskAssetStore {
-  constructor({ cacheDir, url, parse, fetch: fetcher = globalThis.fetch, timeout = 4_000,
+  constructor({ cacheDir, url, parse, fetch: fetcher = globalThis.fetch, timeout = 15_000,
     maxBytes = 2 * 1024 * 1024, maxAge = 12 * HOUR, failureCooldown = 60_000 } = {}) {
     if (!cacheDir) throw new TypeError('CatalogCache requires cacheDir')
     if (typeof parse !== 'function') throw new TypeError('CatalogCache requires parse(json)')
