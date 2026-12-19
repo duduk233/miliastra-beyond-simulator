@@ -115,6 +115,14 @@ export function createPreviewClient({ workspace, webUrl = DEFAULT_WEB_URL, passw
   }
 
   return {
+    review(body, signal) {
+      return operation(signal, async (request, url) => {
+        receipt(await request('/api/preview'), url, 'connected')
+        const value = await request('/editor/api/review', { ...body, expectedWorkspace: workspaceRoot })
+        if (body.action === 'show') value.url = `${url}/editor/play?review=1#${value.reviewId}`
+        return value
+      })
+    },
     status(signal) {
       return operation(signal, async (request, url) => receipt(await request('/api/preview'), url, 'connected'))
     },

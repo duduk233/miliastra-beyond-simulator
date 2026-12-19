@@ -8,6 +8,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { SimulatorController } from 'qxqy-studio/host/controller'
 import { createWebServer } from '../server.js'
 import { startTestBrowser } from './browser-helper.mjs'
+import { browserFixture } from './browser-fixture.mjs'
 
 async function fixture(t, options = {}) {
   const workspace = mkdtempSync(join(tmpdir(), 'qxqy-preview-state-'))
@@ -37,6 +38,40 @@ test('shared preview only accepts view operations and drops late input after swi
   assert.equal(app.session.state().play.running, false)
 })
 
+test('native review opens after play stops and submits edited annotations', { skip: !process.env.QXQY_BROWSER }, async t => {
+  const { app, browser } = await browserFixture(t)
+  const agent = async (name, input) => {
+    const res = await fetch(`${app.url}/editor/api/agent`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'review', name: `qxqy_studio_play${name}`, input }) })
+    const result = await res.json()
+    assert.ok(result.ok, result.error)
+    return result.value
+  }
+  await agent('', { action: 'start' })
+  const { captureId } = await agent('_screenshot', { inspect: true })
+  await agent('', { action: 'stop' })
+  const { reviewId } = await agent('_annotate', { action: 'show', captureId, annotations: [{ type: 'box', targetId: 2, text: 'Initial' }] })
+  const { evaluate, wait } = browser
+  await browser.navigate(`${app.url}/editor/play?review=1#${reviewId}`)
+  await wait(`document.querySelector('.anno-image')?.naturalWidth > 0`)
+  assert.match(await evaluate(`document.querySelector('.anno-item').textContent`), /Initial/)
+  await evaluate(`document.querySelector('.anno-item').click(); document.querySelector('.anno-choices button').click();
+    const note = document.querySelector('.anno-note-inline'); note.value = 'Edited'; note.dispatchEvent(new Event('input')); true`)
+  const get = () => agent('_annotate', { action: 'get', reviewId })
+  assert.equal((await get()).annotations[0].text, 'Initial')
+  await evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.reply = text } } }); true`)
+  await evaluate(`document.querySelector('.anno-update').click()`)
+  await wait(`document.querySelector('.anno-reply')?.open`)
+  assert.equal(await evaluate('window.reply'), undefined)
+  await evaluate(`document.querySelector('.anno-reply .anno-primary').click()`)
+  assert.ok((await evaluate('window.reply')).includes(reviewId))
+  assert.equal((await get()).annotations[0].text, 'Edited')
+  await evaluate(`navigator.clipboard.writeText = async () => { throw Error('denied') }; document.execCommand = () => false; document.querySelector('.anno-reply .anno-primary').click()`)
+  await wait(`document.activeElement.matches('.anno-reply textarea') && document.activeElement.selectionEnd === document.activeElement.value.length`)
+  await browser.key('Escape', 'Escape')
+  await wait(`!document.querySelector('.anno-reply').open && !!document.querySelector('.anno-update')`)
+})
+
 test('preview follows archive changes through annotation without taking over the editor tab', { skip: !process.env.QXQY_BROWSER }, async t => {
   const { app, controller, workspace } = await fixture(t, { watchIntervalMs: 200, discoveryIntervalMs: 200 })
   const browser = await startTestBrowser(workspace)
@@ -53,6 +88,8 @@ test('preview follows archive changes through annotation without taking over the
     await wait(`!!${doc}.querySelector('#annotate:enabled') && ${doc}.querySelector('#state').textContent.includes('试玩运行中')`)
     await evaluate(`${doc}.querySelector('#annotate').click()`)
     await wait(`!!${doc}.querySelector('[data-tool], #fatal:not(.hidden)')`)
+    await evaluate(`{ const select = ${doc}.querySelector('.anno-actions .theme-select'); select.value = 'dark'; select.dispatchEvent(new Event('change')) }`)
+    await wait(`${doc}.body.dataset.theme === 'dark' && ${doc}.querySelector('.actions .theme-select').value === 'dark' && document.querySelector('.qxsim').dataset.theme === 'dark'`)
     assert.equal(await evaluate(`${doc}.querySelector('#fatal').textContent`), '')
     await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: workspace })
     const rightClick = async () => {

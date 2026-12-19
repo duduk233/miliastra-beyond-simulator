@@ -7,12 +7,13 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { createWebServer } from '../../web/server.js'
 
 const mcpDir = fileURLToPath(new URL('..', import.meta.url))
 const entry = join(mcpDir, 'index.js')
 
-function startServer(workspace) {
-  const child = spawn(process.execPath, [entry, '--workspace', workspace], {
+function startServer(workspace, webUrl) {
+  const child = spawn(process.execPath, [entry, '--workspace', workspace, ...(webUrl ? ['--web-url', webUrl] : [])], {
     cwd: mcpDir,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
@@ -288,7 +289,7 @@ test('MCP handshake exposes simulator tools and supports an edit/save round trip
       'qxqy_studio_export',
       'qxqy_script_sync',
       'qxqy_project_open', 'qxqy_project_save', 'qxqy_studio_get', 'qxqy_studio_patch',
-      'qxqy_studio_play', 'qxqy_studio_ui_screenshot', 'qxqy_studio_play_screenshot', 'qxqy_studio_load',
+      'qxqy_studio_play', 'qxqy_studio_ui_screenshot', 'qxqy_studio_play_screenshot', 'qxqy_studio_play_annotate', 'qxqy_studio_load',
       'qxqy_preview_status', 'qxqy_preview_open',
     ])
 
@@ -358,6 +359,41 @@ test('MCP handshake exposes simulator tools and supports an edit/save round trip
     await stopServer(server)
     rmSync(workspace, { recursive: true, force: true })
   }
+})
+
+test('MCP delivers a frozen frame to Web and reads only explicitly submitted edits', async t => {
+  const workspace = mkdtempSync(join(tmpdir(), 'qxqy-review-'))
+  const app = await createWebServer({ workspace, port: 0 })
+  const server = startServer(workspace, app.url)
+  t.after(async () => { await stopServer(server); await app.close(); rmSync(workspace, { recursive: true, force: true }) })
+  const call = async (name, args) => {
+    const { result } = await server.request('tools/call', { name, arguments: args })
+    assert.ok(!result.isError, result.content[0].text)
+    return result.structuredContent
+  }
+  const { handle } = await call('qxqy_project_open', {})
+  await call('qxqy_studio_play', { handle, action: 'start' })
+  const { captureId, frame } = await call('qxqy_studio_play_screenshot', { handle, inspect: true })
+  await call('qxqy_studio_play', { handle, action: 'step' })
+  await call('qxqy_studio_play', { handle, action: 'stop' })
+  const annotate = args => call('qxqy_studio_play_annotate', { handle, ...args })
+  const { reviewId, url } = await annotate({ action: 'show', captureId, annotations: [
+    { type: 'box', targetId: 'n2', text: 'Title' }, { type: 'arrow', targetId: 2, delta: { x: 0, y: 20 } },
+  ] })
+  assert.equal(url, `${app.url}/editor/play?review=1#${reviewId}`)
+  const before = await annotate({ action: 'get', reviewId })
+  assert.equal(before.submitted, false)
+  assert.equal(before.state.frame, frame)
+  assert.deepEqual(before.annotations[0].rect, { x: 450, y: 680, w: 100, h: 40 })
+  assert.deepEqual(before.annotations[1].to, { x: 500, y: 720 })
+  const submit = () => fetch(`${app.url}/editor/api/review`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ reviewId, action: 'submit', revision: 0, annotations: [{ type: 'point', at: { x: 30, y: 50 }, text: 'User' }] }) })
+  assert.equal((await submit()).status, 200)
+  assert.equal((await submit()).status, 400)
+  const after = await annotate({ action: 'get', reviewId })
+  assert.equal(after.submitted, true)
+  assert.equal(after.annotations[0].text, 'User')
+  assert.equal(after.annotations.length, 1)
 })
 
 test('tool failures are returned as MCP isError results', async () => {

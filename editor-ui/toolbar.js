@@ -1,5 +1,6 @@
 import { Blocks, ChevronDown, Download, FileCode2, FileDown, FileJson, FolderOpen, Import, PanelsTopLeft, Package, Play, RotateCw, Save, Settings, Type, Workflow } from 'lucide'
 import { t, getLanguagePreference, setLanguagePreference, getSystemLanguage } from '../studio/i18n.js'
+import { themePreference, setThemePreference, themeOptions } from '../studio/theme.js'
 import { createTools, splitPath } from './tools.js'
 import { brandIcon } from './brand.js'
 
@@ -63,6 +64,8 @@ export function createToolbar(React) {
           e('button', { onClick: onRefresh, title: t('刷新当前会话，不读取磁盘存档') }, icon(RotateCw), t('刷新会话')),
           e('button', { onClick: onCatalogs, disabled: refreshingCatalogs }, icon(Blocks), t('刷新素材目录')),
           e('button', { onClick: onFont, 'aria-label': t('字体设置') }, icon(Type), t('字体设置')),
+          e('select', { className: 'qxsim-control qxsim-theme', 'aria-label': t('界面主题'), value: themePreference(), onChange: event => setThemePreference(event.target.value) },
+            themeOptions().map(([value, label]) => e('option', { key: value, value }, label))),
           e('select', { className: 'qxsim-control qxsim-language', 'aria-label': t('界面语言'), title: t('界面语言'), value: getLanguagePreference(), onChange: event => setLanguagePreference(event.target.value) },
             e('option', { value: 'auto' }, `${t('自动（系统语言）')} ${getSystemLanguage().language}`), e('option', { value: 'zh' }, '简体中文'), e('option', { value: 'en' }, 'English'))),
         onSave ? e('button', { className: 'qxsim-action', 'data-quick-start-target': 'save', disabled: !snap.workspace?.bound,

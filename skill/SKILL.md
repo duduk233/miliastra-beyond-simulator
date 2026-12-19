@@ -36,7 +36,9 @@ qxqy_studio_play { "action": "get" }          ← 日志 / 时间 / 历史；默
 qxqy_studio_play { "action": "get", "args": { "inspect": true } }  ← 按需拉完整运行树
 qxqy_studio_play { "action": "pointer", "args": { "type": "click", "x": 800, "y": 450 } }
 qxqy_studio_play_screenshot {}                    ← Host 按试玩页同一套 scene 树渲染当前试玩帧 PNG，无需打开试玩页
-qxqy_studio_play_screenshot { inspect: true }     ← 同一帧额外返回运行控件树，字段同 get {inspect:true}
+qxqy_studio_play_screenshot { inspect: true }     ← 同一帧额外返回运行控件树和 captureId
+qxqy_studio_play_annotate { action: "show", captureId, annotations: [{type:"box",targetId:2,text:"检查标题"}] } ← 用同帧运行 id，向用户展示返回的 url
+qxqy_studio_play_annotate { action: "get", reviewId } ← 用户点击「更新批注」并在原对话发送回复后读取，核对 submitted 和 revision
 qxqy_studio_play { "action": "stop", "args": {} }
 ```
 

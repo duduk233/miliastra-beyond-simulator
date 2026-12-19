@@ -51,7 +51,7 @@ PREFLIGHT 不计入七步。新游戏按顺序推进；已有工程从缺失证�
 
 DSH 0.1.7-rc.1 起，本仓库根包 `dsh-plugin-beyond-simulator` 在构建时读取这两个配置，生成 `dsh-plugin/cordis.patch.yml` 中的 Agent 预设注册项，并把 Skill 连同全部步骤文档复制到包内。旧版复制入口同时保留，启动时仅在 `$DSH_HOME/.agent-presets/wonderland-lua-builder` 不存在时复制预设，不覆盖用户修改。
 
-通过仓库根目录的 `dsh plugin --profile web add github:1475505/miliastra-beyond-simulator` 安装插件后，在 DSH 的 **设置 → Agent 预设** 中查找本预设；新任务可选择它，已有任务不会自动切换。修改此目录中的主维护源后，在仓库根运行 `pnpm build` 同步包内副本；已安装的用户预设不会自动被覆盖。
+通过仓库根目录的 `dsh plugin --profile web add github:duduk233/miliastra-beyond-simulator` 安装插件后，在 DSH 的 **设置 → Agent 预设** 中查找本预设；新任务可选择它，已有任务不会自动切换。修改此目录中的主维护源后，在仓库根运行 `pnpm build` 同步包内副本；已安装的用户预设不会自动被覆盖。
 
 Harness 0.2.2 升级后若预设报 `tool-subagent-list-agents … never started`、原会话无法继续，见[会话恢复](../../dsh-plugin/docs/session-recovery.md)。修复保持 `wonderland-lua-builder` ID，历史恢复依赖该预设可再次挂载。
 
@@ -63,7 +63,7 @@ Persona 仅引用 `{{model}}`；工作目录由宿主上下文与工具提供。
 
 ### 子智能体模型选择
 
-Harness 0.2.2 起，预设按官方 `standard` 的方式在 spawn 工具声明能力（[#24](https://github.com/1475505/miliastra-beyond-simulator/issues/24)）：
+Harness 0.2.2 起，预设按官方 `standard` 的方式在 spawn 工具声明能力（[#24](https://github.com/duduk233/miliastra-beyond-simulator/issues/24)）：
 
 ```yaml
 - id: tool-subagent

@@ -147,8 +147,16 @@ export function agentTools(host) {
       name: 'qxqy_studio_play_screenshot',
       description: '获取当前试玩画面的 PNG。必须先 start，截图不调用 step。manual 模式保持当前帧，realtime 模式在调用之间仍自动运行。回执含 frame/time/clockMode/fps；inspect:true 时同一帧额外返回运行控件树。',
       inputSchema: project({
-        inspect: { type: 'boolean', description: '同时返回运行控件树，与 get {inspect:true} 同结构；默认 false，避免大工程回执过大。' },
+        inspect: { type: 'boolean', description: '同时返回运行控件树与用于 qxqy_studio_play_annotate 的 captureId；默认 false，避免大工程回执过大。' },
       }),
+    },
+    {
+      name: 'qxqy_studio_play_annotate',
+      description: '用 inspect:true 试玩截图的 captureId 创建原生可编辑批注。show 后向用户展示 url，提醒用户点击「更新批注」，再把弹窗中的回复发回原对话。get 按 reviewId 读取，submitted:true 表示用户已更新过批注。不会修改工程。',
+      inputSchema: project({
+        action: { type: 'string', enum: ['show', 'get'] }, captureId: { type: 'string' }, reviewId: { type: 'string' },
+        annotations: { type: 'array', items: { type: 'object', additionalProperties: true }, description: '1–100 条 {type:point|box|arrow, targetId:运行树数字 id, text}。可改用 at:{x,y} 或 rect:{x,y,w,h}。箭头加 delta:{x,y} 或 to:{x,y}，可选 referenceId。画布左下原点，向右向上为正。' },
+      }, ['action']),
     },
     {
       name: 'qxqy_studio_load',

@@ -33,6 +33,7 @@ import { createPartialExportDialog, PARTIAL_EXPORT_CSS } from './partial-export.
 import { createServerExportDialog } from './server-export.js'
 import { createQuickStart, QUICK_START_CSS, QUICK_START_ID } from './quick-start.js'
 import { t, createUseLocale } from '../studio/i18n.js'
+import { watchTheme } from '../studio/theme.js'
 
 function suggestedArchivePath(snap) {
   return snap.storage?.path || snap.quickStart?.savePath || 'qxqy-simulator.save.json'
@@ -119,26 +120,10 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       style.textContent = CSS
       document.head.appendChild(style)
     }
-    function readHostTheme() {
-      const root = document.documentElement
-      const body = document.body
-      const hint = [root.dataset.theme, root.className, root.getAttribute('style'), body?.dataset?.theme, body?.className, body?.getAttribute('style'), getComputedStyle(root).colorScheme].filter(Boolean).join(' ').toLowerCase()
-      if (hint.includes('dark')) return 'dark'
-      if (hint.includes('light')) return 'light'
-      return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-    }
     function useHostTheme() {
-      const [theme, setTheme] = React.useState(readHostTheme)
-      React.useEffect(() => {
-        const refresh = () => setTheme(readHostTheme())
-        const observer = new MutationObserver(refresh)
-        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
-        if (document.body) observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
-        const media = window.matchMedia?.('(prefers-color-scheme: dark)')
-        media?.addEventListener?.('change', refresh)
-        return () => { observer.disconnect(); media?.removeEventListener?.('change', refresh) }
-      }, [])
-      return theme
+      const [theme, setTheme] = React.useState({ value: 'light' })
+      React.useLayoutEffect(() => watchTheme((value, mode) => setTheme({ value, mode }), true), [])
+      return theme.value
     }
     function argb(value, fallback) {
       const v = Number(value == null ? fallback : value) >>> 0
@@ -557,7 +542,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       async function syncCatalogs(needs, force = false) {
         if (force) { setRefreshingCatalogs(true); setError(''); setNotice(t('正在刷新素材目录…')) }
         try {
-          const { additions, failed, reasons = {}, disabled } = await callApi(sessionId, 'asset-catalogs', { needs, force })
+          const { additions, failed, reasons = {}, disabled, retryAfterSeconds } = await callApi(sessionId, 'asset-catalogs', { needs, force })
           installCatalogs(additions)
           const current = snapRef.current
           if (current && Object.keys(additions).length) {
@@ -566,6 +551,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
           }
           if (force) {
             if (disabled) setNotice(t('当前仅使用内置素材目录'))
+            else if (retryAfterSeconds) setNotice(t`素材目录刚刚刷新过，请在 ${retryAfterSeconds} 秒后重试`)
             else if (failed.length) {
               const details = failed.map(kind => reasons[kind] ? `${kind}: ${reasons[kind]}` : kind)
               setNotice('')

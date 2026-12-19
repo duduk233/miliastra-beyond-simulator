@@ -4,6 +4,30 @@
 
 试玩页底部状态栏的「截图批注」先暂停当前帧，再通过一次 `capture` 请求取得同一帧的 PNG、运行控件树和 `tree-v1` 场景。批注层据此提供点选、框选、箭头位移和文字说明，并生成可复制给 AI 的提示词。实现入口为 `play/annotation.js`，页面接入在 `dsh-plugin/lib/play.html`，Web 静态文件由 `scripts/build.mjs web` 生成。
 
+## AI 双向批注
+
+1. 试玩时调用 `qxqy_studio_play_screenshot`，传 `inspect:true`。用回执的 `captureId` 和同帧控件树生成批注。停止试玩后仍可使用这帧，每个工程会话保留最近 3 次检查截图。
+2. 调用 `qxqy_studio_play_annotate`，独立 MCP 两次调用都带同一个 `handle`。例如：
+
+```json
+{
+  "action": "show",
+  "captureId": "截图回执中的 ID",
+  "annotations": [
+    { "type": "box", "targetId": 2, "text": "标题靠近顶部" },
+    { "type": "arrow", "targetId": 3, "delta": { "x": 0, "y": 24 }, "text": "建议向上移 24 px" },
+    { "type": "point", "at": { "x": 300, "y": 180 }, "text": "这里可以放提示" }
+  ]
+}
+```
+
+优先用运行树数字 `id`；`authoringId` 仅在唯一时可用。自由框选用 `rect:{x,y,w,h}`，箭头可用 `from`、`to` 和 `referenceId`。一次 1–100 条，每条文字最多 4000 字符。
+
+3. WebMCP 在编辑器内打开批注，已有批注窗口时仅返回新链接。独立 MCP 需要同工作区的 Web 服务，返回完整 `url`；DSH 返回同站相对链接。将链接交给用户，注意其中包含临时访问凭据。批注页显示捕获帧，无须切换当前存档，不接管试玩。
+4. 修改后点击「更新批注」，在弹窗中点击「复制回复」，再回到原对话粘贴并发送。回复中包含 `reviewId`，请勿公开分享。浏览器拒绝复制时可手动复制弹窗中的文字。更新不会自动发消息或修改工程。AI 调用同一工具，传 `action:"get"` 和 `reviewId` 读取最近保存的版本。`submitted:false` 表示用户尚未更新过批注。关闭时不会自动保存，多窗口编辑时会阻止覆盖较新的版本。
+
+批注暂存在内存：Web 服务与每个 DSH 工程各保留最近 8 份，重启即失效。切换工程后请重新截图。需长期留存时下载批注 PNG 或复制提示词。
+
 ## 数据契约
 
 ```jsonc

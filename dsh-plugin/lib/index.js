@@ -381,7 +381,7 @@ function registerTools(ctx, registry) {
     if (name.endsWith('_screenshot')) continue
     const parameters = {}
     for (const [key, field] of Object.entries(inputSchema.properties)) {
-      const spec = field.type === 'object' ? { type: 'json', description: field.description || key } : field
+      const spec = ['object', 'array'].includes(field.type) ? { type: 'json', description: field.description || key } : field
       parameters[key] = inputSchema.required.includes(key) ? { ...spec, required: true } : spec
     }
     ctx.tools.register(defineTool({
@@ -392,10 +392,14 @@ function registerTools(ctx, registry) {
       async execute(input, exec) {
         const controller = registry.get(toolSessionId(exec), sessionWorkspace(exec))
         const normalized = { ...input }
-        for (const key of ['op', 'args', 'changes']) {
+        for (const key of ['op', 'args', 'changes', 'annotations']) {
           if (key in input) normalized[key] = jsonParam(input[key])
         }
-        return controller.exclusive(() => runProjectTool(controller, name, normalized, exec.signal, 'dsh'))
+        const value = await controller.exclusive(() => runProjectTool(controller, name, normalized, exec.signal, 'dsh'))
+        if (name === 'qxqy_studio_play_annotate' && input.action === 'show') {
+          value.url = `/qxqy-simulator/play?review=1#${value.reviewId}/${encodeURIComponent(toolSessionId(exec))}`
+        }
+        return value
       },
     }))
   }
@@ -404,7 +408,7 @@ function registerTools(ctx, registry) {
     name: 'qxqy_studio_play_screenshot',
     description: '获取当前试玩 Runtime 画面的 PNG。Host 与独立试玩页共用 Runtime scene 树（同级先出现的子节点在上）再画成 PNG，不需要打开试玩页或切换标签。传 inspect:true 时同时返回运行控件树。仅在需要观察运行时画面、动画或交互结果时调用；若要看编辑器舞台，请改用 qxqy_studio_ui_screenshot。不会步进时间，也不替代 get {inspect:true} 的结构化断言。',
     parameters: {
-      inspect: { type: 'boolean', description: '同时返回运行控件树（与 get {inspect:true} 同结构）' },
+      inspect: { type: 'boolean', description: '同时返回运行控件树与用于 qxqy_studio_play_annotate 的 captureId' },
     },
     output: {
       schema: { type: 'json' },
@@ -413,7 +417,7 @@ function registerTools(ctx, registry) {
           + (value.assetWarnings?.length ? `\n素材加载失败（画面中为占位框）：${JSON.stringify(value.assetWarnings)}` : '')
         const content = [{ type: 'text', text }]
         if (value.image) content.push({ type: 'image', attachment: value.image })
-        if (value.tree) content.push({ type: 'text', text: JSON.stringify({ tree: value.tree }, null, 2) })
+        if (value.tree) content.push({ type: 'text', text: JSON.stringify({ captureId: value.captureId, tree: value.tree }, null, 2) })
         return content
       },
     },
@@ -530,6 +534,7 @@ function registerApi(ctx, registry, checkUpdates) {
           value = { imageId: body.imageId, imageSource: body.imageSource || 'StaticReference', refreshed: true }
         } else value = await controller.exclusive(() => {
           if (action === 'get') return controller.get()
+          if (action === 'review' && ['open', 'submit'].includes(body.action)) return controller.reviews.request(body)
           if (action === 'patch') return controller.patch(body.op)
           if (action === 'export-list') return controller.exportAction('list', body)
           if (action === 'export-preview') return controller.exportAction('preview', body)

@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads'
+import { PlayCaptures, PlayReviews } from './reviews.js'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { createStudio } from '../index.js'
@@ -34,6 +35,8 @@ function validateClockMode(value) {
 }
 
 export class SimulatorController {
+  captures = new PlayCaptures()
+  reviews = new PlayReviews()
   constructor(workspacePath = '', { imageAssets = sharedImageAssets(), catalogs = sharedCatalogs(), clockMode = 'realtime' } = {}) {
     localFont()
     // The DSH adapter can begin before its host exposes a workspace.  Keep the
@@ -107,6 +110,8 @@ export class SimulatorController {
   }
 
   commitImport({ next, result, path = '', stamp = '' }) {
+    this.captures = new PlayCaptures()
+    this.reviews = new PlayReviews()
     this.studio = next
     if (result.metadata?.format === 'qxqy-simulator-save') this.exportBaseline = next.exportBaseline()
     this.archivePath = path
@@ -493,7 +498,7 @@ export class SimulatorController {
     }, signal, SCREENSHOT_TIMEOUT_MS)
     const assets = await this.imageAssets.prepare(snapshot.scene?.nodes, signal)
     const image = renderScenePng(snapshot.scene, snapshot.canvasWidth, snapshot.canvasHeight, assets)
-    return {
+    const result = {
       data: image.data,
       canvasId: String(snapshot.canvasId || ''),
       frame: Number.isFinite(Number(snapshot.frame)) ? Number(snapshot.frame) : 0,
@@ -512,6 +517,8 @@ export class SimulatorController {
       assetWarnings: [...assets.warnings, ...(snapshot.effects || []).map(effect => ({ animationId: effect.animationId,
         error: 'UI effect video frames are available in browser playback only; omitted from this PNG' }))],
     }
+    if (inspect && !includeScene) result.captureId = this.captures.remember({ ...result, scene: snapshot.scene })
+    return result
   }
 
   async uiScreenshot(signal) {

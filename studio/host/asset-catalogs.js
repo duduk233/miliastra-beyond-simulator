@@ -53,6 +53,8 @@ export class AssetCatalogs {
     })]))
     this.cooldown = new Map()
     this.pending = new Map()
+    this.manualRefresh = null
+    this.nextRefreshAt = 0
   }
 
   get revision() { return revision }
@@ -112,6 +114,20 @@ export class AssetCatalogs {
   }
 
   async resolve({ needs = {}, force = false } = {}) {
+    if (!force) return this.resolveKinds(needs, false)
+    // All editor and preview sessions in this host share the same refresh.
+    if (this.manualRefresh) return this.manualRefresh
+    const remaining = this.nextRefreshAt - Date.now()
+    if (remaining > 0) return { additions: this.since(), failed: [], reasons: {}, retryAfterSeconds: Math.ceil(remaining / 1000) }
+    this.manualRefresh = this.resolveKinds(needs, true)
+    try {
+      const result = await this.manualRefresh
+      if (!result.failed.length) this.nextRefreshAt = Date.now() + 60_000
+      return result
+    } finally { this.manualRefresh = null }
+  }
+
+  async resolveKinds(needs, force) {
     const failed = []
     const reasons = {}
     await Promise.all(catalogKinds.map(async kind => {

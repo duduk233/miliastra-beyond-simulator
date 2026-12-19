@@ -2,3 +2,4 @@
 export * from 'qxqy-studio/play/renderer'
 export { MAX_PLAYERS } from '../../server/index.js'
 export { applyPageBrand } from '../../editor-ui/brand.js'
+export { watchTheme, themeSelect } from '../../studio/theme.js'

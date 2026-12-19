@@ -156,6 +156,33 @@ test('moving a missing image and keeping an effect visible do not poll after the
   assert.deepEqual(requests, [...initial, '/uivfx/data.json'])
 })
 
+test('manual refresh shares in-flight work and waits one minute only after all catalogs succeed', async t => {
+  let now = Date.now(), offline = true
+  t.mock.method(Date, 'now', () => now)
+  const { controller, requests } = await setup(t, path => {
+    if (path === '/images/data.json') return Response.json(images(101001))
+    if (path === '/prefabs/data.json') return Response.json({ schemaVersion: 2, rendering: { imageSource: 'Prefab' },
+      imageData: { 10003004: { id: 10003004, img: 'sprite/10003004.png', width: 128, height: 128 } } })
+    if (path === '/audio/data.json') return Response.json({ data: [{ id: 50888, duration: 0.495, path: 'audio/50888.mp3' }] })
+    if (offline) return new Response('offline', { status: 503 })
+    return Response.json({ data: [{ id: 10001001, scope: 'ui', width: 182, height: 182, isLoop: true,
+      path: 'video/10001001.webm', icon: 'icon/10001001.png', audioPath: [] }] })
+  })
+  const refresh = () => controller.resolveCatalogs({ force: true })
+  assert.deepEqual((await refresh()).failed, ['uivfx'])
+  offline = false
+  const both = Promise.all([refresh(), refresh()])
+  now += 5000
+  for (const result of await both) assert.deepEqual(result.failed, [])
+  assert.equal((await refresh()).retryAfterSeconds, 60)
+  now += 59_999
+  assert.equal((await refresh()).retryAfterSeconds, 1)
+  assert.equal(requests.length, 8)
+  now++
+  assert.deepEqual((await refresh()).failed, [])
+  assert.equal(requests.length, 12)
+})
+
 test('explicit refresh can recover a cached miss, rejects invalid paths and preserves built-in timing', async t => {
   let available = false
   const { catalogs, requests } = await setup(t, path => {

@@ -34,14 +34,17 @@
     .actions .stop:hover{background:color-mix(in srgb,var(--red) 9%,var(--input));border-color:color-mix(in srgb,var(--red) 45%,var(--line))}
     .actions .primary{color:#fff;border-color:var(--blue-strong);background:var(--blue-strong);box-shadow:0 4px 12px #2b63d333}
     .actions .primary:hover{background:color-mix(in srgb,#2b63d3 88%,#000);border-color:transparent}
-    .actions #theme{width:34px;padding:0}
+    .theme-select{height:32px;border:1px solid var(--line);border-radius:8px;padding:0 6px;background:var(--input);color:var(--text);font:inherit;cursor:pointer}
+    .anno-reply{width:min(420px,90vw);margin:auto;padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--text);font:inherit;box-shadow:0 16px 64px #0004}
+    .anno-reply::backdrop{background:#06112688}.anno-reply strong{font-size:17px}.anno-reply p{margin:12px 0;line-height:1.7}
+    .anno-reply textarea{width:100%;height:84px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--text);font:inherit;line-height:1.55;resize:none;user-select:text}
+    .anno-reply .anno-actions{margin-top:16px;justify-content:flex-end}
     .actions .back{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 40%,var(--line));background:color-mix(in srgb,var(--blue) 6%,var(--input));font-weight:600}
     .actions .back:hover{background:color-mix(in srgb,var(--blue) 14%,var(--input));border-color:var(--blue)}
     .app.has-quick-start #pause{color:var(--text);border-color:var(--line);background:var(--input);box-shadow:none}
     .app.has-quick-start #close{color:#fff;border-color:var(--blue-strong);background:var(--blue-strong);box-shadow:0 4px 12px #2b63d340}
     .app.has-quick-start #close:hover{background:color-mix(in srgb,#2b63d3 88%,#000);border-color:transparent}
     #pause .i-play{display:none}#pause[data-paused=true] .i-pause{display:none}#pause[data-paused=true] .i-play{display:block}
-    #theme .i-moon{display:none}body[data-theme=light] #theme .i-sun{display:none}body[data-theme=light] #theme .i-moon{display:block}
     #audio .i-on{display:none}#audio[data-state=on] .i-on{display:block}#audio[data-state=on] .i-off{display:none}
     #keyInput[aria-pressed=false]{color:var(--muted);border-style:dashed}#step:disabled{background:transparent;border-style:dashed}
     .devsel,.playersel,.viewsel{height:30px;width:150px;margin-left:2px;padding:0 6px;border:1px solid var(--line);border-radius:7px;background:var(--input);color:var(--text);font-size:12px;text-overflow:ellipsis}.playersel,.viewsel{width:104px}
@@ -71,7 +74,7 @@
     }
     @media(max-width:600px){
       #pause .lbl,#step .lbl,#stop .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-      .actions{gap:5px}.actions #theme{width:32px}.brand .playersel,.brand .viewsel{width:78px}
+      .actions{gap:5px}.actions .theme-select{max-width:90px}.brand .playersel,.brand .viewsel{width:78px}
       .case-body{grid-template-columns:minmax(0,1fr) auto auto;padding:8px 10px;gap:6px}
       .status #state{flex:none}.status .spacer{display:none}
     }
@@ -201,7 +204,7 @@
     <footer class="status"><div class="status-left"><span class="live" id="state" data-i18n="● 正在启动">● 正在启动</span><span id="saveWarning" class="error hidden" role="alert"></span><span id="viewMode" data-i18n="页面：试玩">页面：试玩</span></div><button id="annotate" title="截图批注：暂停并标注当前画面，生成给 AI 的提示词" data-i18n-title="截图批注：暂停并标注当前画面，生成给 AI 的提示词"><svg class="ico" aria-hidden="true"><use href="#i-annotate"/></svg><span data-i18n="截图批注">截图批注</span></button><div class="status-right"><select id="fpsSel" class="playersel" aria-label="试玩帧率" data-i18n-aria-label="试玩帧率" title="切换目标帧率，游戏速度保持不变" data-i18n-title="切换目标帧率，游戏速度保持不变"><option value="30">30 FPS</option><option value="60">60 FPS</option></select><select id="keyHintSel" class="devsel" aria-label="按键图标预览" data-i18n-aria-label="按键图标预览" title="切换按键图标并重新试玩" data-i18n-title="切换按键图标并重新试玩"><option value="auto" data-i18n="按键：跟随画布">按键：跟随画布</option><option value="keyboard" data-i18n="按键：键鼠">按键：键鼠</option><option value="controller" data-i18n="按键：手柄">按键：手柄</option></select><span class="metric" id="frame">Frame 0</span><span class="metric" id="time">0.00s</span></div></footer>
   </div>
   <script type="module">
-    import { MAX_PLAYERS, PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand, openPlayAnnotation } from '/qxqy-simulator/play-renderer.js'
+    import { MAX_PLAYERS, PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand, openPlayAnnotation, watchTheme, themeSelect } from '/qxqy-simulator/play-renderer.js'
 
     (() => {
       'use strict'
@@ -218,6 +221,42 @@
       void loadSystemLanguage('/qxqy-simulator/api/locale')
       localizePage()
       polish()
+      document.getElementById('theme').replaceWith(themeSelect())
+      watchTheme((theme, mode) => {
+        document.body.dataset.theme = theme
+        for (const select of document.querySelectorAll('.theme-select')) select.value = mode
+      })
+      if (new URLSearchParams(location.search).has('review')) {
+        const [reviewId, session] = location.hash.slice(1).split('/')
+        const requestReview = async (action, body = {}) => {
+          const response = await fetch('/qxqy-simulator/api/review', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action, reviewId, sessionId: decodeURIComponent(session || ''), ...body }),
+          })
+          const result = await response.json()
+          if (!result.ok) throw new Error(result.error)
+          return result.value
+        }
+        const app = document.querySelector('.app')
+        app.replaceChildren()
+        requestReview('open').then(frame => {
+          let revision = frame.revision
+          openPlayAnnotation({ ...frame, reviewId,
+            async onSubmit(annotations) {
+              revision = (await requestReview('submit', { revision, annotations })).revision
+            },
+            onClose() {
+              if (window.parent !== window) window.parent.postMessage({ closedReview: reviewId }, location.origin)
+              else {
+                app.textContent = t('已关闭')
+                if (history.length > 1) history.back()
+                else window.close()
+              }
+            },
+          })
+        }).catch(error => { app.textContent = error.message })
+        return
+      }
       subscribeLocale(() => { localizePage(); polish(); if (play.snapshot) applyStatus(play.snapshot) })
       const API = '/qxqy-simulator/api/play'
       const sessionId = decodeURIComponent(location.hash.slice(1))
@@ -238,14 +277,11 @@
       const shell = $('shell')
       const workspace = $('workspace')
       const logView = $('logView')
-      let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
       let fittedCanvas = ''
       let annotationOpen = false
       let inspecting = false, resumeAfterInspect = false, probeVersion = 0, inspectedFrame = null
       let annotationSession = null
 
-      function applyTheme() { document.body.dataset.theme = theme }
-      applyTheme()
 
       function setView(view) {
         const showLog = view === 'log'
@@ -827,7 +863,6 @@
           showError(error)
         }
       })
-      $('theme').addEventListener('click', () => { theme = theme === 'dark' ? 'light' : 'dark'; applyTheme() })
       let lastCase = null
       $('caseAsserts').oninput = () => { lastCase = null }
       function parseAsserts() {

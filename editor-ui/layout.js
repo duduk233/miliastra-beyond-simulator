@@ -58,7 +58,7 @@ export const EDITOR_LAYOUT_CSS = `
 .qxsim-popover>button,.qxsim-archives button{border:0;display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:7px 10px;text-align:left;border-radius:5px;background:transparent}
 .qxsim-popover>button:hover,.qxsim-archives button:hover,.qxsim-archives button[aria-current=true]{background:var(--hover)}
 .qxsim-popover .qxsim-combined{font-weight:650;background:color-mix(in srgb,var(--blue) 8%,var(--panel))}
-.qxsim-settings-menu{width:228px}.qxsim-language{width:100%;margin-top:5px}
+.qxsim-settings-menu{width:228px}.qxsim-language,.qxsim-theme{width:100%;margin-top:5px}
 .qxsim-export-menu{width:min(328px,96cqi)}
 .qxsim-export-menu>.qxsim-export-backup{margin-top:6px;background:var(--panel2);font-weight:550}
 .qxsim-export-backup svg:last-child{margin-left:auto;color:var(--muted)}

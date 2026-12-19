@@ -13,7 +13,7 @@ function checkRevision(controller, expected) {
 
 // The host holds the controller lock. Routing a handle, switching the independent
 // preview and delivering images belong to the transport, not the project.
-export async function runProjectTool(controller, name, input, signal, host) {
+export async function runProjectTool(controller, name, input, signal, host, deliverReview) {
   const { action, args = {}, path, expectedRevision } = input
   switch (name) {
     case 'qxqy_studio_get': return controller.get()
@@ -25,6 +25,7 @@ export async function runProjectTool(controller, name, input, signal, host) {
     case 'qxqy_studio_play': return controller.play(action, agentPlayArgs(action, args), signal)
     case 'qxqy_studio_ui_screenshot': return controller.uiScreenshot(signal)
     case 'qxqy_studio_play_screenshot': return controller.playScreenshot(input, signal)
+    case 'qxqy_studio_play_annotate': return controller.captures.annotate(input, deliverReview ?? (body => controller.reviews.request(body)))
     case 'qxqy_server_logic_get': return logicSummary(controller.get())
     case 'qxqy_server_logic_patch':
       checkRevision(controller, expectedRevision)

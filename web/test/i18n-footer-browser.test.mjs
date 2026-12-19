@@ -27,8 +27,8 @@ test('English defaults, language persistence, contacts and update retry preserve
     if (++calls === 1) throw new Error('Unknown editor action')
     if (calls === 2) throw new Error('simulated offline')
     return { currentVersion: '0.4.1', latestVersion: '0.5.0', status: 'available',
-      url: 'https://github.com/1475505/miliastra-beyond-simulator/releases/tag/test',
-      downloadUrl: 'https://github.com/1475505/miliastra-beyond-simulator/releases/download/test/beyond-simulator-web-0.5.0.tgz' }
+      url: 'https://github.com/duduk233/miliastra-beyond-simulator/releases/tag/test',
+      downloadUrl: 'https://github.com/duduk233/miliastra-beyond-simulator/releases/download/test/beyond-simulator-web-0.5.0.tgz' }
   } })
   const browser = await startTestBrowser(directory, [], { language: 'de-DE', preference: 'auto' })
   t.after(async () => { await browser.close(); await app.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
@@ -52,12 +52,12 @@ test('English defaults, language persistence, contacts and update retry preserve
   await click('Contact Author')
   await wait("document.querySelector('dialog[open]')?.textContent.includes('1007538100')")
   assert.equal(await evaluate("document.querySelector('dialog a[href^=\"mailto:\"]').getAttribute('href')"), 'mailto:725230880@qq.com')
-  assert.equal(await evaluate("document.querySelector('dialog a[href^=\"https:\"]').href"), 'https://github.com/1475505/miliastra-beyond-simulator')
+  assert.equal(await evaluate("document.querySelector('dialog a[href^=\"https:\"]').href"), 'https://github.com/duduk233/miliastra-beyond-simulator')
   await click('Close')
   await click('Check for Updates')
   await wait("document.querySelector('dialog [role=\"alert\"]')?.textContent.includes('Restart')")
   assert.ok(await evaluate("!document.querySelector('dialog [role=\"alert\"]').textContent.includes('network')"))
-  assert.equal(await evaluate("document.querySelector('dialog a').href"), 'https://github.com/1475505/miliastra-beyond-simulator/releases')
+  assert.equal(await evaluate("document.querySelector('dialog a').href"), 'https://github.com/duduk233/miliastra-beyond-simulator/releases')
   await click('Retry')
   await wait("document.querySelector('dialog [role=\"alert\"]')?.textContent.includes('network')")
   await click('Retry')

@@ -74,6 +74,7 @@ execute_webmcp_tool({ pageId: 2, toolName: 'qxqy_studio_get', input: '{}' })
 | `qxqy_studio_export` | `action` 为 list、preview 或 export。`args.format` 用 `gia-partial` 勾选 `controlIds`，用 `gia-changes` 勾选 `changeIds`，用 `gia-server` 按 `entityType` [导出服务端实体节点图](../mcp/README.md#服务端实体节点图导出)（省略 `handle`）。把 list 返回的 `revision` 原样传给 `args.expectedRevision`。`args.path` 可写工作区新文件。 |
 | `qxqy_studio_play` | `action` 用 start、step、get、click、runCase、stop 等，参数放 `args`。网页与 DSH 默认实时运行，逐帧测试在 start 传 `args.clockMode` 为 `manual`。 |
 | `qxqy_studio_ui_screenshot` / `qxqy_studio_play_screenshot` | 分别返回编辑舞台、当前试玩帧的 PNG，`data` 为 base64。试玩截图前先 start；`inspect:true` 时同一帧额外返回运行控件树。 |
+| `qxqy_studio_play_annotate` | [AI 双向批注](../studio/docs/play-annotation.md#ai-双向批注)：`show` 用截图的 `captureId` 打开原生批注；`get` 用 `reviewId` 读取用户保存的批注。 |
 | `qxqy_script_sync` | 同一会话中配置、保存、预览并按计划复制脚本，详见[脚本同步](../studio/docs/script-sync.md)。 |
 | `qxqy_server_logic_get` | `{}`，读取已提交的 `serverLogic`、`version`、`storage` 和 `hasDraft`。 |
 | `qxqy_server_logic_patch` | 例如 `{"expectedRevision":3,"changes":{"playerCount":4}}`。传实际版本，返回更新后的配置与版本，页面同步刷新。可改分区见[增量配置](../server/README.md#增量配置)。 |

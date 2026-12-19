@@ -1,5 +1,6 @@
-export const REPOSITORY_URL = 'https://github.com/1475505/miliastra-beyond-simulator'
-const releasesApi = 'https://api.github.com/repos/1475505/miliastra-beyond-simulator/releases?per_page=100'
+import { REPOSITORY, REPOSITORY_URL } from '../repository.js'
+export { REPOSITORY_URL }
+const releasesApi = `https://api.github.com/repos/${REPOSITORY}/releases?per_page=100`
 const stable = value => /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value)
 const compare = (a, b) => {
   const left = a.split(/[.-]/).slice(0, 3).map(Number), right = b.split(/[.-]/).slice(0, 3).map(Number)
@@ -11,7 +12,7 @@ function repositoryLink(value, kind) {
   try {
     const url = new URL(value)
     return url.protocol === 'https:' && url.origin === 'https://github.com'
-      && url.pathname.startsWith(`/1475505/miliastra-beyond-simulator/releases/${kind}/`) ? url.href : null
+      && url.pathname.startsWith(`/${REPOSITORY}/releases/${kind}/`) ? url.href : null
   } catch { return null }
 }
 

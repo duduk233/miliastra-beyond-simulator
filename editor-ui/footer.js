@@ -1,6 +1,6 @@
 import { t, createUseLocale } from '../studio/i18n.js'
 
-const repository = 'https://github.com/1475505/miliastra-beyond-simulator'
+import { REPOSITORY_URL as repository } from '../studio/repository.js'
 
 export function createFooter(React) {
   const e = React.createElement

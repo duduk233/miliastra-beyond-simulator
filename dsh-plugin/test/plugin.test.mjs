@@ -90,7 +90,7 @@ test('plugin registers tools and serves its play page and renderer', t => {
     'qxqy_project_open', 'qxqy_project_save', 'qxqy_studio_import',
     'qxqy_server_logic_get', 'qxqy_server_logic_patch', 'qxqy_server_logic_test',
     'qxqy_script_sync', 'qxqy_studio_get', 'qxqy_studio_play_screenshot', 'qxqy_studio_ui_screenshot',
-    'qxqy_studio_patch', 'qxqy_studio_export', 'qxqy_studio_play', 'qxqy_studio_load',
+    'qxqy_studio_patch', 'qxqy_studio_export', 'qxqy_studio_play', 'qxqy_studio_play_annotate', 'qxqy_studio_load',
   ].sort())
   for (const [path, type, file] of [
     ['/qxqy-simulator/play', /text\/html/, '../lib/play.html'],
@@ -104,6 +104,23 @@ test('plugin registers tools and serves its play page and renderer', t => {
     assert.match(headers['content-type'], type)
     assert.equal(body, readFileSync(new URL(file, import.meta.url), 'utf8'))
   }
+})
+
+test('DSH inspected attachments create session-bound native reviews', async t => {
+  const tools = new Map(), effects = []
+  apply({ tools: { register(tool) { tools.set(tool.name, tool) } }, webServer: { register() {} },
+    get(name) { if (name === 'attachments') return { saveImage: async () => ({ attachmentId: 'frame' }) } },
+    effect(factory) { effects.push(factory()) } })
+  t.after(() => Promise.all(effects.map(dispose => dispose?.())))
+  const call = (suffix, input, id = 'annotation') => tools.get(`qxqy_studio_play${suffix}`).execute(input, { agent: { id } })
+  await call('', { action: 'start' })
+  const { captureId } = await call('_screenshot', { inspect: true })
+  await call('', { action: 'stop' })
+  const show = { action: 'show', captureId, annotations: JSON.stringify([{ type: 'point', targetId: 2, text: 'Test' }]) }
+  await assert.rejects(call('_annotate', show, 'other'), /captureId/)
+  const { reviewId, url } = await call('_annotate', show)
+  assert.equal(url, `/qxqy-simulator/play?review=1#${reviewId}/annotation`)
+  assert.equal((await call('_annotate', { action: 'get', reviewId })).annotations[0].target.runtimeId, 2)
 })
 
 test('Harness AI tools save and copy selected scripts without requiring editor actions', async t => {

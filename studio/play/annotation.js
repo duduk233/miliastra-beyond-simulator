@@ -1,5 +1,6 @@
 import { applyMatrix, invertMatrix, multiplyMatrix } from '../ui/layout.js'
 import { t } from '../i18n.js'
+import { themeSelect } from '../theme.js'
 
 const IDENTITY = Object.freeze({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 })
 const PAINT_KINDS = new Set(['image', 'textbox', 'textwindow', 'button', 'grid', 'keyhint'])
@@ -107,6 +108,57 @@ function row(node) {
     sourceHeight: finite(node.sourceHeight),
     matrix: node.matrix || null,
   }
+}
+
+// Resolve against the captured frame only. Authoring IDs can repeat in instances.
+export function resolveAnnotations({ tree, scene, canvasWidth: W, canvasHeight: H }, items) {
+  if (!Array.isArray(items) || items.length > 100) throw new Error('Expected up to 100 annotations')
+  const controls = buildControlIndex(tree)
+  const index = buildSceneIndex(scene)
+  function resolve(id) {
+    if (id == null || controls.has(id)) return id ?? null
+    if (typeof id === 'string') {
+      const matches = [...controls.values()].filter(({ node }) => node.authoringId === id)
+      if (matches.length === 1) return matches[0].node.id
+    }
+    throw new Error(`Unknown or ambiguous control ${id}; use the captured runtime id`)
+  }
+  function point(p) {
+    if (![p?.x, p?.y].every(Number.isFinite)) throw new Error('Expected finite x,y')
+    return { x: p.x, y: p.y }
+  }
+  return items.map(item => {
+    const { type, text = '' } = item
+    if (!['box', 'point', 'arrow'].includes(type) || typeof text !== 'string' || text.length > 4000) throw new Error('Invalid annotation type or text')
+    const targetId = resolve(item.targetId)
+    const node = index.byId.get(targetId)
+    const bounds = node && transformedBounds(node, index.world.get(targetId))
+    const box = treeNode(controls, targetId)?.box
+    const rect = bounds ? { x: bounds.left, y: bounds.bottom, w: bounds.right - bounds.left, h: bounds.top - bounds.bottom }
+      : box && { x: box.left, y: box.bottom, w: box.width, h: box.height }
+    const result = { type, text, targetId }
+    if (type === 'box' || (type === 'arrow' && item.rect)) {
+      const r = item.rect ?? rect
+      const { x, y } = point(r)
+      if (![r.w, r.h].every(n => Number.isFinite(n) && n > 0) || x >= W || y >= H || x + r.w <= 0 || y + r.h <= 0) throw new Error('Invalid or offscreen rectangle')
+      result.rect = { x, y, w: r.w, h: r.h }
+    } else {
+      const p = point(item.at ?? item.from ?? (rect && { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }))
+      if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) throw new Error('Point outside captured canvas')
+      result.at = p
+    }
+    const hits = collectHits(index, (n, m) => result.rect ? rectIntersects(n, result.rect, m) : localRectHit(n, result.at, m))
+    result.candidates = [...new Set([targetId, ...hits.map(n => n.id)])].filter(id => controls.has(id)).slice(0, 50)
+    result.targetId ??= result.candidates[0] ?? null
+    if (type === 'arrow') {
+      const r = result.rect
+      const from = result.at ?? { x: r.x + r.w / 2, y: r.y + r.h / 2 }
+      const delta = item.delta && point(item.delta)
+      const to = point(item.to ?? (delta && { x: from.x + delta.x, y: from.y + delta.y }))
+      Object.assign(result, { from, to, referenceId: resolve(item.referenceId), includeReference: item.includeReference !== false })
+    }
+    return result
+  })
 }
 
 /** Topmost painted scene nodes under a canvas point, in render order. */
@@ -313,12 +365,12 @@ function normalizeRect(a, b) {
   return { x, y, w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) }
 }
 
-export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth, canvasHeight, onClose } = {}) {
+export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth, canvasHeight, onClose, initial = [], onSubmit, reviewId } = {}) {
   if (typeof document === 'undefined') throw new Error('annotation editor needs a browser document')
   const W = Math.max(1, finite(canvasWidth, 1280))
   const H = Math.max(1, finite(canvasHeight, 720))
   const index = buildControlIndex(tree)
-  let annotations = []
+  let annotations = initial.map((item, i) => ({ ...item, id: `a${i + 1}` }))
   const pickReference = createArrowPicker(scene, index, W, H)
   let drawingArrow = false
   let snapEnabled = true
@@ -326,7 +378,7 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   let inlineId = null
   let tool = 'box'
   let drag = null
-  let sequence = 0
+  let sequence = annotations.length
   let history = []
   let closed = false
 
@@ -340,8 +392,9 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   const copyError = el('span', 'anno-state')
   copyError.setAttribute('role', 'alert')
   copyError.hidden = true
-  title.append(el('strong', null, t('截图批注')))
-  title.append(el('span', 'anno-state', `${W}×${H} · Frame ${state.frame ?? 0} · ${state.paused === false ? t('运行中') : t('已暂停')}`))
+  title.append(el('strong', null, onSubmit ? `AI · ${t('截图批注')} · P${state.viewPlayerIndex ?? 1}` : t('截图批注')))
+  const status = onSubmit ? `${Number(state.time ?? 0).toFixed(2)} s` : state.paused === false ? t('运行中') : t('已暂停')
+  title.append(el('span', 'anno-state', `${W}×${H} · Frame ${state.frame ?? 0} · ${status}`))
   const actions = el('div', 'anno-actions')
   const copyButton = el('button', 'anno-primary', t('复制提示词'))
   const copyPngButton = el('button', null, t('复制原图'))
@@ -355,8 +408,63 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   download.href = dataUrl
   download.download = `qxqy-frame-${state.frame ?? 0}.png`
   download.title = t('下载原始截图，不含批注')
-  const closeButton = el('button', null, t('返回试玩'))
-  actions.append(copyButton, copyAnnotated, annotated, copyPngButton, download, closeButton)
+  const closeButton = el('button', null, onSubmit ? t('关闭') : t('返回试玩'))
+  let lastSubmission = onSubmit ? JSON.stringify(annotations) : ''
+  if (onSubmit) {
+    const submit = el('button', 'anno-primary anno-update', t('更新批注'))
+    submit.setAttribute('aria-haspopup', 'dialog')
+    const help = el('dialog', 'anno-reply')
+    const heading = el('strong', null, t('批注已更新'))
+    heading.id = 'anno-reply-title'
+    help.setAttribute('aria-labelledby', heading.id)
+    const instructions = el('p', null, t('AI 不会自动收到通知。请复制下面的回复，回到原对话粘贴并发送。AI 会根据编号读取这份批注。'))
+    const reply = el('textarea', null)
+    reply.readOnly = true
+    reply.setAttribute('aria-label', t('给 AI 的回复'))
+    reply.value = `${t('我已修改批注，请查看最新版本。')} (reviewId: ${reviewId})`
+    const buttons = el('div', 'anno-actions')
+    const done = el('button', null, t('关闭'))
+    done.onclick = () => help.close()
+    const copy = el('button', 'anno-primary', t('复制回复'))
+    copy.onclick = async () => {
+      try {
+        await copyText(reply.value, help)
+        copy.textContent = t('已复制')
+      } catch {
+        reply.focus()
+        reply.select()
+        copy.textContent = t('请手动复制')
+      }
+    }
+    buttons.append(done, copy)
+    help.append(heading, instructions, reply, buttons)
+    help.addEventListener('keydown', event => {
+      event.stopPropagation()
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        help.close()
+      }
+    })
+    submit.onclick = async () => {
+      submit.disabled = true
+      copyError.hidden = true
+      try {
+        const snapshot = JSON.stringify(annotations)
+        await onSubmit(annotations)
+        lastSubmission = snapshot
+        copy.textContent = t('复制回复')
+        if (!closed) {
+          overlay.append(help)
+          help.showModal()
+        }
+      } catch (error) {
+        copyError.textContent = error.message
+        copyError.hidden = false
+      } finally { submit.disabled = false }
+    }
+    actions.append(submit)
+  }
+  actions.append(copyButton, copyAnnotated, annotated, copyPngButton, download, themeSelect(), closeButton)
   title.append(copyError)
   bar.append(title, actions)
 
@@ -494,6 +602,7 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
 
   function close() {
     if (closed) return
+    if (onSubmit && lastSubmission !== JSON.stringify(annotations) && !confirm(t('有未保存的批注，确定放弃修改？'))) return
     closed = true
     overlay.remove()
     document.removeEventListener('keydown', onKeydown)
@@ -1049,26 +1158,30 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
     copyError.hidden = false
   }
 
-  async function copyPrompt() {
-    const prompt = currentPrompt()
-    copyError.hidden = true
-    copyButton.title = ''
+  async function copyText(text, parent = document.body) {
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard.writeText unavailable')
-      await navigator.clipboard.writeText(prompt.text)
-      copyButton.textContent = t('已复制提示词')
+      await navigator.clipboard.writeText(text)
     } catch (error) {
       const area = el('textarea', 'anno-copy-fallback')
-      area.value = prompt.text
-      document.body.append(area)
+      area.value = text
+      parent.append(area)
       area.select()
       try {
         if (!document.execCommand('copy')) throw new Error('execCommand(copy) returned false')
-        copyButton.textContent = t('已复制提示词')
       } catch (fallback) {
-        reportCopyError(copyButton, `${error}; ${fallback}`)
+        throw new Error(`${error}; ${fallback}`)
       } finally { area.remove() }
     }
+  }
+
+  async function copyPrompt() {
+    copyError.hidden = true
+    copyButton.title = ''
+    try {
+      await copyText(currentPrompt().text)
+      copyButton.textContent = t('已复制提示词')
+    } catch (error) { reportCopyError(copyButton, String(error)) }
     setTimeout(() => { copyButton.textContent = t('复制提示词') }, 1800)
   }
 

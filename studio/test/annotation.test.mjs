@@ -7,6 +7,7 @@ import {
   createArrowPicker,
   pickPlayControls,
   pickPlayRect,
+  resolveAnnotations,
 } from '../play/annotation.js'
 
 function treeFixture() {
@@ -39,6 +40,18 @@ function sceneFixture(scale = 1) {
     ],
   }
 }
+
+test('AI annotations bind transformed instances and reject ambiguous IDs or invalid geometry', () => {
+  const tree = treeFixture()
+  tree[0].children[1].authoringId = 'n2'
+  const frame = { tree, scene: sceneFixture(0.5), canvasWidth: 1600, canvasHeight: 900 }
+  const resolve = item => resolveAnnotations(frame, [item])[0]
+  assert.deepEqual(resolve({ type: 'box', targetId: 3 }).rect, { x: 762.5, y: 430, w: 75, h: 40 })
+  assert.deepEqual(resolve({ type: 'point', targetId: 2 }).at, { x: 650, y: 575 })
+  assert.throws(() => resolve({ type: 'box', targetId: 'n2' }), /ambiguous/)
+  assert.throws(() => resolve({ type: 'arrow', targetId: 2, delta: { x: Infinity, y: 1 } }), /finite/)
+  assert.throws(() => resolve({ type: 'point', at: { x: 0, y: -1 } }), /outside/)
+})
 
 test('annotation picking composes parent transforms and returns painted nodes topmost first', () => {
   assert.deepEqual(pickPlayControls(sceneFixture(), { x: 500, y: 700 }).map(node => node.id), [2])

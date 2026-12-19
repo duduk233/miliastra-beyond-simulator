@@ -4,12 +4,14 @@ import { createStudio } from 'qxqy-studio'
 import { SimulatorController } from 'qxqy-studio/host/controller'
 import { createQuickStartSource } from 'qxqy-studio/host/quick-start-source'
 import { runProjectTool } from '../../studio/host/agent-tools.js'
+import { PlayReviews } from '../../studio/host/reviews.js'
 
 const ACTIONS = new Set(['get', 'patch', 'import', 'export', 'export-list', 'export-preview', 'archives', 'load-archive', 'save', 'play', 'test-logic', 'script-sync', 'script-sync-apply', 'image-refresh', 'agent'])
 
 // One trusted operator, with independent editor tabs and their play windows.
 // These identifiers are not tenant authorization; network access is authenticated.
 export class EditorSessions {
+  reviews = new PlayReviews()
   constructor(workspace, options = {}) {
     const { initialPath = '', maxSessions = 8, imageAssets } = options
     this.workspace = workspace
@@ -90,7 +92,7 @@ export class EditorSessions {
 
   async agent(row, { name, input }, signal) {
     if (name === 'qxqy_studio_get') return this.snapshot(row)
-    const value = await runProjectTool(row.controller, name, input, signal, 'web')
+    const value = await runProjectTool(row.controller, name, input, signal, 'web', body => this.reviews.request(body))
     if (Buffer.isBuffer(value?.data)) return { ...value, data: value.data.toString('base64'), mimeType: 'image/png', encoding: 'base64' }
     if (name === 'qxqy_project_open' || name === 'qxqy_studio_import' || (name === 'qxqy_studio_load' && input.path)) {
       row.migrationWarnings = null

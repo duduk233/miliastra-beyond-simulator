@@ -359,7 +359,9 @@ HTML 展示用于确认设计，之后再用千星控件和 Lua 实现。完成�
 调整后先切到 **手机 16:9**，确认主要内容完整，再检查 PC 和其他比例。「同步信息至所有设备」用于把布局修改同步到其他平台；需要分别调整时可关闭。同一平台的不同屏幕比例共用布局参数，切换比例用来检查适配。
 
 <a id="settings"></a>
-点击顶部齿轮「设置」可切换语言，也可在「字体设置」选择本地字体。保存字体设置后重启模拟器、刷新页面；详见[字体说明](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/local-fonts.md)。
+点击顶部齿轮「设置」可切换语言和主题。主题可选「自动」「浅色」「深色」，自动优先跟随宿主，未指定时跟随系统。试玩和批注页的顶栏也能切换主题。同一浏览器、同一站点的窗口会同步并记住选择，游戏画面不受影响。
+
+在「字体设置」可选择本地字体。保存字体设置后重启模拟器、刷新页面；详见[字体说明](https://github.com/duduk233/miliastra-beyond-simulator/blob/master/studio/docs/local-fonts.md)。
 
 <a id="play"></a>
 ### 5.5 试玩和测试

@@ -95,7 +95,7 @@ async function callTool(name, args = {}, signal) {
 
   const controller = controllerFor(args.handle)
   return controller.exclusive(async () => {
-    const value = await runProjectTool(controller, name, args, signal, 'mcp')
+    const value = await runProjectTool(controller, name, args, signal, 'mcp', body => preview.review(body, signal))
     if (name === 'qxqy_project_save') return {
       ...value,
       preview: { status: 'not-requested', message: 'Saved to disk. Call qxqy_preview_open with the returned path to switch or confirm the Web preview.' },

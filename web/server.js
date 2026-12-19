@@ -186,8 +186,9 @@ export async function createWebServer(options = {}) {
         request.once('close', () => eventStreams.delete(response))
         return
       }
-      if (request.method === 'POST' && requestUrl.pathname === '/api/open') {
-        const body = await readBody(request)
+      if (request.method === 'POST' && ['/api/open', '/editor/api/review'].includes(requestUrl.pathname)) {
+        const review = requestUrl.pathname === '/editor/api/review'
+        const body = await readBody(request, review ? 32 * 1024 * 1024 : undefined)
         if (body.expectedWorkspace !== undefined) {
           const expected = resolveWorkspaceRoot(body.expectedWorkspace)
           const same = process.platform === 'win32'
@@ -195,7 +196,8 @@ export async function createWebServer(options = {}) {
             : expected === session.workspace
           if (!same) throw new Error(`Web workspace mismatch: ${session.workspace}`)
         }
-        sendJson(response, 200, { ok: true, value: await session.open(body.path, body.expectedWorkspace === undefined ? 'manual' : 'mcp-preview') })
+        const value = review ? editors.reviews.request(body) : await session.open(body.path, body.expectedWorkspace === undefined ? 'manual' : 'mcp-preview')
+        sendJson(response, 200, { ok: true, value })
         return
       }
       if (request.method === 'POST' && requestUrl.pathname.startsWith('/api/preview/')) {
