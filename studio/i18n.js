@@ -4,8 +4,12 @@ const storageKey = 'qxqy-ui-language'
 const eventName = 'qxqy-ui-language-change'
 const listeners = new Set()
 const valid = value => ['auto', 'zh', 'en'].includes(value)
+function browserStorage() {
+  if (typeof window !== 'undefined' && !globalThis.process?.versions?.node) return globalThis.localStorage
+  return Object.getOwnPropertyDescriptor(globalThis, 'localStorage')?.value ?? null
+}
 function storedPreference() {
-  try { const value = globalThis.localStorage?.getItem(storageKey); return valid(value) ? value : 'auto' }
+  try { const value = browserStorage()?.getItem(storageKey); return valid(value) ? value : 'auto' }
   catch { return 'auto' }
 }
 let preference = storedPreference()
@@ -47,7 +51,7 @@ function refresh(event) {
 export function setLanguagePreference(value) {
   if (!valid(value)) return
   preference = value
-  try { globalThis.localStorage?.setItem(storageKey, value) } catch { /* Keep this session usable if storage is blocked. */ }
+  try { browserStorage()?.setItem(storageKey, value) } catch { /* Keep this session usable if storage is blocked. */ }
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(eventName, { detail: value }))
   else for (const listener of listeners) listener()
 }

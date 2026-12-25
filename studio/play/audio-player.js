@@ -36,7 +36,9 @@ export class BrowserAudioPlayer {
   ensureContext() {
     if (!this.context) {
       this.context = this.contextFactory()
+      this.mix = this.context.createGain()
       this.output = this.context.createGain()
+      this.mix.connect(this.output)
       this.output.gain.value = this.muted ? 0 : 1
       this.output.connect(this.context.destination)
       this.context.onstatechange = () => this.publish()
@@ -163,7 +165,7 @@ export class BrowserAudioPlayer {
       const source = this.context.createBufferSource()
       source.buffer = voice.buffer
       voice.source = source
-      source.connect(this.output)
+      source.connect(this.mix)
       voice.beganAt = this.context.currentTime
       source.onended = () => {
         if (voice.source !== source) return

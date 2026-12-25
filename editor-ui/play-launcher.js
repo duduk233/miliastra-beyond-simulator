@@ -12,7 +12,18 @@ export function preparePlayPopup() {
   try {
     popup = window.open('about:blank', '_blank')
     if (!popup || popup.closed) return null
-    popup.document.write(t('<!doctype html><meta charset="utf-8"><title>正在准备试玩…</title><p>正在保存项目并准备试玩…</p>'))
+    const activeTheme = document.querySelector('.qxsim')?.dataset.theme
+      || (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+    const isLight = activeTheme === 'light'
+    const bg = isLight ? '#eef1f6' : '#0b111c'
+    const fg = isLight ? '#1e2430' : '#eef3fb'
+    const muted = isLight ? '#55637a' : '#94a2b8'
+    popup.document.write(
+      `<!doctype html><meta charset="utf-8"><title>${t('正在准备试玩…')}</title>`
+      + `<style>html,body{height:100%;margin:0;background:${bg};color:${fg};font:500 13px/1.5 Inter,"Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;display:grid;place-items:center;color-scheme:${isLight ? 'light' : 'dark'}}p{margin:0;padding:12px 18px;color:${muted}}</style>`
+      + `<p>${t('正在保存项目并准备试玩…')}</p>`,
+    )
+    popup.document.close()
     return popup
   } catch {
     closePopup(popup)

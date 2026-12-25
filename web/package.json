@@ -24,6 +24,8 @@
   },
   "dependencies": {
     "@napi-rs/canvas": "0.1.100",
+    "@libav.js/variant-webm": "6.11.9",
+    "mpg123-decoder": "1.0.3",
     "protobufjs": "8.7.2"
   },
   "devDependencies": {

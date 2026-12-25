@@ -1,5 +1,6 @@
 import { parentPort } from 'node:worker_threads'
 import { createStudio } from '../index.js'
+import { renderVideo } from './video-render.js'
 import { installCatalogs } from '../assets/catalog-sync.js'
 import { DEFAULT_PLAY_FPS, validatePlayFps } from '../play/frame-rate.js'
 
@@ -211,11 +212,14 @@ function run(action, args = {}) {
     return args.light ? respond(args) : value
   }
   if (action === 'pointer') {
-    studio.playPointer(args.type, args.x, args.y, { observe: false, deltaX: args.deltaX, deltaY: args.deltaY })
+    const y = args.origin === 'top-left'
+      ? studio.playGet({ compact: true }).canvasHeight - Number(args.y)
+      : args.y
+    studio.playPointer(args.type, args.x, y, { observe: false, deltaX: args.deltaX, deltaY: args.deltaY })
     return respond(args)
   }
   if (action === 'key') {
-    studio.playKey(args.key, { observe: false })
+    studio.playKey(args.key ?? args.typeName, { observe: false })
     return respond(args)
   }
   if (action === 'click') {
@@ -244,14 +248,10 @@ function run(action, args = {}) {
   if (action === 'serverGet') return studio.playServerGet(args.entityType, args.name)
   if (action === 'serverSet') return studio.playServerSet(args.entityType, args.name, args.value)
   if (action === 'serverSend') return studio.playServerSend(args.name, args.params || [], args.target || 'PlayerSelf')
-  if (action === 'history') {
-    const value = studio.playHistory()
-    value.case.dt = 1 / fps
-    return value
-  }
+  if (action === 'history') return studio.playHistory(1 / fps)
   if (action === 'saveCase') {
     const spec = args.case || args
-    return studio.playSaveCase({ ...spec, dt: spec.dt ?? 1 / fps })
+    return studio.playSaveCase(spec, 1 / fps)
   }
   if (action === 'runCase') {
     const value = studio.playRunCase(args.case || args, {
@@ -283,7 +283,7 @@ function run(action, args = {}) {
   throw new Error(`unknown play action: ${action}`)
 }
 
-parentPort.on('message', (message) => {
+parentPort.on('message', async (message) => {
   const { id, action, args = {} } = message || {}
   try {
     if (message.catalogs) {
@@ -292,6 +292,12 @@ parentPort.on('message', (message) => {
     }
     if (!leaseAllows(action, args)) {
       parentPort.postMessage({ id, ok: true, value: { preempted: true }, error: null })
+      return
+    }
+    if (action === 'encodeVideo' && !studio && message.videoWorker) {
+      const isolated = createStudio(args.archive, { workspacePath: args.workspacePath })
+      const value = await renderVideo(isolated, args, progress => parentPort.postMessage({ progress }))
+      parentPort.postMessage({ id, ok: true, value }, [value.data.buffer])
       return
     }
     const value = run(action, args)

@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads'
 import { PlayCaptures, PlayReviews } from './reviews.js'
+import { PlayVideos } from './videos.js'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { createStudio } from '../index.js'
@@ -22,6 +23,13 @@ const PLAY_TIMEOUT_MS = Math.max(1_000, Number(process.env.QXQY_PLAY_TIMEOUT_MS)
 const SCREENSHOT_TIMEOUT_MS = 8_000
 // Keep save export bounded so a hung Worker cannot block a restart.
 const SAVE_TIMEOUT_MS = 5_000
+const READ_ONLY_WORKER_ACTIONS = new Set(['get', 'history', 'serverGet', 'exportSaves'])
+const CANVAS_COORDINATES = Object.freeze({
+  origin: 'bottom-left',
+  x: 'right',
+  y: 'up',
+  fromImageTopLeft: 'y = height - imageY',
+})
 
 function abortError() {
   const error = new Error('operation aborted')
@@ -35,6 +43,7 @@ function validateClockMode(value) {
 }
 
 export class SimulatorController {
+  videos = new PlayVideos()
   captures = new PlayCaptures()
   reviews = new PlayReviews()
   constructor(workspacePath = '', { imageAssets = sharedImageAssets(), catalogs = sharedCatalogs(), clockMode = 'realtime' } = {}) {
@@ -97,8 +106,11 @@ export class SimulatorController {
     return this.studio.exportData(format, assetType, { ...options, baseline: this.exportBaseline })
   }
 
-  importData(format, data, filename) {
-    return this.commitImport(this.prepareImport(format, data, filename))
+  importData(format, data, filename, { keepReviews = false } = {}) {
+    const prepared = this.prepareImport(format, data, filename)
+    this.videos.recording = null
+    if (this.videos.job?.status === 'live') this.videos.abortLive()
+    return this.commitImport({ ...prepared, keepReviews })
   }
 
   prepareImport(format, data, filename) {
@@ -109,9 +121,14 @@ export class SimulatorController {
     return { next, result }
   }
 
-  commitImport({ next, result, path = '', stamp = '' }) {
-    this.captures = new PlayCaptures()
-    this.reviews = new PlayReviews()
+  commitImport({ next, result, path = '', stamp = '', keepReviews = false }) {
+    if (keepReviews) {
+      this.videos.abortLive()
+    } else {
+      this.videos.dispose()
+      this.captures = new PlayCaptures()
+      this.reviews = new PlayReviews()
+    }
     this.studio = next
     if (result.metadata?.format === 'qxqy-simulator-save') this.exportBaseline = next.exportBaseline()
     this.archivePath = path
@@ -201,14 +218,16 @@ export class SimulatorController {
 
   // Interactive switches run under the session lock. Validate once, then end
   // the old round and install exactly the bytes that passed validation.
-  async openArchive(path, { reload = false, discard = false } = {}) {
+  async openArchive(path, { reload = false, discard = false, keepReviews = false } = {}) {
     if (reload) {
       if (!this.archivePath || path !== this.archivePath) throw new Error('当前存档已切换，请重新选择。')
       if (!discard && this.storageStatus().dirty) return { needsConfirmation: true }
     }
     const prepared = this.prepareArchive(path)
+    this.videos.recording = null
+    if (this.videos.job?.status === 'live') this.videos.abortLive()
     await this.play('stop')
-    return this.commitImport(prepared)
+    return this.commitImport({ ...prepared, keepReviews: Boolean(keepReviews || reload) })
   }
 
   saveArchive(path = this.archivePath || 'qxqy-simulator.save.json') {
@@ -311,6 +330,9 @@ export class SimulatorController {
 
   async terminateWorker(reason = new Error('play worker terminated')) {
     const worker = this.worker
+    this.playArchive = null
+    this.videos.recording = null
+    if (this.videos.job?.status === 'live') this.videos.abortLive()
     this.worker = null
     this.rejectPending(reason)
     if (worker) await worker.terminate().catch(() => {})
@@ -352,10 +374,12 @@ export class SimulatorController {
         signal?.removeEventListener('abort', onAbort)
         callback(value)
       }
+      const preserveWorkerOnAbort = READ_ONLY_WORKER_ACTIONS.has(action)
+        || (args?.driverId != null && action !== 'start' && action !== 'device')
       const onAbort = () => {
         this.pending.delete(id)
         finish(reject, abortError())
-        void this.terminateWorker(abortError())
+        if (!preserveWorkerOnAbort) void this.terminateWorker(abortError())
       }
       const timer = setTimeout(() => {
         this.pending.delete(id)
@@ -387,6 +411,7 @@ export class SimulatorController {
     this.playClockMode = clockMode
     this.playFps = fps
     const archive = this.studio.archiveData()
+    this.playArchive = archive
     const { saveWarning: loadWarning, ...saveArgs } = this.startPlaySave(archive?.serverLogic?.variables)
     // Host storage always wins over a caller-supplied seat dictionary.
     const { playerSaves: _ignoredSaves, collectSaves: _ignoredCollect, ...callerArgs } = args
@@ -424,11 +449,20 @@ export class SimulatorController {
   }
 
   async play(action, args = {}, signal) {
+    if (action === 'video') return this.videos.request(this, args, signal)
+    if (action === 'runCase') {
+      this.videos.recording = null
+      if (this.videos.job?.status === 'live') this.videos.abortLive()
+    }
+    if (this.videos.recording && ['start', 'device', 'stop'].includes(action)) {
+      throw new Error('Finish the video recording first (video op:stop or cancel)')
+    }
     if ((action === 'start' || action === 'device') && !args.language) {
       const language = readClientLanguageType()
       if (language) args = { ...args, language }
     }
     if (action === 'start') {
+      if (this.videos.job?.status === 'live') this.videos.abortLive()
       return this.restartPlay(args, signal, { clockMode: this.defaultClockMode, fps: DEFAULT_PLAY_FPS })
     }
     if (action === 'device') {
@@ -480,6 +514,11 @@ export class SimulatorController {
       this.playFps = fps
       return value
     }
+    if (['frame', 'view', 'get'].includes(action) && args.videoId && this.videos.job?.videoId === args.videoId && this.videos.job.status === 'live') {
+      const frame = await this.request(action, { ...args, inspect: true, view: true }, signal)
+      const videoRow = this.videos.observe(args, frame)
+      return { ...frame, videoId: args.videoId, videoRow, tree: args.inspect ? frame.tree : [] }
+    }
     return this.request(action, args, signal)
   }
 
@@ -514,6 +553,7 @@ export class SimulatorController {
       height: image.height,
       pixelWidth: image.pixelWidth,
       pixelHeight: image.pixelHeight,
+      coordinates: CANVAS_COORDINATES,
       assetWarnings: [...assets.warnings, ...(snapshot.effects || []).map(effect => ({ animationId: effect.animationId,
         error: 'UI effect video frames are available in browser playback only; omitted from this PNG' }))],
     }
@@ -539,12 +579,14 @@ export class SimulatorController {
       height: image.height,
       pixelWidth: image.pixelWidth,
       pixelHeight: image.pixelHeight,
+      coordinates: CANVAS_COORDINATES,
       assetWarnings: [...assets.warnings, ...snapshot.boxes.filter(box => ['animation', 'fullscreen'].includes(box.kind) && box.visibleInHierarchy !== false && box.animationId)
         .map(box => ({ animationId: box.animationId, error: 'UI effect video frames are available in browser playback only; omitted from this PNG' }))],
     }
   }
 
   async dispose() {
+    this.videos.dispose()
     // Closing the host is a normal end of play; keep the last session's saves.
     await this.exportPlaySaves()
     this.playSaveBinding = null

@@ -10,6 +10,7 @@ Authoring JSON、GIA、四平台布局、试玩编排、日志、回放与断言
   - [控件支持矩阵](docs/control-support.md)：11 类控件、文字、旋转、遮罩、滚动及保真边界。
   - [Lua 图片进度填充](#图片填充渲染边界)：试玩和截图的显示规则。
   - [截图批注](docs/play-annotation.md)：同帧截图、点选/框选/箭头标注与 AI 提示词。
+  - [试玩视频](docs/play-video.md)：录制游戏画面和声音、按用例导出视频、时间点批注与 AI 回读。
   - [浏览器输入](docs/browser-input.md)：键鼠映射、输入队列与焦点释放。
   - 素材：[图片](docs/image-assets.md) · [音频](docs/audio-assets.md) · [界面／全屏动效](docs/ui-vfx-playback.md)。
 - **GIA 与脚本交付**
@@ -147,7 +148,7 @@ TORDER-01 同日六行原生端回传补充了 Radial180 Top 25%、Radial360 Top
 
 **后台**：页面隐藏或离开试玩视图时发送 `release`，Lua 改由 Worker 定时器继续推进；页面超过 1 秒没有发帧（崩溃或冻结）时同样交回 Worker。这与 PC 客户端在后台照常运行一致，依据见完整工作区 `knowledge/fact.md` 的 BGTICK 条。隐藏期间页面每分钟发一次 `release` 心跳，避免 Web 编辑器把无请求超过 15 分钟的 Worker 当作闲置清理；心跳同时让被抢占的隐藏页面得知已被接管。页面回到前台后，首帧 dt 为一个目标帧间隔，Worker 已经推进的时间不会重复计入。没有页面驱动时，工具调用 `get` 会先把 Worker 时钟追到当前时间。
 
-**回放边界**：用例保存初始视角 `initialViewPlayerIndex`、人数、画布、语言与初始玩家存档，旧用例缺视角时从玩家 1 开始。按帧号乘固定 `dt` 重放，避免每帧取整产生累计偏移。页面录制的输入会落到固定步长网格上，重放的 Lua 逐帧状态不保证与录制时一致。
+**回放边界**：用例保存初始视角 `initialViewPlayerIndex`、人数、画布、按键图标设备、语言、初始玩家存档及供视频导出使用的时长 `duration`。旧用例缺视角时从玩家 1 开始。`runCase` 后继续试玩，历史保留已执行的事件和回放步长，断言中止后的事件不计入。按帧号乘固定 `dt` 重放，避免每帧取整产生累计偏移。页面录制的输入会落到固定步长网格上，重放的 Lua 逐帧状态不保证与录制时一致。
 
 `play/session.js` 的 `tree-v1` revision 只随场景实际变化推进；每个查看端传自己的 `sceneRev`，静止场景返回同版本空增量。缓存只存当前节点及有界变更 ID 历史（最多120次变更、累计10,000个ID），跨版本合并为当前 `changed` / `removed`。首次、过旧/未来版本或切换玩家返回完整 `reset`。浏览器同时传 `sceneSessionId`（快照中的 `audio.sessionId` 标识整局试玩），Worker 重建后标识不匹配即重置，避免跨局同号；只传 revision 的调用者须在新局主动读取完整场景。响应与缓存隔离，多个查看端互不消耗增量。
 

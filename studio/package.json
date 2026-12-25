@@ -47,7 +47,11 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@fix-webm-duration/fix": "1.0.1",
+    "@libav.js/variant-webm": "6.11.9",
     "@napi-rs/canvas": "0.1.100",
+    "mediabunny": "1.66.8",
+    "mpg123-decoder": "1.0.3",
     "pixi.js": "8.20.0",
     "protobufjs": "8.7.2",
     "qxqy-lua-runtime": "workspace:*",

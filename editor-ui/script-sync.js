@@ -15,9 +15,9 @@ export const SCRIPT_SYNC_CSS = `
 .qxsim-sync-summary-toggle{flex:none;font-size:11px}
 .qxsim-sync-chevron{display:grid;place-items:center;flex:none;color:var(--muted);transition:transform .15s}
 .qxsim-script-sync[open] .qxsim-sync-chevron{transform:rotate(90deg)}
-.qxsim-sync-state-badge{flex:0 0 auto;padding:3px 9px;border:1px solid color-mix(in srgb,var(--blue) 45%,var(--line));border-radius:999px;background:color-mix(in srgb,var(--blue) 10%,var(--panel));color:var(--blue);font-size:10px;font-weight:650}
+.qxsim-sync-state-badge{flex:0 0 auto;padding:3px 9px;border:1px solid color-mix(in srgb,var(--blue) 45%,var(--line));border-radius:999px;background:color-mix(in srgb,var(--blue) 10%,var(--panel));color:var(--blue-text);font-size:10px;font-weight:650}
 .qxsim-script-sync[data-bound=false] .qxsim-sync-state-badge{border-color:var(--line);background:var(--panel2);color:var(--muted)}
-.qxsim-script-sync[data-dirty=true] .qxsim-sync-state-badge{border-color:#dea943;background:color-mix(in srgb,#dea943 10%,var(--panel));color:#c98a20}
+.qxsim-script-sync[data-dirty=true] .qxsim-sync-state-badge{border-color:#dea943;background:color-mix(in srgb,#dea943 10%,var(--panel));color:var(--warn-text)}
 .qxsim-script-sync[open]>summary{border-bottom:1px solid var(--lineSoft)}
 .qxsim-sync-content{display:flex;flex-direction:column;min-width:0;max-height:min(56vh,560px);overflow:auto;overscroll-behavior:contain;scroll-padding-block:8px 72px;padding:12px 16px 14px;scrollbar-color:color-mix(in srgb,var(--muted) 55%,transparent) transparent}
 .qxsim-sync-feedback{margin:8px 0}.qxsim-sync-feedback p{margin:0}
@@ -64,8 +64,8 @@ export const SCRIPT_SYNC_CSS = `
 .qxsim-sync-row-title{display:flex;align-items:flex-start;flex-wrap:wrap;gap:5px 8px;min-width:0}
 .qxsim-sync-row-title code{min-width:0;color:var(--text);font:11px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;word-break:break-all}
 .qxsim-sync-tag{flex:0 0 auto;padding:1px 6px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);font-size:9px;line-height:16px}
-.qxsim-sync-tag.new{border-color:color-mix(in srgb,var(--blue) 45%,var(--line));background:color-mix(in srgb,var(--blue) 10%,var(--panel));color:var(--blue)}
-.qxsim-sync-tag.overwrite{border-color:#c99a35;background:color-mix(in srgb,#dea943 10%,var(--panel));color:#b47b12}
+.qxsim-sync-tag.new{border-color:color-mix(in srgb,var(--blue) 45%,var(--line));background:color-mix(in srgb,var(--blue) 10%,var(--panel));color:var(--blue-text)}
+.qxsim-sync-tag.overwrite{border-color:#c99a35;background:color-mix(in srgb,#dea943 10%,var(--panel));color:var(--warn-text)}
 .qxsim-sync-tag.same{color:var(--muted)}
 .qxsim-sync-tag.error{border-color:color-mix(in srgb,var(--danger) 45%,var(--line));background:color-mix(in srgb,var(--danger) 8%,var(--panel));color:var(--danger)}
 .qxsim-sync-row-meta{display:grid;gap:3px;margin-top:6px;color:var(--muted);font-size:10px;line-height:1.55;overflow-wrap:anywhere}
@@ -73,7 +73,7 @@ export const SCRIPT_SYNC_CSS = `
 .qxsim-sync-row .qxsim-note{margin-top:8px;border-radius:5px;font-size:10px;line-height:1.6}
 .qxsim-sync-row .qxsim-note .qxsim-action{margin-top:7px}
 .qxsim-sync-diff{margin-top:8px;padding-top:8px;border-top:1px solid var(--lineSoft)}
-.qxsim-sync-diff summary{cursor:pointer;color:var(--blue);font-size:10px;line-height:1.5}
+.qxsim-sync-diff summary{cursor:pointer;color:var(--blue-text);font-size:10px;line-height:1.5}
 .qxsim-sync-diff-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;min-width:0;margin-top:8px}
 .qxsim-sync-diff-grid>div{min-width:0}
 .qxsim-sync-diff-grid strong{display:block;margin-bottom:4px;color:var(--muted);font-size:10px;font-weight:550}

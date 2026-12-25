@@ -13,6 +13,8 @@ async function request(config) {
 export function createFontSettings(React) {
   const e = React.createElement
   return function FontSettings({ onClose }) {
+    const dialogRef = React.useRef(null)
+    const downOnSelf = React.useRef(false)
     const [settings, setSettings] = React.useState(null)
     const [mode, setMode] = React.useState('auto')
     const [path, setPath] = React.useState('')
@@ -21,6 +23,10 @@ export function createFontSettings(React) {
     const [error, setError] = React.useState('')
     const [notice, setNotice] = React.useState('')
     const [attempt, setAttempt] = React.useState(0)
+    React.useLayoutEffect(() => {
+      const el = dialogRef.current
+      if (el && !el.open) el.showModal?.()
+    }, [])
     React.useEffect(() => {
       let active = true
       setError('')
@@ -43,10 +49,21 @@ export function createFontSettings(React) {
       finally { setBusy(false) }
     }
     const locked = Boolean(settings?.environmentPath)
-    return e('div', { className: 'qxsim-save-overlay', onKeyDown: event => {
-      if (event.key === 'Escape') { event.stopPropagation(); if (!busy) onClose() }
-    } }, e('form', { className: 'qxsim-save-dialog qxsim-font-dialog', role: 'dialog', 'aria-modal': true,
-      'aria-label': t('字体设置'), onSubmit: save, style: { width: 'min(680px, 94%)', maxHeight: '90%', overflow: 'auto' } },
+    return e('dialog', {
+      ref: dialogRef,
+      className: 'qxsim-modal qxsim-save-dialog qxsim-font-dialog',
+      'aria-label': t('字体设置'),
+      onCancel: event => { event.preventDefault(); if (!busy) onClose() },
+      onKeyDown: event => {
+        if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); if (!busy) onClose() }
+      },
+      onMouseDown: event => { downOnSelf.current = event.target === event.currentTarget },
+      onClick: event => {
+        if (busy || !downOnSelf.current || event.target !== event.currentTarget) return
+        const r = event.currentTarget.getBoundingClientRect()
+        if (r.width > 0 && (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom)) onClose()
+      },
+    }, e('form', { onSubmit: save },
     e('h2', null, t('字体设置')),
     e('p', null, t('自定义字体可用于游戏内文本或整体 UI。设置仅保存在本机，重启宿主后生效。')),
     settings ? e(React.Fragment, null,

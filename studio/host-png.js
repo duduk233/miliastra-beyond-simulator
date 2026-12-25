@@ -436,6 +436,7 @@ export function renderPaintPng(paint, canvasWidth, canvasHeight, options = {}) {
   const items = Array.isArray(paint) ? paint : []
   const assets = { images: options.images, imageMetadata: options.imageMetadata, tints: new Map() }
   drawPaintGroups({ canvas, ctx, x: 0, y: 0 }, groupMaskedPaint(items), size, assets)
+  if (options.returnCanvas) return canvas
   return {
     data: toPng(canvas),
     width: size.width,

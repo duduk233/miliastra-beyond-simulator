@@ -2,7 +2,7 @@ import { toJson } from '../json.js'
 import { DEFAULT_DT, normalizeCase } from './format.js'
 import { evaluateAssert } from './assert.js'
 
-function applyEvent(play, event) {
+export function applyEvent(play, event) {
   const payload = event.payload || {}
   if (event.kind === 'pointer') play.pointer(payload.type, payload.x, payload.y, payload)
   else if (event.kind === 'key') play.key(payload.typeName)
@@ -27,7 +27,7 @@ function judge(row, snap) {
   }
 }
 
-export function replayCase(play, rawCase) {
+export function replayCase(play, rawCase, onApplied) {
   const spec = normalizeCase(rawCase)
   const events = spec.events.slice().sort((a, b) => a.t - b.t)
   const asserts = spec.asserts.slice()
@@ -45,6 +45,7 @@ export function replayCase(play, rawCase) {
   const applyDueEvents = () => {
     while (eventIndex < events.length && events[eventIndex].t <= time + 1e-9) {
       applyEvent(play, events[eventIndex])
+      onApplied?.(events[eventIndex])
       eventIndex += 1
       snap = play.snapshot({ inspect: needsTree })
     }

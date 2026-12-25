@@ -1,7 +1,6 @@
 export const EDITOR_LAYOUT_CSS = `
 .qxsim{--accent:var(--action-primary-hover);--tint:#eaf1ff;--tint-hover:#dce8ff}
-.qxsim[data-theme=light]{--text:#14243b;--muted:#52637a;--line:#dce3ed;--lineSoft:#e9edf3;--hover:#eff3f8}
-.qxsim[data-theme=dark]{--accent:#a8c8ff;--tint:#1c3255;--tint-hover:#28426c}
+.qxsim[data-theme=dark]{--accent:#9ec0ff;--tint:#1b3052;--tint-hover:#25406b}
 .qxsim-editor-nav,.qxsim-brand,.qxsim-actions,.qxsim-io,.qxsim-toolbar-center,.qxsim-picker-query{display:flex;align-items:center;gap:7px;min-width:0}
 .qxsim-toolbar{display:grid;grid-template-columns:minmax(0,1fr) max-content minmax(max-content,1fr);align-items:center;gap:12px;position:relative;z-index:12;flex:none;padding:7px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
 .qxsim-brand{gap:8px;padding:0 4px 0 0;border:0;background:transparent;text-align:left}
@@ -36,22 +35,25 @@ export const EDITOR_LAYOUT_CSS = `
 .qxsim-center{container:canvas / inline-size}
 .qxsim-toolbar-center{flex:none;flex-wrap:wrap;gap:6px;padding:7px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
 .qxsim-toolbar-center select.qxsim-control{width:auto;min-width:0;max-width:32%;padding-inline:5px;font-size:12px;border-color:transparent;background:var(--panel2);text-overflow:ellipsis}
-.qxsim-toolbar-center select.zoom{margin-left:auto;max-width:76px}
+.qxsim-toolbar-center .qxsim-stage-tools{display:flex;align-items:center;gap:6px;margin-left:auto;flex:0 0 auto}
+.qxsim-toolbar-center select.zoom{margin-left:0;max-width:82px}
 .qxsim-toolbar-center .qxsim-device-switch{border:0;background:var(--panel2)}
 .qxsim-device-switch button{display:flex;align-items:center;gap:5px}
 .qxsim-toolbar-center .qxsim-device-switch button.active{background:var(--panel);box-shadow:0 1px 4px var(--shadow);color:var(--accent)}
 @container canvas (max-width:620px){
  .qxsim-toolbar-center{padding:6px;gap:4px;font-size:12px}
  .qxsim-toolbar-center select.qxsim-control{font-size:11px;padding-inline:2px;max-width:90px}
- .qxsim-toolbar-center select.ratio{width:120px;max-width:30%}.qxsim-toolbar-center select.zoom{width:58px}
+ .qxsim-toolbar-center select.ratio{width:120px;max-width:30%}.qxsim-toolbar-center select.zoom{width:64px}
  .qxsim-toolbar-center .qxsim-device-switch button{padding:0 7px}.qxsim-device-switch button svg{display:none}
+ .qxsim-toolbar-center .qxsim-stage-tools{gap:4px}
 }
 @container canvas (max-width:440px){
  .qxsim-toolbar-center{display:grid;grid-template-columns:auto minmax(0,1fr) auto;padding:4px 6px}
  .qxsim-toolbar-center .qxsim-device-switch{grid-area:1/1;justify-self:start}
  .qxsim-toolbar-center select.ratio{grid-area:1/2;width:100%;max-width:134px}
  .qxsim-toolbar-center select.zoom{grid-area:1/3;justify-self:end}
- .qxsim-toolbar-center select.qxsim-control:not(.zoom):not(.ratio){grid-area:2/1/3/4;width:100%;max-width:100%}
+ .qxsim-toolbar-center select.qxsim-control:not(.zoom):not(.ratio){grid-area:2/1/3/3;width:100%;max-width:100%}
+ .qxsim-toolbar-center .qxsim-stage-tools{grid-area:2/3/3/4;margin-left:0;justify-self:end}
 }
 .qxsim-dropdown{position:relative}.qxsim-dropdown .qxsim-iconbtn{display:grid;place-items:center}
 .qxsim-popover{position:absolute;top:calc(100% + 6px);right:0;background:var(--panel);padding:6px;border-radius:8px;border:1px solid var(--line);box-shadow:0 8px 30px #0e244424;max-height:calc(100vh - 130px);overflow-y:auto}

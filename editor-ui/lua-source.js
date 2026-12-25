@@ -268,7 +268,7 @@ export function createLuaSource(React) {
 }
 
 export const LUA_SOURCE_CSS = `
-.qxsim-lua-source{position:relative;isolation:isolate;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;background:var(--input);color:var(--text);--qx-lua-kw:#9333b9;--qx-lua-str:#b84712;--qx-lua-com:#167772;--qx-lua-num:#2255bd;--qx-lua-selection:#4075e53d;--qx-lua-caret:var(--text)}
+.qxsim-lua-source{position:relative;isolation:isolate;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;background:var(--input);color:var(--text);--qx-lua-kw:#9333b9;--qx-lua-str:#b84712;--qx-lua-com:#6b7a90;--qx-lua-num:#2255bd;--qx-lua-selection:#4075e53d;--qx-lua-caret:var(--text)}
 /* Keep the editable text and overlay monospaced even with a custom UI font. */
 .qxsim .qxsim-lua-source,.qxsim .qxsim-lua-source *{font-family:${MONO} !important}
 .qxsim[data-theme=dark] .qxsim-lua-source{--qx-lua-kw:#cfa2ff;--qx-lua-str:#94d99a;--qx-lua-com:#7d889b;--qx-lua-num:#e4b06b;--qx-lua-selection:#5f8fff42}

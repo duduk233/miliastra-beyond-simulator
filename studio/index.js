@@ -1294,21 +1294,24 @@ export function createStudio(seed, options = {}) {
     return playGet()
   }
 
-  function playHistory() {
+  function playHistory(defaultDt) {
     const snap = playGet()
     return toJson({
       events: snap.history || [],
-      case: caseFromHistory(snap.history || [], { playerCount: snap.playerCount || 1, initialPlayerSaves: play?.initialPlayerSaves,
+      case: caseFromHistory(snap.history || [], { dt: play?.replayDt ?? defaultDt, duration: snap.time, keyHintDevice: snap.keyHintDevice,
+        playerCount: snap.playerCount || 1, initialPlayerSaves: play?.initialPlayerSaves,
         initialViewPlayerIndex: play?.initialViewPlayerIndex, canvasId: snap.canvasId, language: play?.runtime.language }),
     })
   }
 
-  function playSaveCase(raw = {}) {
+  function playSaveCase(raw = {}, defaultDt) {
     const snap = playGet()
     const spec = normalizeCase({
       name: raw.name || '',
       canvasId: raw.canvasId || snap.canvasId,
-      dt: raw.dt,
+      dt: raw.dt ?? play?.replayDt ?? defaultDt,
+      duration: raw.duration ?? snap.time,
+      keyHintDevice: raw.keyHintDevice ?? snap.keyHintDevice,
       playerCount: raw.playerCount || snap.playerCount || 1,
       initialViewPlayerIndex: raw.initialViewPlayerIndex ?? play?.initialViewPlayerIndex,
       language: raw.language || play?.runtime.language,
@@ -1323,12 +1326,18 @@ export function createStudio(seed, options = {}) {
     const spec = normalizeCase(rawCase)
     playStart({ ...options, canvasId: options.canvasId || spec.canvasId, playerCount: options.playerCount || spec.playerCount || 1,
       viewPlayerIndex: options.viewPlayerIndex ?? spec.initialViewPlayerIndex ?? 1, language: options.language || spec.language,
-      replay: true, playerSaves: spec.initialPlayerSaves })
+      keyHintDevice: options.keyHintDevice ?? spec.keyHintDevice, replay: true, playerSaves: spec.initialPlayerSaves })
     const session = requirePlay()
+    // Retain only events actually applied before an assertion stopped replay.
+    // Keep them out of intermediate assertion snapshots to avoid copying the
+    // growing history on every tick; subsequent live input appends to it.
+    const applied = []
+    session.replayDt = spec.dt
     session.recording = false
     try {
-      return replayCase(playAdapter(session), rawCase)
+      return replayCase(playAdapter(session), rawCase, event => applied.push(event))
     } finally {
+      session.history.events = applied
       session.recording = true
     }
   }

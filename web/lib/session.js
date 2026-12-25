@@ -12,7 +12,7 @@ const ASSET_TYPES = new Set(['server-control-template', 'client-control-template
 const PLAY_ACTIONS = new Set([
   'start', 'device', 'fps', 'view', 'get', 'step', 'pointer', 'key', 'click', 'pause', 'resume', 'stop',
   'serverGet', 'serverSet', 'serverSend', 'history', 'saveCase', 'runCase', 'frame', 'attach', 'release',
-  'capture',
+  'capture', 'video',
 ])
 function normalizePath(value) {
   return String(value || '').trim().replaceAll('\\', '/')
@@ -140,7 +140,8 @@ export class WebSession {
       try {
         // Stamp before reading: a concurrent disk write must trigger another reload.
         const stamp = fileStamp(this.workspace, requestedPath)
-        const value = await this.controller.openArchive(requestedPath)
+        const keepReviews = Boolean(this.activePath && requestedPath === this.activePath)
+        const value = await this.controller.openArchive(requestedPath, { keepReviews })
         this.playState = playSummary(this.playState, { running: false, logs: [] }, 'stop')
         this.activePath = requestedPath
         this.activeStamp = stamp
@@ -229,7 +230,7 @@ export class WebSession {
       return this.controller.play(action, args, signal)
     })
     // A preempted page's request changed nothing; keep the owner's state.
-    if (value?.preempted) return value
+    if (value?.preempted || action === 'video') return value
     this.playState = playSummary(this.playState, value, action)
     this.emit({ type: 'play', action, frame: this.playState.frame })
     // Match the DSH standalone play page: return only the worker snapshot.

@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { WebSession } from './lib/session.js'
 import { EditorSessions } from './lib/editor-sessions.js'
+import { PlayVideos } from '../studio/host/videos.js'
+import { serveByteRange } from '../studio/host/http-range.js'
 import { resolveWorkspaceRoot } from 'qxqy-studio/host/workspace'
 import { serveImageAsset, sharedImageAssets } from 'qxqy-studio/host/image-assets'
 import { serveAudioAsset, sharedAudioAssets } from 'qxqy-studio/host/audio-assets'
@@ -57,7 +59,7 @@ function headers(contentType, frameAncestors = "'none'") {
   return {
     'cache-control': 'no-store',
     'content-type': contentType,
-    'content-security-policy': `default-src 'self'; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors ${frameAncestors}`,
+    'content-security-policy': `default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors ${frameAncestors}`,
     'x-content-type-options': 'nosniff',
   }
 }
@@ -107,6 +109,86 @@ export async function createWebServer(options = {}) {
   const session = new WebSession(options)
   await session.initialize()
   const editors = new EditorSessions(session.workspace, options)
+  const publishedVideos = new Map()
+  const MAX_PUBLISHED_VIDEOS = 5
+  function touchPublished(videoId) {
+    const existing = publishedVideos.get(videoId)
+    if (!existing) return null
+    publishedVideos.delete(videoId)
+    publishedVideos.set(videoId, existing)
+    return existing
+  }
+  function publishVideo(body) {
+    const existing = touchPublished(body.videoId)
+    if (existing) return existing.importReview(session.workspace, body)
+    const entry = new PlayVideos()
+    const status = entry.importReview(session.workspace, body)
+    publishedVideos.set(body.videoId, entry)
+    while (publishedVideos.size > MAX_PUBLISHED_VIDEOS) {
+      const [oldestId, oldest] = publishedVideos.entries().next().value
+      publishedVideos.delete(oldestId)
+      oldest.dispose()
+    }
+    return status
+  }
+  function findMediaSource(videoId) {
+    const direct = touchPublished(videoId)?.mediaSource(videoId)
+    if (direct) return direct
+    for (const pv of publishedVideos.values()) {
+      const hit = pv.mediaSource(videoId)
+      if (hit) return hit
+    }
+    const previewHit = session.controller.videos.mediaSource(videoId)
+    if (previewHit) return previewHit
+    for (const row of editors.sessions.values()) {
+      const videos = row.videos || row.controller?.videos
+      const hit = videos?.mediaSource(videoId)
+      if (hit) {
+        row.touched = Date.now()
+        return hit
+      }
+    }
+    return null
+  }
+  function resolveReadyJob(videoId) {
+    const direct = touchPublished(videoId)?.findReadyJob(videoId)
+    if (direct) return direct
+    for (const pv of publishedVideos.values()) {
+      const hit = pv.findReadyJob(videoId)
+      if (hit) return hit
+    }
+    const previewHit = session.controller.videos.findReadyJob(videoId)
+    if (previewHit) return previewHit
+    for (const row of editors.sessions.values()) {
+      const videos = row.videos || row.controller?.videos
+      const hit = videos?.findReadyJob(videoId)
+      if (hit) {
+        row.touched = Date.now()
+        return hit
+      }
+    }
+    return null
+  }
+  function findVideosOwner(videoId, allowArchived = false) {
+    const published = touchPublished(videoId)
+    if (published && (published.job?.videoId === videoId || (allowArchived && published.findReadyJob(videoId)))) return published
+    if (allowArchived) {
+      for (const pv of publishedVideos.values()) {
+        if (pv.findReadyJob(videoId)) return pv
+      }
+    }
+    if (session.controller.videos.job?.videoId === videoId || (allowArchived && session.controller.videos.findReadyJob(videoId))) {
+      return session.controller.videos
+    }
+    for (const row of editors.sessions.values()) {
+      const videos = row.videos || row.controller?.videos
+      if (videos?.job?.videoId === videoId || (allowArchived && videos?.findReadyJob(videoId))) {
+        row.touched = Date.now()
+        return videos
+      }
+    }
+    return null
+  }
   const checkUpdates = options.checkUpdates || createUpdateChecker({ packageName: manifest.name, currentVersion: manifest.version })
   const readLanguage = options.systemLanguage || systemLanguage
   const eventStreams = new Set()
@@ -140,6 +222,23 @@ export async function createWebServer(options = {}) {
           sendJson(response, 403, { ok: false, error: 'Local Host required' })
           return
         }
+      }
+      const videoMediaMatch = requestUrl.pathname.match(/^\/editor\/api\/video\/([^/]+)\.webm$/)
+      if (videoMediaMatch) {
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+          serveByteRange(request, response, { size: 0 })
+          return
+        }
+        const source = findMediaSource(decodeURIComponent(videoMediaMatch[1]))
+        if (!source) {
+          sendJson(response, 404, { ok: false, error: 'Video not found' })
+          return
+        }
+        serveByteRange(request, response, {
+          ...source,
+          filename: requestUrl.searchParams.get('download') === '1' ? source.filename : undefined,
+        })
+        return
       }
       if (request.method === 'POST') {
         if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) {
@@ -186,9 +285,10 @@ export async function createWebServer(options = {}) {
         request.once('close', () => eventStreams.delete(response))
         return
       }
-      if (request.method === 'POST' && ['/api/open', '/editor/api/review'].includes(requestUrl.pathname)) {
+      if (request.method === 'POST' && ['/api/open', '/editor/api/review', '/editor/api/video'].includes(requestUrl.pathname)) {
         const review = requestUrl.pathname === '/editor/api/review'
-        const body = await readBody(request, review ? 32 * 1024 * 1024 : undefined)
+        const video = requestUrl.pathname === '/editor/api/video'
+        const body = await readBody(request, video ? 48 * 1024 * 1024 : review ? 32 * 1024 * 1024 : undefined)
         if (body.expectedWorkspace !== undefined) {
           const expected = resolveWorkspaceRoot(body.expectedWorkspace)
           const same = process.platform === 'win32'
@@ -196,7 +296,21 @@ export async function createWebServer(options = {}) {
             : expected === session.workspace
           if (!same) throw new Error(`Web workspace mismatch: ${session.workspace}`)
         }
-        const value = review ? editors.reviews.request(body) : await session.open(body.path, body.expectedWorkspace === undefined ? 'manual' : 'mcp-preview')
+        if (video) {
+          if (body.op === 'publish' && body.expectedWorkspace) {
+            sendJson(response, 200, { ok: true, value: publishVideo(body) })
+            return
+          }
+          if (!body.videoId || !['get', 'frame', 'status', 'chunk', 'annotate', 'diff'].includes(body.op)) throw new Error('Invalid video review request')
+          const videos = findVideosOwner(body.videoId, body.op === 'diff')
+          if (!videos) throw new Error('Unknown or expired videoId')
+          let value = await videos.request(null, body, abort.signal, resolveReadyJob)
+          if (Buffer.isBuffer(value?.data)) value = { ...value, data: value.data.toString('base64') }
+          sendJson(response, 200, { ok: true, value })
+          return
+        }
+        let value = review ? editors.reviews.request(body) : await session.open(body.path, body.expectedWorkspace === undefined ? 'manual' : 'mcp-preview')
+        if (Buffer.isBuffer(value?.data)) value = { ...value, data: value.data.toString('base64') }
         sendJson(response, 200, { ok: true, value })
         return
       }
@@ -207,8 +321,8 @@ export async function createWebServer(options = {}) {
         return
       }
       if (request.method === 'POST' && requestUrl.pathname.startsWith('/editor/api/')) {
-        const body = await readBody(request, 8 * 1024 * 1024)
         const action = requestUrl.pathname.slice('/editor/api/'.length)
+        const body = await readBody(request, action === 'play' ? 48 * 1024 * 1024 : 8 * 1024 * 1024)
         const value = action === 'locale' ? (localLanguageRequest(request) ? await readLanguage() : { language: '', source: 'browser' })
           : action === 'updates' ? await checkUpdates() : await editors.call(action, body, abort.signal)
         sendJson(response, 200, { ok: true, value })
@@ -219,7 +333,8 @@ export async function createWebServer(options = {}) {
         return
       }
       if (request.method === 'POST' && requestUrl.pathname === '/api/play') {
-        const body = await readBody(request)
+        // Match editor play: long recordings and annotated frame PNGs need media body headroom.
+        const body = await readBody(request, 48 * 1024 * 1024)
         sendJson(response, 200, { ok: true, value: await session.play(body.action, body.args || {}, abort.signal, body.generation) })
         return
       }
@@ -253,6 +368,8 @@ export async function createWebServer(options = {}) {
       unsubscribe()
       for (const response of eventStreams) response.end()
       eventStreams.clear()
+      for (const pv of publishedVideos.values()) pv.dispose()
+      publishedVideos.clear()
       await session.dispose()
       await editors.dispose()
       await new Promise((resolveClose) => server.close(resolveClose))

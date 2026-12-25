@@ -101,7 +101,7 @@ export async function startTestBrowser(directory, extraArgs = [], { language = '
       const body = await evaluate('document.body?.innerText ?? ""').catch(error => `Unable to read page: ${error.message}`)
       throw new Error(`Browser wait failed: ${expression}${detail}\n${body}\n${JSON.stringify(errors)}`)
     }
-    return { send, evaluate, wait, close, sessionId, targetId,
+    return { send, evaluate, wait, close, sessionId, targetId, errors,
       // Exercise the DOM fallback without turning off WebGL on the play page.
       disableEditorWebGL: () => send('Page.addScriptToEvaluateOnNewDocument', { source: `
         new MutationObserver(records => {

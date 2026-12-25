@@ -1,8 +1,8 @@
 import { EDITOR_CHECKER } from '../studio/constants.js'
 
 export const UI_WORKBENCH_CSS = `
-:is(.qxsim-main,.qxsim-export-preview){--qwb-brand:var(--action-primary);--qwb-tint:color-mix(in srgb,var(--blue) 10%,var(--panel));--qwb-soft:color-mix(in srgb,var(--line) 62%,var(--panel));--qwb-fill:var(--panel2);--qwb-desk:#f1f3f5;--qwb-dot:#d6dbe0;--qwb-ring:color-mix(in srgb,var(--blue) 26%,transparent);--qwb-danger:#bc4242;--qwb-shadow:0 8px 24px #1223391f;font-variant-numeric:tabular-nums}
-.qxsim[data-theme=dark] :is(.qxsim-main,.qxsim-export-preview){--qwb-brand:#a5c8ff;--qwb-tint:color-mix(in srgb,var(--blue) 17%,var(--panel));--qwb-soft:color-mix(in srgb,var(--line) 66%,var(--panel));--qwb-desk:#12151b;--qwb-dot:#2f3745;--qwb-ring:color-mix(in srgb,var(--blue) 34%,transparent);--qwb-danger:#ff9797;--qwb-shadow:0 10px 28px #0006}
+:is(.qxsim-main,.qxsim-export-preview){--qwb-brand:var(--action-primary);--qwb-tint:color-mix(in srgb,var(--blue) 10%,var(--panel));--qwb-soft:color-mix(in srgb,var(--line) 62%,var(--panel));--qwb-fill:var(--panel2);--qwb-desk:#ebeff5;--qwb-dot:#cfd6e0;--qwb-ring:color-mix(in srgb,var(--blue) 26%,transparent);--qwb-danger:#bc4242;--qwb-shadow:0 8px 24px #1223391f;font-variant-numeric:tabular-nums}
+.qxsim[data-theme=dark] :is(.qxsim-main,.qxsim-export-preview){--qwb-brand:#a5c8ff;--qwb-tint:color-mix(in srgb,var(--blue) 17%,var(--panel));--qwb-soft:color-mix(in srgb,var(--line) 66%,var(--panel));--qwb-desk:#0d121b;--qwb-dot:#263042;--qwb-ring:color-mix(in srgb,var(--blue) 34%,transparent);--qwb-danger:#ff9797;--qwb-shadow:0 10px 28px #0006}
 .qxsim-main .qxsim-tree>.qxsim-pane-head{height:46px;flex:0 0 46px;justify-content:flex-start;gap:4px;padding:0 10px;border-bottom:0}
 .qxsim-main .qxsim-pane-title{font-size:13px;font-weight:650}
 .qxsim-main .qxsim-add-toggle{height:28px;background:var(--tint);border:0;color:var(--accent);padding:0 7px;margin-left:auto;gap:3px}
@@ -62,8 +62,26 @@ export const UI_WORKBENCH_CSS = `
 .qxsim-main .qxsim-stage-label b{padding:0;border:0;border-radius:0;background:none;color:var(--text);font-size:11px;font-weight:600}
 .qxsim-main .qxsim-stage-label .qxsim-platform-tag{padding:0;border:0;border-radius:0;background:none;color:var(--muted);font-size:11px}
 .qxsim-main .qxsim-stage-label>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
-:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage{background:${EDITOR_CHECKER.base} repeating-conic-gradient(from 90deg,${EDITOR_CHECKER.alternate} 0 25%,transparent 0 50%) 0 0 / ${EDITOR_CHECKER.size * 2}px ${EDITOR_CHECKER.size * 2}px;border:1px solid var(--line);outline:0;box-shadow:0 2px 10px #12233914}
+:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage,:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage[data-backdrop=checker]{background:#666c76 repeating-conic-gradient(from 90deg,#7c838f 0 25%,transparent 0 50%) 0 0 / ${EDITOR_CHECKER.size * 2}px ${EDITOR_CHECKER.size * 2}px;border:0;outline:0;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--line) 85%,transparent),var(--qwb-shadow)}
+:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage[data-backdrop=starry]{background:radial-gradient(circle at 50% 42%,#123a6b,#061934 72%,#071426)}
+:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage[data-backdrop=gray]{background:#808080}
+:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage[data-backdrop=dark]{background:#0d1017}
+:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage[data-backdrop=light]{background:#f8fafc}
 :is(.qxsim-main,.qxsim-export-preview) .qxsim-stage:before,:is(.qxsim-main,.qxsim-export-preview) .qxsim-stage:after{display:none}
+.qxsim-backdrop-pills{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 6px;border-radius:8px;background:var(--panel2)}
+.qxsim-backdrop-pill{position:relative;width:16px;height:16px;padding:0;border:0;border-radius:50%;cursor:pointer;box-shadow:inset 0 0 0 1px #0f172a40;transition:transform .12s ease,box-shadow .12s ease}
+.qxsim[data-theme=dark] .qxsim-backdrop-pill{box-shadow:inset 0 0 0 1px #ffffff33}
+.qxsim-backdrop-pill:hover{transform:scale(1.1)}
+.qxsim-backdrop-pill[aria-pressed=true]{box-shadow:0 0 0 2px var(--panel),0 0 0 3.5px var(--blue)}
+.qxsim-backdrop-pill[data-backdrop-swatch=checker]{background:#646a74 repeating-conic-gradient(from 90deg,#88909e 0 25%,transparent 0 50%) 0 0 / 8px 8px}
+.qxsim-backdrop-pill[data-backdrop-swatch=starry]{background:radial-gradient(circle at 45% 38%,#1d5394,#061934 78%)}
+.qxsim-backdrop-pill[data-backdrop-swatch=gray]{background:#808080}
+.qxsim-backdrop-pill[data-backdrop-swatch=dark]{background:#0d1017}
+.qxsim-backdrop-pill[data-backdrop-swatch=light]{background:#f8fafc}
+.qxsim-toolbar-center .qxsim-clean-preview{display:grid;place-items:center;width:30px;height:30px;padding:0;border-color:transparent;border-radius:8px;background:var(--panel2);color:var(--muted)}
+.qxsim-toolbar-center .qxsim-clean-preview:not(:disabled):hover{border-color:transparent;background:var(--hover);color:var(--text)}
+.qxsim-toolbar-center .qxsim-clean-preview[aria-pressed=true]{background:var(--tint);color:var(--accent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 38%,transparent)}
+@container canvas (max-width:440px){.qxsim-backdrop-pills{height:26px;padding:0 4px;gap:3px}.qxsim-backdrop-pill{width:14px;height:14px}.qxsim-toolbar-center .qxsim-clean-preview{width:26px;height:26px}}
 .qxsim-main .qxsim-center>.qxsim-status{min-height:30px;padding:0 14px;border-top:1px solid var(--qwb-soft);background:var(--panel);font-size:11px}
 .qxsim-main .qxsim-inspector-head{padding:12px 14px 4px;border-bottom:0}
 .qxsim-main .qxsim-inspector-line{gap:8px}
@@ -107,8 +125,10 @@ export const UI_WORKBENCH_CSS = `
 .qxsim-main .qxsim-field :is(input[type=text],input[type=number]){width:100%;min-width:0;height:32px;padding:0 9px;border:1px solid transparent;border-radius:6px;background:var(--qwb-fill);color:var(--text);font-size:12px}
 .qxsim-main .qxsim-field select{width:100%;min-width:0;height:32px;padding:0 26px 0 9px;border:1px solid transparent;border-radius:6px;background-color:var(--qwb-fill);color:var(--text);font-size:12px}
 .qxsim-main .qxsim-field textarea{width:100%;min-width:0;padding:8px 9px;border:1px solid transparent;border-radius:6px;background:var(--qwb-fill);color:var(--text);font-size:12px;line-height:1.55;resize:vertical}
+.qxsim[data-theme=light] .qxsim-main .qxsim-field :is(input[type=text],input[type=number],select,textarea){border-color:var(--lineSoft)}
 .qxsim-main .qxsim-field :is(input,select,textarea):hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--line) 85%,transparent)}
-.qxsim-main .qxsim-field :is(input,select,textarea):focus{border-color:var(--blue);box-shadow:0 0 0 2px var(--qwb-ring);outline:0}
+.qxsim[data-theme=light] .qxsim-main .qxsim-field :is(input[type=text],input[type=number],select,textarea):hover{border-color:var(--line);box-shadow:none}
+.qxsim-main .qxsim-field :is(input,select,textarea):focus,.qxsim[data-theme=light] .qxsim-main .qxsim-field :is(input[type=text],input[type=number],select,textarea):focus{border-color:var(--blue);box-shadow:0 0 0 2px var(--qwb-ring);outline:0}
 .qxsim-main .qxsim-pair{grid-template-columns:46px minmax(0,1fr) minmax(0,1fr);gap:8px;margin-bottom:8px;align-items:center}
 .qxsim-main .qxsim-pair-name{padding:0;color:var(--muted);font-size:11px}
 .qxsim-main .qxsim-pair .qxsim-field{position:relative;margin:0}

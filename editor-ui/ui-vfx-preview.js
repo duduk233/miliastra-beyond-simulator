@@ -4,26 +4,43 @@ import { centerMaskMatrix } from '../studio/play/image-mask.js'
 import { getLocale, t } from '../studio/i18n.js'
 
 const commandEvent = 'qxqy-ui-vfx-preview'
+const isConfiguredVfxBox = box =>
+  (box.kind === 'animation' || box.kind === 'fullscreen')
+  && box.animationId != null
+  && String(box.animationId).trim() !== ''
+  && Number(box.animationId) !== 0
+
 export function createUIVfxComponents(React) {
   const { createElement: e, useEffect, useRef, useState } = React
   function Effects({ boxes, canvasWidth, canvasHeight }) {
     const ref = useRef(null), latest = useRef(null)
+    const playerRef = useRef(null), statesRef = useRef(new Map()), startedRef = useRef(0), tickRef = useRef(null)
     latest.current = { boxes, canvasWidth, canvasHeight }
+    const hasEffects = Boolean(boxes?.some(isConfiguredVfxBox))
+    useEffect(() => () => {
+      playerRef.current?.destroy()
+      playerRef.current = null
+      statesRef.current.clear()
+    }, [])
     useEffect(() => {
-      const player = new BrowserUIVfxPlayer(ref.current)
-      ref.current.parentElement.style.isolation = 'isolate'
-      const started = performance.now(), states = new Map()
-      const command = event => {
-        const state = states.get(event.detail.id)
-        if (state) { state.stopped = event.detail.stop; state.startedAt = (performance.now() - started) / 1000; state.generation++ }
+      if (!hasEffects) {
+        tickRef.current = null
+        statesRef.current.clear()
+        playerRef.current?.reset()
+        return
       }
-      const scope = ref.current.closest('.qxsim') || ref.current.parentElement
-      scope.addEventListener(commandEvent, command)
+      const host = ref.current
+      const doc = host.ownerDocument
+      if (host.parentElement) host.parentElement.style.isolation = 'isolate'
+      const player = (playerRef.current ||= new BrowserUIVfxPlayer(host))
+      if (!startedRef.current) startedRef.current = performance.now()
+      const started = startedRef.current
+      const states = statesRef.current
       const tick = () => {
         const { boxes, canvasWidth, canvasHeight } = latest.current
         const time = (performance.now() - started) / 1000, effects = [], keep = new Set()
         for (const box of boxes) {
-          if (!['animation', 'fullscreen'].includes(box.kind) || box.animationId == null || String(box.animationId).trim() === '' || Number(box.animationId) === 0) continue
+          if (!isConfiguredVfxBox(box)) continue
           keep.add(box.id)
           let state = states.get(box.id)
           if (!state || state.animationId !== box.animationId) {
@@ -36,10 +53,32 @@ export function createUIVfxComponents(React) {
         for (const id of states.keys()) if (!keep.has(id)) states.delete(id)
         player.sync({ effects, time, canvasWidth, canvasHeight, running: true })
       }
-      const timer = setInterval(tick, 50)
-      tick()
-      return () => { clearInterval(timer); scope.removeEventListener(commandEvent, command); player.destroy() }
-    }, [])
+      tickRef.current = tick
+      const command = event => {
+        const state = states.get(event.detail.id)
+        if (state) {
+          state.stopped = event.detail.stop
+          state.startedAt = (performance.now() - started) / 1000
+          state.generation++
+          if (!doc.hidden) tick()
+        }
+      }
+      const onVisibilityChange = () => { if (!doc.hidden) tick() }
+      const scope = host.closest('.qxsim') || host.parentElement
+      scope?.addEventListener(commandEvent, command)
+      doc.addEventListener('visibilitychange', onVisibilityChange)
+      const timer = setInterval(() => { if (!doc.hidden) tick() }, 50)
+      if (!doc.hidden) tick()
+      return () => {
+        tickRef.current = null
+        clearInterval(timer)
+        scope?.removeEventListener(commandEvent, command)
+        doc.removeEventListener('visibilitychange', onVisibilityChange)
+      }
+    }, [hasEffects])
+    useEffect(() => {
+      if (hasEffects && tickRef.current && !ref.current?.ownerDocument.hidden) tickRef.current()
+    }, [hasEffects, boxes, canvasWidth, canvasHeight])
     return e('div', { ref, style: { display: 'contents' } })
   }
 

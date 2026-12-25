@@ -11,9 +11,15 @@ importers:
       '@deepseek-ai/cordis':
         specifier: ^4.0.1
         version: 4.0.2
+      '@libav.js/variant-webm':
+        specifier: 6.11.9
+        version: 6.11.9
       '@napi-rs/canvas':
         specifier: 0.1.100
         version: 0.1.100
+      mpg123-decoder:
+        specifier: 1.0.3
+        version: 1.0.3
       protobufjs:
         specifier: 8.7.2
         version: 8.7.2
@@ -47,9 +53,15 @@ importers:
 
   mcp:
     dependencies:
+      '@libav.js/variant-webm':
+        specifier: 6.11.9
+        version: 6.11.9
       '@napi-rs/canvas':
         specifier: 0.1.100
         version: 0.1.100
+      mpg123-decoder:
+        specifier: 1.0.3
+        version: 1.0.3
       protobufjs:
         specifier: 8.7.2
         version: 8.7.2
@@ -62,9 +74,21 @@ importers:
 
   studio:
     dependencies:
+      '@fix-webm-duration/fix':
+        specifier: 1.0.1
+        version: 1.0.1
+      '@libav.js/variant-webm':
+        specifier: 6.11.9
+        version: 6.11.9
       '@napi-rs/canvas':
         specifier: 0.1.100
         version: 0.1.100
+      mediabunny:
+        specifier: 1.66.8
+        version: 1.66.8
+      mpg123-decoder:
+        specifier: 1.0.3
+        version: 1.0.3
       pixi.js:
         specifier: 8.20.0
         version: 8.20.0
@@ -80,9 +104,15 @@ importers:
 
   web:
     dependencies:
+      '@libav.js/variant-webm':
+        specifier: 6.11.9
+        version: 6.11.9
       '@napi-rs/canvas':
         specifier: 0.1.100
         version: 0.1.100
+      mpg123-decoder:
+        specifier: 1.0.3
+        version: 1.0.3
       protobufjs:
         specifier: 8.7.2
         version: 8.7.2
@@ -381,6 +411,18 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@eshaz/web-worker@1.2.2':
+    resolution: {integrity: sha512-WxXiHFmD9u/owrzempiDlBB1ZYqiLnm9s6aPc8AlFQalq2tKmqdmMr9GXOupDgzXtqnBipj8Un0gkIm7Sjf8mw==}
+
+  '@fix-webm-duration/fix@1.0.1':
+    resolution: {integrity: sha512-rRN4CpWQaXRbCXYqKIxnsUq8OSWSGq/SVlnxxkx0HxMZZ1u0qnB24P766o8QS5YaMMqAOFAzmsMmfZ2OWucOLQ==}
+
+  '@fix-webm-duration/parser@1.0.1':
+    resolution: {integrity: sha512-Z6el7ohBBpym4iOmxDxumN715cHzLcAbtOtYfIbvoyToVtAuxvHt3ELXGff83iAXEU1Yj7g+obQBdiKJYVhbWw==}
+
+  '@libav.js/variant-webm@6.11.9':
+    resolution: {integrity: sha512-FXJl1hXeh5YcyhD1FySBYUZ5Wthdud00qygbp9aAJhFlUu4eh83wlot9O3XeNeaiq8lcqLs9BHXCF4jRxuqJaw==}
+
   '@napi-rs/canvas-android-arm64@0.1.100':
     resolution: {integrity: sha512-hjhCKhntPv9+t4ckHymdx0phYNcVW+GKQR6Lzw2zE+pOVjOplSmtx9nNNknTjbEDLcuLZqA1y8ufKg1XfgftzQ==}
     engines: {node: '>= 10'}
@@ -457,8 +499,17 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
+  '@types/dom-mediacapture-transform@0.1.12':
+    resolution: {integrity: sha512-d7/QsLRwF864A5mgIM/YrfiglHoYn7zgCcAoJgW404r+2DwnNr7EBbLnCWpmOMgH8y0te73L1AV6H1bmauaWFw==}
+
+  '@types/dom-webcodecs@0.1.13':
+    resolution: {integrity: sha512-O5hkiFIcjjszPIYyUSyvScyvrBoV3NOEEZx/pMlsu44TKzWNkLVBBxnxJz42in5n3QIolYOcBYFCPZZ0h8SkwQ==}
+
   '@types/earcut@3.0.0':
     resolution: {integrity: sha512-k/9fOUGO39yd2sCjrbAJvGDEQvRwRnQIZlBz43roGwUZo5SHAmyVvSFyaVVZkicRVCaDXPKlbxrUcBuJoSWunQ==}
+
+  '@wasm-audio-decoders/common@9.0.7':
+    resolution: {integrity: sha512-WRaUuWSKV7pkttBygml/a6dIEpatq2nnZGFIoPTc5yPLkxL6Wk4YaslPM98OPQvWacvNZ+Py9xROGDtrFBDzag==}
 
   '@webgpu/types@0.1.74':
     resolution: {integrity: sha512-lgiI4hbuLcI9unnm2cL/tvCaQU45dp0xcLWJh5uB/9MBGvIA4F8XIk7nSiBeg+K4xWGYwgZKn80LmERI5CxoTA==}
@@ -493,6 +544,12 @@ packages:
   lucide@0.577.0:
     resolution: {integrity: sha512-PpC/m5eOItp/WU/GlQPFBXDOhq6HibL73KzYP37OX3LM7VmzWQF8voEj8QRWUFvy9FIKfeDQkWYoyS1D/MdWFA==}
 
+  mediabunny@1.66.8:
+    resolution: {integrity: sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og==}
+
+  mpg123-decoder@1.0.3:
+    resolution: {integrity: sha512-+fjxnWigodWJm3+4pndi+KUg9TBojgn31DPk85zEsim7C6s0X5Ztc/hQYdytXkwuGXH+aB0/aEkG40Emukv6oQ==}
+
   parse-svg-path@0.2.0:
     resolution: {integrity: sha512-Tf7FFIrguPKQwzD4pWnYkR2VOv3raoHeKED80Bm+BYHI3KxC8KsgsGC5+fSMzAGDA6UEk4bHvmi+RsjmL3khpg==}
 
@@ -515,9 +572,15 @@ packages:
   scheduler@0.26.0:
     resolution: {integrity: sha512-NlHwttCI/l5gCPR3D1nNXtWABUmBwvZpEQiD4IXSbIDq8BzLIK/7Ir5gTFSGZDUu37K5cMNp0hFtzO38sC7gWA==}
 
+  simple-yenc@1.0.4:
+    resolution: {integrity: sha512-5gvxpSd79e9a3V4QDYUqnqxeD4HGlhCakVpb6gMnDD7lexJggSBJRBO5h52y/iJrdXRilX9UCuDaIJhSWm5OWw==}
+
   tiny-lru@11.4.7:
     resolution: {integrity: sha512-w/Te7uMUVeH0CR8vZIjr+XiN41V+30lkDdK+NRIDCUYKKuL9VcmaUEmaPISuwGhLlrTGh5yu18lENtR9axSxYw==}
     engines: {node: '>=12'}
+
+  tslib@2.9.1:
+    resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
 snapshots:
 
@@ -708,6 +771,19 @@ snapshots:
   '@esbuild/win32-x64@0.25.12':
     optional: true
 
+  '@eshaz/web-worker@1.2.2': {}
+
+  '@fix-webm-duration/fix@1.0.1':
+    dependencies:
+      '@fix-webm-duration/parser': 1.0.1
+      tslib: 2.9.1
+
+  '@fix-webm-duration/parser@1.0.1':
+    dependencies:
+      tslib: 2.9.1
+
+  '@libav.js/variant-webm@6.11.9': {}
+
   '@napi-rs/canvas-android-arm64@0.1.100':
     optional: true
 
@@ -759,7 +835,18 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
+  '@types/dom-mediacapture-transform@0.1.12':
+    dependencies:
+      '@types/dom-webcodecs': 0.1.13
+
+  '@types/dom-webcodecs@0.1.13': {}
+
   '@types/earcut@3.0.0': {}
+
+  '@wasm-audio-decoders/common@9.0.7':
+    dependencies:
+      '@eshaz/web-worker': 1.2.2
+      simple-yenc: 1.0.4
 
   '@webgpu/types@0.1.74': {}
 
@@ -810,6 +897,15 @@ snapshots:
 
   lucide@0.577.0: {}
 
+  mediabunny@1.66.8:
+    dependencies:
+      '@types/dom-mediacapture-transform': 0.1.12
+      '@types/dom-webcodecs': 0.1.13
+
+  mpg123-decoder@1.0.3:
+    dependencies:
+      '@wasm-audio-decoders/common': 9.0.7
+
   parse-svg-path@0.2.0: {}
 
   pixi.js@8.20.0:
@@ -838,4 +934,8 @@ snapshots:
 
   scheduler@0.26.0: {}
 
+  simple-yenc@1.0.4: {}
+
   tiny-lru@11.4.7: {}
+
+  tslib@2.9.1: {}

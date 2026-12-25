@@ -3,6 +3,8 @@
 import { SimulatorController } from './lib/controller.js'
 import { agentTools } from '../studio/agent-tools.js'
 import { runProjectTool } from '../studio/host/agent-tools.js'
+import { diffControlTrees } from '../studio/host/videos.js'
+import { videoFrame } from '../studio/play/video-timeline.js'
 import { listWorkspaceArchives, resolveWorkspaceRoot } from './lib/workspace.js'
 import { createPreviewClient } from './lib/preview.js'
 import manifest from './package.json' with { type: 'json' }
@@ -93,8 +95,78 @@ async function callTool(name, args = {}, signal) {
     return listWorkspaceArchives(workspaceRoot)
   }
 
+  if (name === 'qxqy_studio_play' && !String(args.handle || '').trim() &&
+      args.action === 'video' && args.args?.videoId &&
+      ['get', 'frame', 'status', 'diff'].includes(args.args?.op)) {
+    return preview.video(args.args, signal)
+  }
+
   const controller = controllerFor(args.handle)
   return controller.exclusive(async () => {
+    if (name === 'qxqy_studio_play' && args.action === 'video' && args.args?.videoId) {
+      const { op, videoId } = args.args
+      const job = controller.videos.job
+      if (op === 'show') {
+        if (job?.videoId === videoId) {
+          await controller.play('video', { op: 'show', videoId }, signal)
+          await preview.status(signal)
+          const saved = await controller.play('video', { op: 'save', videoId }, signal)
+          const result = await preview.video({ ...saved, op: 'publish', track: job.track }, signal)
+          job.published = true
+          return result
+        }
+        const webPreview = await preview.status(signal)
+        const webStatus = await preview.video({ op: 'status', videoId }, signal)
+        if (webStatus?.status === 'ready' && Number(webStatus.bytes) > 0) {
+          return { ...webStatus, url: `${webPreview.url}/editor/play?video=1#${videoId}` }
+        }
+        if (webStatus?.status === 'ready') {
+          throw new Error('Live browser video has no server WebM bytes and is only available in the browser tab that recorded it')
+        }
+        if (webStatus?.status === 'encoding') {
+          throw new Error(`Expected a ready videoId (currently encoding ${webStatus.frames}/${webStatus.total} frames; pass wait:true to status)`)
+        }
+        throw new Error('Expected a ready videoId')
+      }
+      if (op === 'diff') {
+        const baseJob = controller.videos.findReadyJob(args.args.baseVideoId)
+        const targetJob = controller.videos.findReadyJob(videoId)
+        if (!baseJob && targetJob) {
+          const webBase = await preview.video({ op: 'status', videoId: args.args.baseVideoId }, signal)
+          if (webBase?.status !== 'ready') throw new Error('Expected a ready baseVideoId')
+          const times = args.args.at != null
+            ? [Number(args.args.at)]
+            : (webBase.markers?.length ? webBase.markers : [Math.min(webBase.duration, targetJob.track.duration)])
+          const frames = []
+          const allChanges = []
+          for (const requestedAt of times) {
+            const baseAt = args.args.at != null ? requestedAt : Math.min(requestedAt, webBase.duration)
+            const targetAt = args.args.at != null ? requestedAt : Math.min(requestedAt, targetJob.track.duration)
+            const baseFrame = await preview.video({ op: 'frame', videoId: args.args.baseVideoId, at: baseAt }, signal)
+            const targetFrame = videoFrame(targetJob.track, targetAt)
+            const changes = diffControlTrees(baseFrame.tree, targetFrame.tree)
+            const canonicalAt = baseFrame.state.videoTime
+            frames.push({ at: canonicalAt, baseTime: baseFrame.state.time, targetTime: targetFrame.state.time, changes: changes.slice(0, 200), truncated: changes.length > 200 })
+            for (const item of changes) if (allChanges.length < 500) allChanges.push({ at: canonicalAt, ...item })
+          }
+          const totalChanges = frames.reduce((sum, f) => sum + f.changes.length, 0)
+          return { baseVideoId: args.args.baseVideoId, videoId, changed: totalChanges > 0, totalChanges, frames, changes: allChanges }
+        }
+        if (!baseJob || !targetJob) return preview.video(args.args, signal)
+        if (baseJob.published && args.args.at == null) {
+          const webBase = await preview.video({ op: 'status', videoId: baseJob.videoId }, signal).catch(() => null)
+          if (webBase?.markers?.length) {
+            return controller.play('video', { ...args.args, markers: webBase.markers }, signal)
+          }
+        }
+        return controller.play('video', args.args, signal)
+      }
+      // Web owns edits after publication. Browser recordings can also be
+      // reviewed by their explicit ID without switching the active project.
+      if (['frame', 'annotate', 'get', 'status'].includes(op) && (job?.published || job?.videoId !== videoId)) {
+        return preview.video(args.args, signal)
+      }
+    }
     const value = await runProjectTool(controller, name, args, signal, 'mcp', body => preview.review(body, signal))
     if (name === 'qxqy_project_save') return {
       ...value,

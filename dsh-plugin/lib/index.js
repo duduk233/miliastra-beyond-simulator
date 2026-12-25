@@ -4,6 +4,7 @@ import { basename, relative } from 'node:path'
 import { SimulatorController as SharedSimulatorController } from 'qxqy-studio/host/controller'
 import { agentTools } from '../../studio/agent-tools.js'
 import { runProjectTool } from '../../studio/host/agent-tools.js'
+import { serveByteRange } from '../../studio/host/http-range.js'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { listWorkspaceArchives, resolveWorkspaceArchive } from './workspace-archives.js'
 import { serveImageAsset } from 'qxqy-studio/host/image-assets'
@@ -24,8 +25,10 @@ const PLAY_RENDERER_PATH = '/qxqy-simulator/play-renderer.js'
 // Pixel-art-heavy QXQY saves can exceed 2 MiB before base64 transport.
 // Keep the local import endpoint comfortably above the current paper-theater bundle.
 const MAX_BODY_BYTES = 8 * 1024 * 1024
+const MAX_MEDIA_BODY_BYTES = 48 * 1024 * 1024
 const MAX_SESSIONS = 32
 const SCREENSHOT_TIMEOUT_MS = 60_000
+const COORDINATES_NOTE = '坐标原点：左下角 (x向右, y向上；图像左上角换算 y = height - imageY)'
 
 // DSH only adapts session-specific concerns (touch bookkeeping, JSON-string
 // tool arguments and its localized workspace errors).  The Studio controller
@@ -96,10 +99,6 @@ export class SimulatorController extends SharedSimulatorController {
       capturedAt: new Date().toISOString(),
     }
   }
-
-  async dispose() {
-    await this.terminateWorker()
-  }
 }
 
 function sessionIdOf(value) {
@@ -164,12 +163,28 @@ function createRegistry() {
   const controllersOf = row => [row.original, row.lesson].filter(Boolean)
   function prune() {
     if (sessions.size < MAX_SESSIONS) return
-    const oldest = [...sessions.entries()].filter(([id, row]) => !pending.has(id) && !controllersOf(row).some(c => c.worker || c.pending.size))
+    const oldest = [...sessions.entries()].filter(([id, row]) => !pending.has(id) && !controllersOf(row).some(c => c.worker || c.pending.size || c.videos.job?.status === 'encoding'))
       .sort((a, b) => a[1].touchedAt - b[1].touchedAt)[0]
     if (oldest) {
       sessions.delete(oldest[0])
       void Promise.all(controllersOf(oldest[1]).map(c => c.dispose()))
     }
+  }
+  function orderedControllers(sessionId) {
+    const result = []
+    const seen = new Set()
+    const pushRow = (row) => {
+      if (!row) return
+      for (const c of [row[row.active], ...controllersOf(row)]) {
+        if (c && !seen.has(c)) {
+          seen.add(c)
+          result.push({ row, controller: c })
+        }
+      }
+    }
+    if (sessionId && sessions.has(sessionId)) pushRow(sessions.get(sessionId))
+    for (const row of sessions.values()) pushRow(row)
+    return result
   }
   function getRow(sessionId, workspacePath = '') {
     if (disposed) throw new Error('simulator plugin has been disposed')
@@ -191,6 +206,41 @@ function createRegistry() {
       const controller = row[row.active]
       controller.touch()
       return controller
+    },
+    findMediaSource(videoId, sessionId = '') {
+      if (!videoId || disposed) return null
+      for (const { row, controller } of orderedControllers(String(sessionId || '').trim())) {
+        const source = controller.videos.mediaSource(videoId)
+        if (source) {
+          controller.touch()
+          row.touchedAt = Date.now()
+          return source
+        }
+      }
+      return null
+    },
+    findVideoJob(videoId, sessionId = '') {
+      if (!videoId || disposed) return null
+      for (const { row, controller } of orderedControllers(String(sessionId || '').trim())) {
+        const job = controller.videos.findReadyJob(videoId)
+        if (job) {
+          controller.touch()
+          row.touchedAt = Date.now()
+          return job
+        }
+      }
+      return null
+    },
+    findControllerByVideo(videoId, sessionId = '', allowArchived = false) {
+      if (!videoId || disposed) return null
+      for (const { row, controller } of orderedControllers(String(sessionId || '').trim())) {
+        if (controller.videos.job?.videoId === videoId || (allowArchived && controller.videos.findReadyJob(videoId))) {
+          controller.touch()
+          row.touchedAt = Date.now()
+          return controller
+        }
+      }
+      return null
     },
     quickStartInfo: source.info,
     async openQuickStart(sessionId, workspacePath, signal) {
@@ -259,11 +309,17 @@ function loadPlayHtml() {
     const hit = candidates.find((url) => existsSync(url))
     if (!hit) throw new Error('standalone play page is missing')
     playHtmlCache = readFileSync(hit, 'utf8')
+    const scriptHashes = [...playHtmlCache.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
+      .filter(([, body]) => body.trim().length > 0)
+      .map(([, body]) => `'sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}'`)
+    const scriptSrc = ["'self'", ...scriptHashes].join(' ')
+    playHtmlCsp = `default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src ${scriptSrc}; object-src 'none'; frame-ancestors 'self'`
   }
   return playHtmlCache
 }
 
 let playHtmlCache = null
+let playHtmlCsp = "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors 'self'"
 
 function loadPlayRenderer() {
   // The browser page must consume the bundled ESM output: bare `pixi.js`
@@ -315,11 +371,13 @@ function registerPlayPage(ctx) {
         response.end(request.method === 'GET' ? 'not found' : 'GET required')
         return
       }
+      const html = loadPlayHtml()
       response.statusCode = 200
       response.setHeader('content-type', 'text/html; charset=utf-8')
       response.setHeader('cache-control', 'no-store')
+      response.setHeader('content-security-policy', playHtmlCsp)
       response.setHeader('x-content-type-options', 'nosniff')
-      response.end(loadPlayHtml())
+      response.end(html)
     },
   })
 }
@@ -350,13 +408,13 @@ function registerPlayRenderer(ctx) {
   })
 }
 
-function readBody(request) {
+function readBody(request, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks = []
     request.on('data', (chunk) => {
       size += chunk.length
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         reject(new Error('request body is too large'))
         request.destroy()
         return
@@ -386,8 +444,24 @@ function registerTools(ctx, registry) {
     }
     ctx.tools.register(defineTool({
       name, description, parameters,
-      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }] },
-      timeoutMs: 10_000,
+      output: {
+        schema: { type: 'json' },
+        render: (_args, value) => {
+          if (value?.image) {
+            const { image, ...rest } = value
+            return [
+              { type: 'text', text: JSON.stringify(rest, null, 2) },
+              { type: 'image', attachment: image },
+            ]
+          }
+          if (typeof value?.imageBase64 === 'string') {
+            const { imageBase64: _omitted, ...rest } = value
+            return [{ type: 'text', text: JSON.stringify(rest, null, 2) }]
+          }
+          return [{ type: 'text', text: JSON.stringify(value, null, 2) }]
+        },
+      },
+      timeoutMs: name === 'qxqy_studio_play' ? 35_000 : 10_000,
       isConcurrencySafe: () => false,
       async execute(input, exec) {
         const controller = registry.get(toolSessionId(exec), sessionWorkspace(exec))
@@ -396,8 +470,34 @@ function registerTools(ctx, registry) {
           if (key in input) normalized[key] = jsonParam(input[key])
         }
         const value = await controller.exclusive(() => runProjectTool(controller, name, normalized, exec.signal, 'dsh'))
+        if (name === 'qxqy_studio_play' && input.action === 'video' && normalized.args?.op === 'show') {
+          value.url = `/qxqy-simulator/play?video=1#${value.videoId}/${encodeURIComponent(toolSessionId(exec))}`
+        }
         if (name === 'qxqy_studio_play_annotate' && input.action === 'show') {
           value.url = `/qxqy-simulator/play?review=1#${value.reviewId}/${encodeURIComponent(toolSessionId(exec))}`
+        }
+        if (Buffer.isBuffer(value?.data)) {
+          const { data, ...metadata } = value
+          const attachments = ctx.get?.('attachments')
+          if (attachments?.saveImage) {
+            const ref = await attachments.saveImage({
+              data,
+              mediaType: 'image/png',
+              name: `qxqy-${name}-${metadata.reviewId || metadata.state?.frame || 'image'}.png`,
+            })
+            return {
+              ...metadata,
+              image: {
+                attachmentId: ref.attachmentId,
+                mediaType: ref.mediaType,
+                bytes: ref.bytes,
+                width: ref.width,
+                height: ref.height,
+                ...(ref.name === undefined ? {} : { name: ref.name }),
+              },
+            }
+          }
+          return { ...metadata, imageBase64: data.toString('base64'), mimeType: 'image/png' }
         }
         return value
       },
@@ -413,7 +513,7 @@ function registerTools(ctx, registry) {
     output: {
       schema: { type: 'json' },
       render: (_args, value) => {
-        const text = `试玩截图：${value.canvasId || 'unknown'}，Frame ${value.frame ?? 0}，${value.width || 0}×${value.height || 0}`
+        const text = `试玩截图：${value.canvasId || 'unknown'}，Frame ${value.frame ?? 0}，${value.width || 0}×${value.height || 0}（${COORDINATES_NOTE}）`
           + (value.assetWarnings?.length ? `\n素材加载失败（画面中为占位框）：${JSON.stringify(value.assetWarnings)}` : '')
         const content = [{ type: 'text', text }]
         if (value.image) content.push({ type: 'image', attachment: value.image })
@@ -425,7 +525,7 @@ function registerTools(ctx, registry) {
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const controller = registry.get(toolSessionId(exec), sessionWorkspace(exec))
-      const captured = await controller.requestScreenshot({ inspect: args?.inspect === true }, exec.signal)
+      const captured = await controller.exclusive(() => controller.requestScreenshot({ inspect: args?.inspect === true }, exec.signal))
       const attachments = ctx.get?.('attachments')
       if (!attachments?.saveImage) throw new Error('Harness attachment service is unavailable; cannot return screenshot to AI')
       const ref = await attachments.saveImage({
@@ -456,7 +556,7 @@ function registerTools(ctx, registry) {
       schema: { type: 'json' },
       render: (_args, value) => {
         const page = value.page || '模拟器'
-        const text = `编辑器截图：${page}，${value.width || 0}×${value.height || 0}`
+        const text = `编辑器截图：${page}，${value.width || 0}×${value.height || 0}（${COORDINATES_NOTE}）`
           + (value.assetWarnings?.length ? `\n素材加载失败（画面中为占位框）：${JSON.stringify(value.assetWarnings)}` : '')
         const content = [{ type: 'text', text }]
         if (value.image) content.push({ type: 'image', attachment: value.image })
@@ -467,7 +567,7 @@ function registerTools(ctx, registry) {
     isConcurrencySafe: () => false,
     async execute(_args, exec) {
       const controller = registry.get(toolSessionId(exec), sessionWorkspace(exec))
-      const captured = await controller.requestUiScreenshot(exec.signal)
+      const captured = await controller.exclusive(() => controller.requestUiScreenshot(exec.signal))
       const attachments = ctx.get?.('attachments')
       if (!attachments?.saveImage) throw new Error('Harness attachment service is unavailable; cannot return screenshot to AI')
       const ref = await attachments.saveImage({
@@ -496,12 +596,29 @@ function registerApi(ctx, registry, checkUpdates) {
     kind: 'prefix',
     path: API_PREFIX,
     async handler(request, response) {
+      const url = new URL(request.url, 'http://localhost')
+      const action = url.pathname.slice(API_PREFIX.length).replace(/^\/+/, '')
+      const videoMediaMatch = action.match(/^video\/([^/]+)\.webm$/)
+      if (videoMediaMatch) {
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+          serveByteRange(request, response, { size: 0 })
+          return
+        }
+        const source = registry.findMediaSource(decodeURIComponent(videoMediaMatch[1]), url.searchParams.get('sessionId') || '')
+        if (!source) {
+          sendJson(response, 404, { ok: false, value: null, error: 'Video not found' })
+          return
+        }
+        serveByteRange(request, response, {
+          ...source,
+          filename: url.searchParams.get('download') === '1' ? source.filename : undefined,
+        })
+        return
+      }
       if (request.method !== 'POST') {
         sendJson(response, 405, { ok: false, value: null, error: 'POST required' })
         return
       }
-      const path = new URL(request.url, 'http://localhost').pathname
-      const action = path.slice(API_PREFIX.length).replace(/^\/+/, '')
       if (action === 'health') {
         sendJson(response, 200, { ok: true, value: { status: 'ok' }, error: null })
         return
@@ -509,9 +626,30 @@ function registerApi(ctx, registry, checkUpdates) {
       const abort = new AbortController()
       request.once('aborted', () => abort.abort())
       try {
-        const body = await readBody(request)
+        const bodyLimit = ['video', 'review', 'play'].includes(action) ? MAX_MEDIA_BODY_BYTES : MAX_BODY_BYTES
+        const body = await readBody(request, bodyLimit)
         if (action === 'locale') {
           sendJson(response, 200, { ok: true, value: localLanguageRequest(request) ? await systemLanguage() : { language: '', source: 'browser' }, error: null })
+          return
+        }
+        if (action === 'video') {
+          const videoArgs = body.args && typeof body.args === 'object' ? body.args : body
+          if (!videoArgs.videoId || !['get', 'frame', 'status', 'chunk', 'annotate', 'diff'].includes(videoArgs.op)) {
+            throw new Error('Invalid video review request')
+          }
+          let controller = registry.findControllerByVideo(videoArgs.videoId, body.sessionId || '', videoArgs.op === 'diff')
+          if (!controller && body.sessionId) {
+            const workspacePath = await lookupSessionWorkspace(body.sessionId, {
+              sessions: ctx.get?.('sessions'),
+              sessionPersistence: ctx.get?.('sessionPersistence'),
+            })
+            controller = registry.get(body.sessionId, workspacePath)
+          }
+          if (!controller) throw new Error('Unknown or expired videoId')
+          let value = await controller.exclusive(() =>
+            controller.videos.request(controller, videoArgs, abort.signal, id => registry.findVideoJob(id, body.sessionId || '')))
+          if (Buffer.isBuffer(value?.data)) value = { ...value, data: value.data.toString('base64') }
+          sendJson(response, 200, { ok: true, value, error: null })
           return
         }
         const workspacePath = await lookupSessionWorkspace(body.sessionId, {
@@ -548,6 +686,7 @@ function registerApi(ctx, registry, checkUpdates) {
           if (action === 'play') return controller.play(body.action, body.args || {}, abort.signal)
           throw new Error('unknown API action')
         })
+        if (Buffer.isBuffer(value?.data)) value = { ...value, data: value.data.toString('base64') }
         sendJson(response, 200, { ok: true, value, error: null })
       } catch (error) {
         sendJson(response, 400, { ok: false, value: null, error: error?.message || String(error) })

@@ -7,6 +7,7 @@ export { keyEventName } from './key-bindings.js'
 export { PLAY_MOVE_THROTTLE_MS, stagePoint }
 
 export const PLAY_POLL_INTERVAL_MS = Math.floor(1000 / DEFAULT_PLAY_FPS)
+export const PLAY_PAUSED_POLL_MS = 250
 // Upper bound for one presented frame's dt; the Worker applies the same cap.
 export const PLAY_MAX_FRAME_DT = 1 / 3
 // A due frame is sent on the closest display refresh, up to this much early,
@@ -29,8 +30,12 @@ function newDriverId() {
 }
 
 const fpsStorageKey = 'qxqy-play-fps'
+function browserStorage() {
+  if (typeof window !== 'undefined' && !globalThis.process?.versions?.node) return globalThis.localStorage
+  return Object.getOwnPropertyDescriptor(globalThis, 'localStorage')?.value ?? null
+}
 function preferredFps() {
-  try { return validatePlayFps(Number(globalThis.localStorage?.getItem(fpsStorageKey))) }
+  try { return validatePlayFps(Number(browserStorage()?.getItem(fpsStorageKey))) }
   catch { return DEFAULT_PLAY_FPS }
 }
 
@@ -62,6 +67,9 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
   let fps = preferredFps()
   let sceneRev = 0
   let catalogRevision = 0
+  let hasAppliedScene = false
+  let appliedCanvasWidth = 0
+  let appliedCanvasHeight = 0
   let switchingView = false
   let viewSeq = 0
 
@@ -86,7 +94,7 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
     if (fps === next) return
     fps = next
     if (lastFrameAt !== null) nextFrameAt = lastFrameAt + 1000 / fps
-    try { globalThis.localStorage?.setItem(fpsStorageKey, String(fps)) } catch { /* Session-only if storage is blocked. */ }
+    try { browserStorage()?.setItem(fpsStorageKey, String(fps)) } catch { /* Session-only if storage is blocked. */ }
   }
 
   const withDriver = (args = {}) => ({ ...args, driverId })
@@ -105,15 +113,30 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
     }
     snapshot = next
     running = next?.running !== false
+    if (next?.paused === true && lastFrameAt !== null) {
+      nextFrameAt = lastFrameAt + PLAY_PAUSED_POLL_MS
+      lastFrameAt = null
+    }
     syncFps(next?.fps)
     audio?.sync(next, { fresh: freshAudio })
     if (next?.scene && next.scene.format === 'tree-v1') {
-      if (next.scene.reset) sceneRev = 0
-      await renderer.applyScene(next.scene, next.canvasWidth, next.canvasHeight)
-      if (current !== generation) return
-      sceneRev = next.scene.revision || sceneRev
+      const scene = next.scene
+      if (scene.reset) sceneRev = 0
+      const sizeChanged = !hasAppliedScene || next.canvasWidth !== appliedCanvasWidth || next.canvasHeight !== appliedCanvasHeight
+      if (scene.reset || scene.changed?.length || scene.removed?.length || sizeChanged || renderer.retiredTextKeys?.size) {
+        await renderer.applyScene(scene, next.canvasWidth, next.canvasHeight)
+        if (current !== generation) return
+        hasAppliedScene = true
+        appliedCanvasWidth = next.canvasWidth
+        appliedCanvasHeight = next.canvasHeight
+      }
+      sceneRev = scene.revision || sceneRev
     } else if (Array.isArray(next?.paint)) {
       await renderer.render(next.paint, next.canvasWidth, next.canvasHeight)
+      if (current !== generation) return
+      hasAppliedScene = true
+      appliedCanvasWidth = next.canvasWidth
+      appliedCanvasHeight = next.canvasHeight
     }
     if (current !== generation) return
     if (!isActive || isActive()) renderer.syncEffects?.(next)
@@ -205,6 +228,13 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
     }
     idle = false
     if (frameInFlight || switchingView) return
+    if (snapshot?.paused === true) {
+      lastFrameAt = null
+      if (nextFrameAt > 0 && now < nextFrameAt - FRAME_SLACK_MS) return
+      nextFrameAt = (nextFrameAt <= 0 || now - nextFrameAt > PLAY_PAUSED_POLL_MS ? now : nextFrameAt) + PLAY_PAUSED_POLL_MS
+      void sendFrame(1 / fps)
+      return
+    }
     const interval = 1000 / fps
     if (lastFrameAt !== null && now < nextFrameAt - FRAME_SLACK_MS) return
     // One Lua update per presented frame with the measured dt, like Unity
@@ -255,6 +285,7 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
     if (frameHandle !== null) frameScheduler.cancel(frameHandle)
     frameHandle = null
     lastFrameAt = null
+    nextFrameAt = 0
   }
 
   function startPolling() {
@@ -273,6 +304,7 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
   // Input reaches the Worker immediately and shows on the next frame; an extra
   // frame here would run Lua twice in one display refresh.
   function pollSoon() {
+    if (snapshot?.paused) nextFrameAt = 0
     scheduleFrame()
   }
 
@@ -286,6 +318,9 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
     switchingView = false
     running = false
     sceneRev = 0
+    hasAppliedScene = false
+    appliedCanvasWidth = 0
+    appliedCanvasHeight = 0
     // The next start/device/attach/stop supersedes the lease; no release here.
     stopDriving()
     leased = false

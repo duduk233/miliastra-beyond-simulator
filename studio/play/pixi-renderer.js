@@ -170,10 +170,12 @@ export class PixiPlayRenderer {
       this.effects = new BrowserUIVfxPlayer(this.effectHost)
     }
     this.app = null
+    this.visualRevision = 0
     this.nodes = new Map()
     this.clipChildren = new Map()
     this.circleTextures = new Map()
     this.imageTextures = new Map()
+    this.imageTexturesDirty = false
     this.disposed = false
     this.unsubscribeImages = subscribeImageRefresh(key => this.invalidateImage(key))
     this.canvasWidth = 0
@@ -183,7 +185,7 @@ export class PixiPlayRenderer {
   }
 
   async initialize(fontReady) {
-    this.fontFamily = await fontReady
+    this.fontFamily = await Promise.resolve(fontReady).catch(() => null)
     const app = new Application()
     await app.init({
       canvas: this.canvas,
@@ -317,6 +319,32 @@ export class PixiPlayRenderer {
     return true
   }
 
+  updateSpriteVisual(root, item, width, height) {
+    const visual = root.__visual
+    const sprite = visual?.__sprite
+    if (!sprite || item.kind !== 'image' || item.primitive !== 'sprite') return false
+    if ((item.fillType && item.fillType !== 'Unused') || scrollBarGeometry(item.scroll, width, height)) return false
+    const assetKey = imageAssetKey(item.imageId, item.imageSource)
+    if (visual.__spriteAssetKey !== assetKey) return false
+    const entry = this.imageTextures?.get(assetKey)
+    if (!entry?.texture || sprite.texture !== entry.texture) return false
+    const mode = resolveImageType(entry.meta, item.imageType) === 'Stretch' ? 'Stretch' : 'Basic'
+    if (mode === 'Basic') {
+      if (visual.__spriteMode !== 'Basic') return false
+      sprite.width = width
+      sprite.height = height
+      visual.__spriteWidth = width
+      visual.__spriteHeight = height
+    } else if (visual.__spriteMode !== 'Stretch' || width !== visual.__spriteWidth || height !== visual.__spriteHeight) {
+      return false
+    }
+    const color = argb(item.imageColor, 0xffffffff)
+    sprite.tint = color.color
+    sprite.alpha = color.alpha
+    sprite.visible = width > 0 && height > 0
+    return true
+  }
+
   circleTexture(diameter) {
     // Keep small animated circles in one size bucket. The shared texture has
     // a fixed four-vertex Sprite mesh, so radius/color animation cannot reuse
@@ -338,6 +366,7 @@ export class PixiPlayRenderer {
     if (this.imageTextures.has(key)) return this.imageTextures.get(key)
     const entry = { texture: null, error: '' }
     this.imageTextures.set(key, entry)
+    this.imageTexturesDirty = true
     // Do not block scene polling or Lua time on network I/O. Completion
     // repaints even a paused/static scene, using each node's latest item.
     entry.promise = loadBrowserImageAsset(id, source).then(({ image, meta, error }) => {
@@ -355,6 +384,7 @@ export class PixiPlayRenderer {
         root.__maskKey = null
         this.updateNode(root, item, { nested: !root.__flat && item.parent != null })
       }
+      this.visualRevision++
       this.app?.render()
     }).catch(error => { entry.error = error.message })
     return entry
@@ -371,13 +401,31 @@ export class PixiPlayRenderer {
       this.updateNode(root, item, { nested: !root.__flat && item.parent != null })
     }
     entry?.texture?.destroy(true)
+    this.visualRevision++
     this.app?.render()
   }
 
+  markSpriteSwap(previous, next) {
+    if (previous?.primitive !== 'sprite') return
+    if (next?.primitive !== 'sprite'
+        || previous.imageId !== next.imageId
+        || imageSourceName(previous.imageSource) !== imageSourceName(next.imageSource)) {
+      this.imageTexturesDirty = true
+    }
+  }
+
   pruneImageTextures() {
-    if (!this.imageTextures?.size) return
-    const used = new Set([...this.nodes.values()].filter(root => root.__sceneItem?.primitive === 'sprite').map(root => imageAssetKey(root.__sceneItem.imageId, root.__sceneItem.imageSource)))
-    for (const [id, entry] of this.imageTextures || []) {
+    if (!this.imageTexturesDirty || !this.imageTextures?.size) {
+      this.imageTexturesDirty = false
+      return
+    }
+    this.imageTexturesDirty = false
+    const used = new Set()
+    for (const root of this.nodes.values()) {
+      const item = root.__sceneItem
+      if (item?.primitive === 'sprite') used.add(imageAssetKey(item.imageId, item.imageSource))
+    }
+    for (const [id, entry] of this.imageTextures) {
       if (used.has(id)) continue
       this.imageTextures.delete(id)
       entry.texture?.destroy(true)
@@ -391,6 +439,7 @@ export class PixiPlayRenderer {
     visual.eventMode = 'none'
     visual.label = `visual:${item.id}`
     visual.zIndex = item.kind === 'grid' ? Number.MAX_SAFE_INTEGER : -Number.MAX_SAFE_INTEGER
+    const bar = scrollBarGeometry(item.scroll, width, height)
     if (item.kind === 'textbox' || item.kind === 'textwindow') {
       const background = new Graphics()
       const bg = argb(item.bgColor, 0x00ffffff)
@@ -435,9 +484,11 @@ export class PixiPlayRenderer {
       if (item.pressed) graphic.roundRect(-width / 2, -height / 2, width, height, BUTTON_RADIUS).fill({ color: 0x000000, alpha: 0.28 })
       visual.addChild(graphic)
     } else if (item.kind === 'image' && item.primitive === 'sprite' && this.imageTexture(item.imageId, item.imageSource).texture) {
-      const entry = this.imageTextures.get(imageAssetKey(item.imageId, item.imageSource))
+      const assetKey = imageAssetKey(item.imageId, item.imageSource)
+      const entry = this.imageTextures.get(assetKey)
+      const isStretch = resolveImageType(entry.meta, item.imageType) === 'Stretch'
       let sprite
-      if (width > 0 && height > 0 && resolveImageType(entry.meta, item.imageType) === 'Stretch') {
+      if (width > 0 && height > 0 && isStretch) {
         const positions = [], uvs = [], indices = []
         for (const { source: [sx, sy, sw, sh], target: [x, y, w, h] } of sliceRegions(entry.meta, width, height)) {
           const start = positions.length / 2
@@ -460,7 +511,15 @@ export class PixiPlayRenderer {
       sprite.tint = color.color
       sprite.alpha = color.alpha
       sprite.visible = width > 0 && height > 0
-      applyImageFill(visual, sprite, item, width, height)
+      const hasFill = Boolean(item.fillType && item.fillType !== 'Unused')
+      if (hasFill) applyImageFill(visual, sprite, item, width, height)
+      if (!hasFill && !bar) {
+        visual.__sprite = sprite
+        visual.__spriteAssetKey = assetKey
+        visual.__spriteMode = isStretch ? (width > 0 && height > 0 ? 'Stretch' : 'StretchEmpty') : 'Basic'
+        visual.__spriteWidth = width
+        visual.__spriteHeight = height
+      }
       visual.addChild(sprite)
     } else if (spriteCircle(item)) {
       const circle = new Sprite({ texture: this.circleTexture(Math.max(width, height)), anchor: 0.5 })
@@ -484,7 +543,6 @@ export class PixiPlayRenderer {
       if (item.kind === 'image') applyImageFill(visual, graphic, item, width, height)
       visual.addChild(graphic)
     }
-    const bar = scrollBarGeometry(item.scroll, width, height)
     if (bar) {
       const graphic = new Graphics()
       graphic.label = 'scrollbar'
@@ -526,7 +584,11 @@ export class PixiPlayRenderer {
     const height = Math.max(0, finite(item.sourceHeight, finite(item.height)))
     const visualKey = visualKeyOf(item, width, height)
     if (root.__visualKey !== visualKey) {
-      if (!this.updateTextVisual(root, item, width, height) && !this.updateKeyHintVisual(root, item, width, height)) this.replaceVisual(root, item, width, height)
+      if (!this.updateTextVisual(root, item, width, height)
+          && !this.updateKeyHintVisual(root, item, width, height)
+          && !this.updateSpriteVisual(root, item, width, height)) {
+        this.replaceVisual(root, item, width, height)
+      }
       // replaceVisual clears the previous key while disposing its Graphics.
       // Commit the new key afterwards so movement does not keep destroying
       // and recreating the same geometry after a size/color update.
@@ -657,6 +719,7 @@ export class PixiPlayRenderer {
       root.skew.x, root.skew.y, root.rotation])
     root.__maskTransformChanged = root.__maskTransformKey !== maskTransformKey
     root.__maskTransformKey = maskTransformKey
+    this.markSpriteSwap(root.__sceneItem, item)
     root.__sceneItem = item
     root.__flat = false
     this.trackClipParent(root, item.clipToParent ? item.parent : null)
@@ -717,6 +780,7 @@ export class PixiPlayRenderer {
   removeNode(id) {
     const root = this.nodes.get(id)
     if (!root) return
+    if (root.__sceneItem?.primitive === 'sprite') this.imageTexturesDirty = true
     this.trackClipParent(root, null)
     for (const child of [...root.children, ...(root.__imageContent?.children || [])]) {
       if (child.__runtimeId != null) child.parent?.removeChild(child)
@@ -752,6 +816,7 @@ export class PixiPlayRenderer {
       this.removeNode(id)
     }
     const list = scene.reset ? scene.nodes : scene.changed
+    if (scene.reset || list?.length || scene.removed?.length) this.visualRevision++
     for (let i = 0; i < (list || []).length; i += 1) {
       const item = list[i]
       if (!item || item.id === undefined || item.id === null) continue
@@ -796,6 +861,7 @@ export class PixiPlayRenderer {
       visible.add(item.id)
       const root = this.nodes.get(item.id) || this.createNode(item)
       this.updateNode(root, item)
+      this.markSpriteSwap(root.__sceneItem, item)
       root.__sceneItem = item
       root.__flat = true
       this.trackClipParent(root, null)
@@ -829,6 +895,7 @@ export class PixiPlayRenderer {
 
 export {
   PLAY_MOVE_THROTTLE_MS,
+  PLAY_PAUSED_POLL_MS,
   PLAY_POLL_INTERVAL_MS,
   createPlaySession,
   keyEventName,

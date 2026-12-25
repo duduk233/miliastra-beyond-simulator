@@ -27,7 +27,7 @@ export const LOGIC_PAGE_CSS = `
 .qxsim-logic-nav button{display:flex;gap:10px;width:100%;border:0;border-radius:6px;padding:12px;align-items:center;background:transparent;text-align:left}
 .qxsim-logic-nav span{flex:1}.qxsim-logic-nav strong,.qxsim-logic-nav small{display:block}.qxsim-logic-nav small{color:var(--muted);margin-top:4px;font-size:11px}
 .qxsim-logic-nav button[aria-current=true]{background:var(--tint);color:var(--accent)}
-.qxsim-logic-nav i{border-radius:50%;width:7px;height:7px;background:#148977;flex:none}
+.qxsim-logic-nav i{border-radius:50%;width:7px;height:7px;background:var(--teal-text);flex:none}
 .qxsim-rule-folder+.qxsim-rule-folder{margin-top:3px}
 .qxsim-rule-folder .qxsim-folder-toggle{gap:7px;padding:9px 8px;font-weight:600}
 .qxsim-folder-toggle svg:first-child{color:var(--muted)}.qxsim-folder-toggle[aria-expanded=true] svg+svg{color:var(--accent)}
@@ -52,7 +52,7 @@ export const LOGIC_PAGE_CSS = `
 .qxsim-section-heading{margin:24px 0 10px}.qxsim-section-heading span{color:var(--muted);font-size:12px}
 .qxsim-save-run{align-items:end}.qxsim-save-run>.qxsim-field:first-child{flex:1 1 190px}.qxsim-save-run>.qxsim-field:nth-child(2){width:110px}.qxsim-save-run .qxsim-switch-row{margin:0;gap:12px;height:32px}
 .qxsim-schema-use{margin-top:10px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
-.qxsim-template-compare{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-top:20px}.qxsim-template-compare .qxsim-field{min-width:160px}.qxsim-template-compare output{line-height:32px;color:#148977;overflow-wrap:anywhere}.qxsim-template-compare output[data-conflict=true],.qxsim-save-entry[data-conflict=true]{color:var(--danger)}
+.qxsim-template-compare{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-top:20px}.qxsim-template-compare .qxsim-field{min-width:160px}.qxsim-template-compare output{line-height:32px;color:var(--teal-text);overflow-wrap:anywhere}.qxsim-template-compare output[data-conflict=true],.qxsim-save-entry[data-conflict=true]{color:var(--danger)}
 .qxsim-data-grid{--columns:minmax(90px,1fr) minmax(152px,1fr) minmax(104px,1fr) 28px;border-block:1px solid var(--line);margin-bottom:12px;background:var(--panel)}
 .qxsim-members.save{--columns:minmax(90px,1fr) minmax(146px,1fr) minmax(94px,1fr) 88px 28px}
 .qxsim-catalog-grid{--columns:38px minmax(0,1fr) minmax(100px,1fr) 84px}
@@ -75,13 +75,13 @@ export const LOGIC_PAGE_CSS = `
 .qxsim-event-node:after,.qxsim-logic-action:before{content:'';position:absolute;background:var(--wire);height:10px;width:10px;border:2px solid var(--panel);border-radius:50%;top:15px;z-index:1}
 .qxsim-event-node:after{right:-7px}.qxsim-logic-action:before{left:-7px}
 .qxsim-action-flow{position:relative;min-width:0}.qxsim-action-flow:before,.qxsim-logic-action:after{content:'';position:absolute;top:21px;left:-29px;width:30px;border-top:2px solid var(--wire)}
-.qxsim-action-flow:before{left:-56px}.qxsim-logic-action:not(:nth-last-child(2)):after{height:calc(100% + 33px);border-left:2px solid var(--wire)}
+.qxsim-action-flow:before{left:-56px}.qxsim-logic-action:not(:last-child):after{height:calc(100% + 32px);border-left:2px solid var(--wire)}
 .qxsim-logic-action+.qxsim-logic-action{margin-top:30px}.qxsim-logic-actions-foot{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
 .qxsim-server-logic .qxsim-logic-json{align-self:end;min-height:52px;resize:vertical;padding:7px;font:12px/1.5 ui-monospace,Consolas,monospace}
-.qxsim-output-pin,.qxsim-pin-title{display:flex;align-items:center;gap:6px;color:#148977;font-weight:600;font-size:12px}.qxsim-output-pin{justify-content:flex-end;color:var(--muted)}
+.qxsim-output-pin,.qxsim-pin-title{display:flex;align-items:center;gap:6px;color:var(--teal-text);font-weight:600;font-size:12px}.qxsim-output-pin{justify-content:flex-end;color:var(--muted)}
 .qxsim-query-route{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.qxsim-query-route>.qxsim-pin-title+.qxsim-pin-title:before{content:'';border-top:1px solid currentColor;width:18px}
-.qxsim-assemble{border-color:#9466bb;grid-template-columns:minmax(0,1fr)}.qxsim-assemble .qxsim-logic-target{align-self:end}.qxsim-assemble :is(.qxsim-field-label,.qxsim-pin-title){overflow-wrap:anywhere}
-.qxsim-pin-title[data-kind=compute]{color:#9466bb}.qxsim-query-chain{display:grid;gap:9px;border-left:2px solid #148977;padding-left:12px}.qxsim-query-step{display:flex;align-items:center;gap:8px}.qxsim-query-step>*{flex:1;min-width:0}.qxsim-param-row{display:flex;gap:8px;align-items:center}.qxsim-param-row>.qxsim-input-port{flex:1;min-width:0}
+.qxsim-assemble{border-color:var(--purple-text);grid-template-columns:minmax(0,1fr)}.qxsim-assemble .qxsim-logic-target{align-self:end}.qxsim-assemble :is(.qxsim-field-label,.qxsim-pin-title){overflow-wrap:anywhere}
+.qxsim-pin-title[data-kind=compute]{color:var(--purple-text)}.qxsim-query-chain{display:grid;gap:9px;border-left:2px solid var(--teal-text);padding-left:12px}.qxsim-query-step{display:flex;align-items:center;gap:8px}.qxsim-query-step>*{flex:1;min-width:0}.qxsim-param-row{display:flex;gap:8px;align-items:center}.qxsim-param-row>.qxsim-input-port{flex:1;min-width:0}
 @container(max-width:970px){
  .qxsim-logic-wrap,.qxsim-logic-wrap[data-graph=true]{padding:16px}.qxsim-logic-rule:not([hidden]){grid-template-columns:minmax(0,1fr);gap:24px;padding-left:22px}
  .qxsim-action-flow:before{display:none}.qxsim-event-node:after{left:-7px;right:auto}.qxsim-event-node:before{content:'';position:absolute;left:-18px;top:21px;height:calc(100% + 26px);width:18px;border:solid var(--wire);border-width:2px 0 0 2px}
@@ -139,7 +139,7 @@ ${DATA_FORM_CSS}
 .qxsim-mirror-table .qxsim-action{height:auto;min-height:32px;white-space:normal;max-width:100%;overflow-wrap:anywhere}
 .qxsim-mirror-data{flex:1;min-height:140px;outline:1px solid var(--line);outline-offset:-1px;background:var(--panel)}
 .qxsim-mirror-body .qxsim-data-foot{padding:4px 0}.qxsim-mirror-body .qxsim-data-foot select{width:auto;max-width:200px}
-.qxsim-mirror-body output{color:#148977}.qxsim-mirror-body [data-conflict=true]{color:var(--danger)}
+.qxsim-mirror-body output{color:var(--teal-text)}.qxsim-mirror-body [data-conflict=true]{color:var(--danger)}
 .qxsim-mirror-links{justify-content:space-between;flex-wrap:wrap}.qxsim-mirror-links button:first-child{border:0;background:none;padding:0;color:var(--accent);font-size:12px;display:flex;align-items:center;gap:4px;overflow-wrap:anywhere;text-align:left}
 .qxsim-center-toolbar{padding:0 12px 0 0;background:var(--panel);border-bottom:1px solid var(--line)}.qxsim-center-toolbar>.qxsim-logic-tabs{flex:1;border:0}.qxsim-center-toolbar>.qxsim-logic-tabs button{flex:0 1 auto;padding:4px 16px}.qxsim-center-toolbar>.qxsim-action{font-size:12px;flex:none}
 .qxsim-fixture-key{display:grid;align-items:center;grid-template-columns:minmax(80px,1fr) auto minmax(110px,2fr);gap:16px;background:var(--panel);padding:12px;border-block:1px solid var(--line)}

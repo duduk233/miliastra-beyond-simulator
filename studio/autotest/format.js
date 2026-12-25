@@ -135,6 +135,8 @@ function fromQueue(steps) {
 
 function caseContext(raw) {
   return {
+    ...(raw.duration != null ? { duration: finiteNumber(raw.duration, 'case.duration') } : {}),
+    ...(raw.keyHintDevice ? { keyHintDevice: String(raw.keyHintDevice) } : {}),
     ...(raw.canvasId ? { canvasId: String(raw.canvasId) } : {}),
     ...(raw.initialViewPlayerIndex != null ? { initialViewPlayerIndex: normalizePlayerIndex(raw.initialViewPlayerIndex, normalizePlayerCount(raw.playerCount)) } : {}),
     ...(raw.language ? { language: String(raw.language) } : {}),

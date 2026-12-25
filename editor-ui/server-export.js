@@ -5,11 +5,17 @@ import { requiresStructureReference, serverRequirements } from '../studio/gia/se
 export function createServerExportDialog(React) {
   const e = React.createElement
   return function ServerExportDialog({ logic, fileBase64, onClose, onExport }) {
+    const dialogRef = React.useRef(null)
+    const downOnSelf = React.useRef(false)
     const rules = logic?.enabled === false ? [] : (logic?.rules ?? []).filter(r => r.enabled !== false)
     const owners = [...new Set(rules.map(r => r.entityType ?? 'Level'))]
     const [owner, select] = React.useState(owners[0])
     const [error, setError] = React.useState('')
     const [busy, setBusy] = React.useState(false)
+    React.useLayoutEffect(() => {
+      const el = dialogRef.current
+      if (el && !el.open) el.showModal?.()
+    }, [])
     const selected = rules.filter(r => (r.entityType ?? 'Level') === owner)
     const requirements = serverRequirements(logic, selected)
     const structureRequired = requiresStructureReference(selected)
@@ -47,9 +53,19 @@ export function createServerExportDialog(React) {
         onClose()
       } catch (reason) { setError(reason.message); setBusy(false) }
     }
-    return e('div', { className: 'qxsim-save-overlay' },
-      e('form', { className: 'qxsim-save-dialog', role: 'dialog', 'aria-modal': true, 'aria-label': t('服务端节点图'), onSubmit: submit,
-        style: { maxHeight: '90vh', overflow: 'auto', overflowWrap: 'anywhere' } },
+    return e('dialog', {
+      ref: dialogRef,
+      className: 'qxsim-modal qxsim-save-dialog qxsim-server-export-dialog',
+      'aria-label': t('服务端节点图'),
+      onCancel: event => { event.preventDefault(); if (!busy) onClose() },
+      onMouseDown: event => { downOnSelf.current = event.target === event.currentTarget },
+      onClick: event => {
+        if (busy || !downOnSelf.current || event.target !== event.currentTarget) return
+        const r = event.currentTarget.getBoundingClientRect()
+        if (r.width > 0 && (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom)) onClose()
+      },
+    },
+      e('form', { onSubmit: submit, style: { overflowWrap: 'anywhere' } },
         e('h2', null, t('服务端节点图'), ' · GIA'),
         !owners.length ? e('p', null, t('没有已启用的服务端逻辑规则')) : e(React.Fragment, null,
           e('p', null, t('实验性导出。每个监听实体单独下载，导入后需挂载节点图并配置自定义变量。')),

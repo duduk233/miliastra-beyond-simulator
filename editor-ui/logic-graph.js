@@ -1,4 +1,4 @@
-import { t } from '../studio/i18n.js'
+import { getLocale, t } from '../studio/i18n.js'
 import { createTools } from './tools.js'
 import { isList, isStruct, playerSaveDefs, typeName } from './logic-data.js'
 import { defaultForType, dictValueSchema, MAX_LIST_LENGTH } from '../server/variables.js'
@@ -231,7 +231,7 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
       option('whole', t('整个列表')), option('item', t('第几项')))),
       indexed && e(Field, { label: t('项序号') }, e(Numeric, { label: t('项序号'), min: 0, value: value.index, onChange: index => onValue({ ...value, index }) })))
   }
-  function Graph({ rule, ruleIndex, active, vars, signalSchemas, playerCount, center, mirror, openCenter, openSignals, onChange }) {
+  function GraphView({ rule, ruleIndex, active, vars, signalSchemas, playerCount, center, mirror, openCenter, openSignals, onChange }) {
     const schema = isSignal(rule) && signalSchemas.find(item => item.name === rule.signalName)
     const levelOnly = rule.entityType === 'Level'
     const credential = center?.players?.[0]?.credential || ''
@@ -524,6 +524,22 @@ export function createGraph(React, { Field, Numeric, TypeSelect, Switch, Default
           e('div', { className: 'qxsim-node-body' }, body))
       })),
       e('div', { className: 'qxsim-logic-actions-foot' }, kinds.map(actionLabel)))
+  }
+  const memoize = typeof React.memo === 'function' ? React.memo : (fn => fn)
+  const MemoGraph = memoize(GraphView, (prev, next) =>
+    !prev.active && !next.active
+    && prev.rule === next.rule
+    && prev.ruleIndex === next.ruleIndex
+    && prev.playerCount === next.playerCount
+    && prev.locale === next.locale,
+  )
+  function Graph(props) {
+    const latest = React.useRef(props)
+    latest.current = props
+    const onChange = React.useCallback(value => latest.current.onChange(value), [])
+    const openCenter = React.useCallback(() => latest.current.openCenter(), [])
+    const openSignals = React.useCallback(() => latest.current.openSignals(), [])
+    return e(MemoGraph, { ...props, locale: getLocale(), onChange, openCenter, openSignals })
   }
   return Graph
 }

@@ -35,14 +35,15 @@ export function createPreviewClient({ workspace, webUrl = DEFAULT_WEB_URL, passw
     return message.slice(0, 1_000)
   }
 
-  async function operation(signal, run) {
+  async function operation(signal, run, requestTimeoutMs = timeout) {
+    const effectiveTimeout = Number.isFinite(requestTimeoutMs) && requestTimeoutMs > 0 ? requestTimeoutMs : timeout
     const url = previewOrigin(webUrl)
     const abort = new AbortController()
     let timedOut = false
     const onAbort = () => abort.abort()
     if (signal?.aborted) abort.abort()
     else signal?.addEventListener('abort', onAbort, { once: true })
-    const timer = setTimeout(() => { timedOut = true; abort.abort() }, timeout)
+    const timer = setTimeout(() => { timedOut = true; abort.abort() }, effectiveTimeout)
     try {
       const request = async (path, body) => {
         let response
@@ -83,7 +84,7 @@ export function createPreviewClient({ workspace, webUrl = DEFAULT_WEB_URL, passw
       return await run(request, url)
     } catch (error) {
       if (signal?.aborted) throw new Error('Web preview request cancelled')
-      if (timedOut) throw new Error(`Web preview timed out after ${timeout}ms at ${url}; check the Web process, then use qxqy_preview_status to confirm its state`)
+      if (timedOut) throw new Error(`Web preview timed out after ${effectiveTimeout}ms at ${url}; check the Web process, then use qxqy_preview_status to confirm its state`)
       throw new Error(redact(error?.message || error))
     } finally {
       clearTimeout(timer)
@@ -115,18 +116,36 @@ export function createPreviewClient({ workspace, webUrl = DEFAULT_WEB_URL, passw
   }
 
   return {
-    review(body, signal) {
+    video(body, signal, customTimeoutMs) {
+      const waitBudget = body?.wait === true || Number(body?.waitMs) > 0
+        ? Math.min(35_000, (Number(body?.waitMs) || 20_000) + 4_000)
+        : 0
+      const requestTimeout = customTimeoutMs ?? Math.max(timeout, body?.op === 'publish' ? 20_000 : 0, waitBudget)
       return operation(signal, async (request, url) => {
         receipt(await request('/api/preview'), url, 'connected')
-        const value = await request('/editor/api/review', { ...body, expectedWorkspace: workspaceRoot })
-        if (body.action === 'show') value.url = `${url}/editor/play?review=1#${value.reviewId}`
+        let value = await request('/editor/api/video', { ...body, expectedWorkspace: workspaceRoot })
+        if (body.op === 'publish') value.url = `${url}/editor/play?video=1#${value.videoId}`
+        if (body.includeImage === true && typeof value?.data === 'string') {
+          value = { ...value, data: Buffer.from(value.data, 'base64') }
+        }
         return value
-      })
+      }, requestTimeout)
     },
-    status(signal) {
-      return operation(signal, async (request, url) => receipt(await request('/api/preview'), url, 'connected'))
+    review(body, signal, customTimeoutMs) {
+      return operation(signal, async (request, url) => {
+        receipt(await request('/api/preview'), url, 'connected')
+        let value = await request('/editor/api/review', { ...body, expectedWorkspace: workspaceRoot })
+        if (body.action === 'show') value.url = `${url}/editor/play?review=1#${value.reviewId}`
+        if (body.includeImage === true && typeof value?.data === 'string') {
+          value = { ...value, data: Buffer.from(value.data, 'base64') }
+        }
+        return value
+      }, customTimeoutMs)
     },
-    open(path, signal) {
+    status(signal, customTimeoutMs) {
+      return operation(signal, async (request, url) => receipt(await request('/api/preview'), url, 'connected'), customTimeoutMs)
+    },
+    open(path, signal, customTimeoutMs) {
       const absolute = resolveWorkspaceFile(workspaceRoot, path)
       const requestedPath = relative(workspaceRoot, absolute).replaceAll('\\', '/')
       return operation(signal, async (request, url) => {
@@ -135,7 +154,7 @@ export function createPreviewClient({ workspace, webUrl = DEFAULT_WEB_URL, passw
         const result = receipt(value, url, 'opened')
         if (result.activePath !== requestedPath) throw new Error('Web preview did not confirm the requested archive; use qxqy_preview_status to inspect its state')
         return { ...result, requestedPath }
-      })
+      }, customTimeoutMs)
     },
   }
 }

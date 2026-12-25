@@ -33,7 +33,7 @@ export class EditorSessions {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw new Error('Invalid editor sessionId')
     if (!this.sessions.has(id)) {
       const controller = new SimulatorController(this.workspace, this.controllerOptions)
-      const row = { controller, inFlight: 0 }
+      const row = { controller, videos: controller.videos, inFlight: 0 }
       if (this.initialPath) controller.loadArchive(this.initialPath)
       this.sessions.set(id, row)
     }
@@ -41,6 +41,8 @@ export class EditorSessions {
     if (!row.controller) {
       const state = JSON.parse(inflateSync(row.parked).toString('utf8'))
       const controller = new SimulatorController(this.workspace, this.controllerOptions)
+      if (row.videos) controller.videos = row.videos
+      else row.videos = controller.videos
       controller.studio = createStudio(state.archive, { workspacePath: this.workspace, restoreSession: true, editHistory: state.editHistory })
       Object.assign(controller, state.storage)
       Object.assign(controller.scriptSync, state.scriptSync)
@@ -61,7 +63,7 @@ export class EditorSessions {
       if (excess <= 0) break
       const c = row.controller
       // Pending requests and live play windows retain their controller/Worker.
-      if (row === keep || row.inFlight || c.worker || c.pending.size) continue
+      if (row === keep || row.inFlight || c.worker || c.pending.size || c.videos.job?.status === 'encoding') continue
       const parked = deflateSync(Buffer.from(JSON.stringify({
         archive: c.studio.archiveData(),
         editHistory: c.studio.sessionHistory(),
@@ -79,9 +81,16 @@ export class EditorSessions {
   async sweepIdle() {
     await Promise.all([...this.sessions.values()].map(async row => {
       const c = row.controller
-      if (!c?.worker || row.inFlight || this.now() - row.touched < this.idleMs) return
+      if (!c?.worker || row.inFlight || c.videos.job?.status === 'encoding' || this.now() - row.touched < this.idleMs) return
       row.inFlight++
-      try { await c.exclusive(() => c.dispose()) } finally { row.inFlight-- }
+      try {
+        await c.exclusive(async () => {
+          c.videos.abortLive()
+          await c.exportPlaySaves()
+          c.playSaveBinding = null
+          await c.terminateWorker()
+        })
+      } finally { row.inFlight-- }
     }))
     this.trimSessions()
   }
@@ -138,6 +147,7 @@ export class EditorSessions {
           result = await controller.openArchive(body.path, body)
           if (result.needsConfirmation) return result
         } else {
+          controller.videos.abortLive()
           await controller.play('stop')
           result = controller.importData(body.format, body.data, body.filename)
         }
@@ -167,7 +177,7 @@ export class EditorSessions {
       const controller = new SimulatorController(this.workspace, this.controllerOptions)
       try {
         controller.importData('json', data, 'flappy-fish.save.json')
-        const row = { controller, inFlight: 0, used: ++this.sequence, touched: this.now(), quickStart: {
+        const row = { controller, videos: controller.videos, inFlight: 0, used: ++this.sequence, touched: this.now(), quickStart: {
           ...this.quickStart.info, originalId,
           savePath: `tutorials/flappy-fish-${id.slice(-8)}.save.json`,
         } }
@@ -186,7 +196,10 @@ export class EditorSessions {
   async dispose() {
     clearInterval(this.sweeper)
     await Promise.allSettled(this.quickStartPending.values())
-    await Promise.all([...this.sessions.values()].filter(row => row.controller).map(({ controller }) => controller.exclusive(() => controller.dispose())))
+    await Promise.all([...this.sessions.values()].map(async row => {
+      if (row.controller) await row.controller.exclusive(() => row.controller.dispose())
+      else row.videos?.dispose()
+    }))
     this.sessions.clear()
   }
 }

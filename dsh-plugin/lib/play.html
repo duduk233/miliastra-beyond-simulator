@@ -6,8 +6,8 @@
   <title data-i18n="千星沙箱 / 独立试玩">千星沙箱 / 独立试玩</title>
   <style>
     *{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden}
-    body{--bg:#0b111c;--panel:#111a28;--panel2:#162233;--line:#26344a;--text:#eef3fb;--muted:#93a1b5;--workspace:#0d1624;--input:#0c1522;--blue:#3f82f7;--blue-strong:#2b63d3;--blue-soft:#1c3a6d;--dot:#ffffff12;--green:#4ed19a;--amber:#e2b164;--red:#f27784;color:var(--text);background:var(--bg);font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
-    body[data-theme=light]{--bg:#eef1f6;--panel:#fff;--panel2:#f5f7fa;--line:#d7dee8;--text:#1e2430;--muted:#667083;--workspace:#e5eaf1;--input:#fbfcfe;--dot:#0f172a14;--blue:#2b63d3;--blue-strong:#2456bd;--blue-soft:#e3edff;--green:#1a8a5f;--amber:#8a6214;--red:#b3364a}
+    body{color-scheme:dark;--bg:#0b111c;--panel:#111a28;--panel2:#162233;--line:#26344a;--text:#eef3fb;--muted:#93a1b5;--workspace:#0d1624;--input:#0c1522;--blue:#3f82f7;--blue-strong:#2b63d3;--blue-soft:#1c3a6d;--dot:#ffffff12;--green:#4ed19a;--amber:#e2b164;--red:#f27784;color:var(--text);background:var(--bg);font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+    body[data-theme=light]{color-scheme:light;--bg:#eef1f6;--panel:#fff;--panel2:#f5f7fa;--line:#d7dee8;--text:#1e2430;--muted:#667083;--workspace:#e5eaf1;--input:#fbfcfe;--dot:#0f172a14;--blue:#2b63d3;--blue-strong:#2456bd;--blue-soft:#e3edff;--green:#1a8a5f;--amber:#8a6214;--red:#b3364a}
     svg{display:block}.sprite{position:absolute;width:0;height:0;overflow:hidden}.ico,.view-tabs svg,.panel-head svg,.quick-start-hint strong svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
     button{font:inherit;color:inherit;cursor:pointer}button:disabled{opacity:.4;cursor:default}
     .app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg)}
@@ -48,15 +48,31 @@
     #audio .i-on{display:none}#audio[data-state=on] .i-on{display:block}#audio[data-state=on] .i-off{display:none}
     #keyInput[aria-pressed=false]{color:var(--muted);border-style:dashed}#step:disabled{background:transparent;border-style:dashed}
     .devsel,.playersel,.viewsel{height:30px;width:150px;margin-left:2px;padding:0 6px;border:1px solid var(--line);border-radius:7px;background:var(--input);color:var(--text);font-size:12px;text-overflow:ellipsis}.playersel,.viewsel{width:104px}
-    .views{position:relative;min-width:0;min-height:0}.play-view{position:absolute;inset:0}.debug-view{position:absolute;inset:0;display:grid;grid-template-columns:minmax(280px,32%) minmax(420px,1fr);background:var(--bg)}.panel{min-height:0;background:var(--panel)}.tree-panel{display:grid;grid-template-rows:42px minmax(0,1fr) 42px minmax(160px,32%);border-right:1px solid var(--line)}.log-stack{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1fr) auto}.log-panel{display:grid;grid-template-rows:42px minmax(0,1fr);min-height:0}.log-panel + .log-panel{border-top:1px solid var(--line)}.case-panel{display:grid;grid-template-rows:42px auto;border-top:1px solid var(--line)}.case-body{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:10px 14px}.case-body textarea{width:100%;min-height:76px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--text);font:12px/1.5 Consolas,"Microsoft YaHei UI",monospace;resize:vertical}.case-body button{height:32px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--input)}.case-body button:hover:not(:disabled){border-color:var(--blue)}.case-body #saveCase{color:var(--muted)}.case-body #runCase{color:#fff;border-color:var(--blue-strong);background:var(--blue-strong)}
-    .vars{min-height:0;overflow:auto;padding:8px 10px}.var-row{display:grid;grid-template-columns:72px minmax(72px,1fr) 52px minmax(80px,1.2fr);gap:6px;align-items:center;padding:6px 4px;border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);font:11.5px/1.4 Consolas,"Microsoft YaHei UI",monospace}.var-row b{font-weight:650;color:var(--text)}.var-empty{padding:14px 8px;color:var(--muted);font-size:12px;line-height:1.6}
+    .views{position:relative;min-width:0;min-height:0}.play-view{position:absolute;inset:0}.debug-view{position:absolute;inset:0;display:grid;grid-template-columns:minmax(280px,32%) minmax(420px,1fr);background:var(--bg)}.panel{min-height:0;background:var(--panel)}.tree-panel{display:grid;grid-template-rows:42px minmax(0,1fr) 42px minmax(160px,32%);border-right:1px solid var(--line)}.log-stack{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1fr) auto}.log-panel{display:grid;grid-template-rows:42px minmax(0,1fr);min-height:0}.log-panel + .log-panel{border-top:1px solid var(--line)}.case-panel{display:grid;grid-template-rows:42px auto;border-top:1px solid var(--line)}.case-body{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:10px 14px}.case-body textarea{width:100%;min-height:76px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--text);font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,"Microsoft YaHei UI",monospace;resize:vertical}.case-body button{height:32px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--input)}.case-body button:hover:not(:disabled){border-color:var(--blue)}.case-body #saveCase{color:var(--muted)}.case-body #runCase{color:#fff;border-color:var(--blue-strong);background:var(--blue-strong)}
+    .vars{min-height:0;overflow:auto;padding:8px 10px}.var-row{display:grid;grid-template-columns:72px minmax(72px,1fr) 52px minmax(80px,1.2fr);gap:6px;align-items:center;padding:6px 4px;border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);font:11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,"Microsoft YaHei UI",monospace}.var-row b{font-weight:650;color:var(--text)}.var-empty{padding:14px 8px;color:var(--muted);font-size:12px;line-height:1.6}
     .panel-head{display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--panel2) 55%,var(--panel));font-size:12px;font-weight:600;letter-spacing:.02em}.panel-head svg{width:14px;height:14px;color:var(--muted);flex:none}.panel-head small{margin-left:auto;color:var(--muted);font-weight:400;letter-spacing:0}
-    .tree{min-height:0;overflow:auto;padding:8px 7px}.log{min-height:0;overflow:auto;padding:10px 14px;white-space:pre-wrap;color:var(--muted);font:12px/1.75 Consolas,"Microsoft YaHei UI",monospace}.log:empty:before{content:"暂无日志。";color:var(--muted)}#log:empty:before{content:"暂无客户端脚本日志。Lua print / printerr 会显示在这里。"}#serverLog:empty:before{content:"暂无服务端日志。变量缺失、越界和信号投递记录在这里，不会混入脚本输出。"}
+    .tree{min-height:0;overflow:auto;padding:8px 7px}.log{min-height:0;overflow:auto;padding:10px 14px;white-space:pre-wrap;color:var(--muted);font:12px/1.75 ui-monospace,SFMono-Regular,Menlo,Consolas,"Microsoft YaHei UI",monospace}.log:empty:before{content:attr(data-empty);color:var(--muted)}
     .workspace{position:absolute;inset:0;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;padding:26px;overflow:hidden;background-color:var(--workspace);background-image:radial-gradient(var(--dot) 1px,transparent 1.15px);background-size:22px 22px;background-position:center}
     .stage-shell{position:relative;filter:drop-shadow(0 18px 42px #0006)}.stage-shell.veiled{visibility:hidden}
     .loading{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--muted);background:var(--bg)}.loading .spin{width:15px;height:15px;border-radius:50%;border:2px solid color-mix(in srgb,var(--blue) 25%,transparent);border-top-color:var(--blue);animation:qxqy-spin .9s linear infinite}@keyframes qxqy-spin{to{transform:rotate(1turn)}}
     .stage-label{position:absolute;left:1px;top:-24px;display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px;letter-spacing:.02em;font-variant-numeric:tabular-nums}.stage-label:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--blue)}
     .stage{position:relative;overflow:hidden;border:1px solid color-mix(in srgb,#4d7899 55%,var(--line));border-radius:10px;background:radial-gradient(circle at 50% 42%,#123a6b,#061934 72%,#071426);box-shadow:inset 0 0 0 1px #ffffff12;touch-action:none;user-select:none}
+    .stage[data-backdrop=starry]{background:radial-gradient(circle at 50% 42%,#123a6b,#061934 72%,#071426)}
+    .stage[data-backdrop=checker]{--ck-a:#242b35;--ck-b:#2f3845;background:repeating-conic-gradient(var(--ck-b) 0% 25%,var(--ck-a) 0% 50%) 0 0/24px 24px}
+    body[data-theme=light] .stage[data-backdrop=checker]{--ck-a:#e2e7ef;--ck-b:#f3f6fa}
+    .stage[data-backdrop=gray]{background:#808080}
+    .stage[data-backdrop=dark]{background:#0d1017}
+    .stage[data-backdrop=light]{background:#f8fafc;box-shadow:inset 0 0 0 1px #0f172a18}
+    .backdrop-pills{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 6px;border:1px solid var(--line);border-radius:999px;background:var(--input);flex:none}
+    .backdrop-pills button{width:13px;height:13px;padding:0;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--text) 28%,var(--line));background:transparent;flex:none;transition:transform .1s,border-color .12s,box-shadow .12s}
+    .backdrop-pills button:hover{transform:scale(1.14);border-color:var(--blue)}
+    .backdrop-pills button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+    .backdrop-pills button[aria-checked=true]{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 38%,transparent);transform:scale(1.08)}
+    .backdrop-pills button[data-backdrop=starry]{background:radial-gradient(circle at 45% 38%,#2468ba,#071936 78%)}
+    .backdrop-pills button[data-backdrop=checker]{background:repeating-conic-gradient(#64748b 0% 25%,#cbd5e1 0% 50%) 0 0/7px 7px}
+    .backdrop-pills button[data-backdrop=gray]{background:#808080}
+    .backdrop-pills button[data-backdrop=dark]{background:#0d1017}
+    .backdrop-pills button[data-backdrop=light]{background:#f8fafc}
     .fatal{position:absolute;inset:0;z-index:3;display:grid;place-items:center;padding:24px;color:var(--red);background:var(--bg);font-size:13px;line-height:1.6;text-align:center}.hidden{display:none!important}
     .stage-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
     .app.has-quick-start{grid-template-rows:auto auto minmax(0,1fr) auto}.quick-start-hint{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:9px 16px;border-bottom:1px solid var(--line);background:linear-gradient(90deg,color-mix(in srgb,var(--blue) 10%,var(--panel)),var(--panel) 72%);box-shadow:inset 3px 0 0 var(--blue);font-size:12px}.quick-start-hint strong{display:inline-flex;align-items:center;gap:6px;color:var(--blue);font-weight:650;white-space:nowrap}.quick-start-hint strong svg{width:13px;height:13px}.hint-steps{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}.hint-steps li{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel2) 70%,var(--input));color:var(--muted);white-space:nowrap}.hint-steps b{color:var(--blue);font-weight:650}.hint-steps li:last-child{border-color:color-mix(in srgb,var(--blue) 40%,var(--line));background:color-mix(in srgb,var(--blue) 8%,var(--input));color:var(--blue)}.quick-start-copy{flex:1 1 280px;min-width:0;color:var(--text);opacity:.86}
@@ -64,7 +80,7 @@
     .status #annotate{display:inline-flex;align-items:center;gap:9px;height:38px;padding:0 22px;border:1px solid color-mix(in srgb,var(--blue) 60%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--blue) 12%,var(--input));color:var(--blue);font-size:14px;font-weight:650;white-space:nowrap;cursor:pointer;box-shadow:0 3px 10px color-mix(in srgb,var(--blue) 18%,transparent)}
     .status #annotate:hover{border-color:var(--blue);background:color-mix(in srgb,var(--blue) 20%,var(--input))}.status #annotate .ico{width:18px;height:18px;flex:none}
     @media(max-width:1360px){.device{display:none}.devsel{width:126px}.playersel,.viewsel{width:88px}.view-tabs button{min-width:76px;padding:0 10px}.lbl.opt{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
-    @media(max-width:1120px){.actions{flex-basis:100%;justify-content:flex-end;margin-left:0}.workspace{padding:22px}.debug-view{grid-template-columns:260px minmax(360px,1fr)}}
+    @media(max-width:1120px){.actions{flex-basis:100%;justify-content:flex-end;margin-left:0}.workspace{padding:22px}.debug-view{grid-template-columns:260px minmax(360px,1fr)}.status-left,.status-right{gap:8px}}
     @media(max-width:760px){
       .debug-view{grid-template-columns:minmax(0,1fr)}.tree-panel{display:none}.bar{min-height:52px;padding:7px 10px;gap:6px 8px}.brand{gap:6px}.brand strong{font-size:14px}
       .view-tabs{height:34px}.view-tabs button{height:26px;min-width:64px;padding:0 9px}.actions button{height:32px;padding:0 9px}
@@ -76,7 +92,7 @@
       #pause .lbl,#step .lbl,#stop .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       .actions{gap:5px}.actions .theme-select{max-width:90px}.brand .playersel,.brand .viewsel{width:78px}
       .case-body{grid-template-columns:minmax(0,1fr) auto auto;padding:8px 10px;gap:6px}
-      .status #state{flex:none}.status .spacer{display:none}
+      .status #state{flex:none}.status .spacer,.backdrop-pills{display:none}
     }
     @media(max-width:430px){
       .brand strong{display:none}.brand{gap:5px}.brand .devsel{width:112px}.brand .playersel,.brand .viewsel{width:74px}
@@ -91,7 +107,7 @@
     .anno-state{color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .anno-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-left:auto}.anno-actions button,.anno-download{height:34px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--text);font:inherit;cursor:pointer;white-space:nowrap}
     .anno-download:not([hidden]){display:inline-flex;align-items:center;text-decoration:none}.anno-download:hover{border-color:var(--blue)}
-    .anno-download-menu{position:fixed;z-index:5;display:grid;gap:4px;padding:5px;border-radius:10px;background:var(--panel);box-shadow:0 4px 16px #0003}
+    .anno-download-menu{position:fixed;z-index:5;display:grid;gap:4px;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 10px 28px #00000052,0 2px 8px #0000002e}
     .anno-download-menu>*{font:inherit;text-align:left;cursor:pointer;color:var(--text);background:var(--input);border:1px solid var(--line);border-radius:7px;padding:8px 12px}
     .anno-download-menu button:hover{border-color:var(--blue)}.anno-actions .anno-export:enabled{color:var(--blue);border-color:var(--blue);background:var(--blue-soft)}
     .anno-overlay button:disabled{cursor:default;opacity:.5}
@@ -99,7 +115,7 @@
     .anno-toolbar{display:flex;align-items:center;gap:6px;min-width:0;padding:7px 16px;overflow:auto;border-bottom:1px solid var(--line);background:var(--panel2)}
     .anno-body{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,26vw,400px);min-width:0;min-height:0}
     .anno-overlay [hidden]{display:none!important}
-    .anno-choices{position:absolute;z-index:2;display:flex;gap:3px;padding:3px;background:var(--panel);border-radius:10px;box-shadow:0 3px 14px #0003;line-height:1.4}
+    .anno-choices{position:absolute;z-index:2;display:flex;gap:3px;padding:3px;border:1px solid var(--line);background:var(--panel);border-radius:10px;box-shadow:0 8px 24px #00000052,0 2px 6px #0000002e;line-height:1.4}
     .anno-choices button{font-size:13px;font-weight:600}
     .anno-choices button:first-child:before{content:'T';margin-right:6px;color:var(--blue)}
     .anno-choices button:last-child:before{content:'↗';margin-right:6px;color:var(--blue)}
@@ -110,9 +126,17 @@
     .anno-tool{flex:none;height:32px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--text);font:inherit;cursor:pointer}
     .anno-tool:hover:not(:disabled){border-color:var(--blue)}.anno-tool.active{color:#fff;border-color:var(--blue-strong);background:var(--blue-strong)}
     .anno-tool:disabled{opacity:.4;cursor:default}.anno-sep{flex:none;width:1px;height:22px;margin:0 4px;background:var(--line)}
+    .anno-zoom-bar{display:flex;align-items:center;gap:4px;margin-left:auto;flex:none}
+    .anno-zoom-bar .anno-tool{height:28px;padding:0 9px;font-size:12px}
+    .anno-zoom-bar .anno-zoom-step{width:28px;padding:0;font-weight:650}
+    .anno-zoom-readout{min-width:48px;padding:0 4px;color:var(--muted);font-size:12px;text-align:right;user-select:none;cursor:pointer}
+    .anno-zoom-readout:hover{color:var(--text)}
     .anno-stage-wrap{display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;padding:22px;overflow:hidden;background-color:var(--workspace);background-image:radial-gradient(var(--dot) 1px,transparent 1.15px);background-size:22px 22px}
-    .anno-stage{position:relative;display:flex;max-width:100%;max-height:100%;line-height:0;filter:drop-shadow(0 18px 42px #0006)}
-    .anno-image{display:block;max-width:100%;max-height:100%;width:auto;height:auto;border-radius:8px}
+    .anno-stage-wrap[data-pan-ready=true],.anno-stage-wrap[data-pan-ready=true] .anno-svg{cursor:grab}
+    .anno-stage-wrap[data-panning=true],.anno-stage-wrap[data-panning=true] *{cursor:grabbing!important}
+    .anno-stage{position:relative;display:flex;flex:none;max-width:100%;max-height:100%;line-height:0;filter:drop-shadow(0 18px 42px #0006);will-change:transform}
+    .anno-stage[data-sized=true]{max-width:none;max-height:none}
+    .anno-image{display:block;width:100%;height:100%;max-width:100%;max-height:100%;border-radius:8px}
     .anno-svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
     .anno-shapes,.anno-preview{pointer-events:none}.anno-shapes{position:absolute;inset:0;width:100%;height:100%}
     .anno-label{fill:#fff;font:600 16px/1.2 system-ui,sans-serif;paint-order:stroke;stroke:#000;stroke-width:3;stroke-linejoin:round}
@@ -141,7 +165,7 @@
     .anno-thumb-hint{color:var(--muted);font-size:10.5px;line-height:1.4}
     .anno-prompt-panel{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);margin-bottom:16px}
     .anno-prompt{margin:0;font:14px/1.75 system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
-    .anno-meta .anno-prompt{font:12px/1.5 monospace;background:var(--input);border-radius:8px;padding:10px}
+    .anno-meta .anno-prompt{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,"Microsoft YaHei UI",monospace;background:var(--input);border-radius:8px;padding:10px}
     .anno-card{display:flex;flex-direction:column;gap:3px;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--input);font-size:11px;line-height:1.45}
     .anno-card strong{font-size:13px}.anno-card span{display:block;color:var(--muted);overflow-wrap:anywhere}.anno-card .anno-warn{color:var(--amber)}
     .anno-select,.anno-delta input{width:100%;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font:12px/1.5 inherit}
@@ -164,6 +188,29 @@
     #probeNodes{max-height:28vh;overflow:auto}#probeStack{max-height:24vh;overflow:auto}#probePanel [data-reason=target]{color:var(--green)}#probePanel [data-reason=covered]{color:var(--amber)}
     #probeOverlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}.inspecting #stage{cursor:crosshair;touch-action:none}
     .log-panel input{min-width:40px;width:110px}.log-panel select{max-width:110px}.log-panel .panel-head{overflow:auto;white-space:nowrap}
+    #videoPanel{width:min(820px,94vw);max-height:92vh;overflow:auto;padding:18px;border-radius:16px;border:1px solid var(--line);background:var(--panel);color:var(--text);box-shadow:0 16px 64px #0007;font:14px/1.5 inherit}
+    #videoPanel::backdrop{background:#030914ab}#videoPanel header,#videoPanel .video-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:8px 0}#videoPanel header{justify-content:space-between;margin-top:0}
+    #videoPanel button,#videoPanel select,#videoPanel a{padding:7px 12px;background:var(--input);color:var(--text);border:1px solid var(--line);border-radius:8px;font:inherit;text-decoration:none;cursor:pointer}
+    #videoPanel button:hover,#videoPanel a:hover{border-color:var(--blue)}#videoPanel button:disabled{cursor:default;opacity:.5}#videoPanel #videoStart{background:var(--blue-strong);color:white}
+    #videoPanel small{display:block;color:var(--muted);overflow-wrap:anywhere}#videoPanel video{width:100%;max-height:50vh;background:#050d19;border-radius:10px}#videoPanel [hidden],.actions [hidden]{display:none!important}
+    #videoPanel .video-stage.ab-compare{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center}
+    #videoPanel .video-clips{display:flex;flex-wrap:wrap;gap:6px}#videoPanel .video-clips button[aria-current=true],#videoPanel #videoMarks button[aria-current=true]{border-color:var(--blue);background:var(--blue-soft);color:var(--blue);font-weight:600}
+    #videoPanel .video-ab-toggle{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:12.5px;color:var(--muted);cursor:pointer}
+    #videoPanel .video-track{position:relative;height:14px;margin:8px 0 4px;border-radius:999px;background:var(--input);border:1px solid var(--line);cursor:pointer}
+    #videoPanel .video-track-fill{position:absolute;inset:0 auto 0 0;border-radius:999px;background:color-mix(in srgb,var(--blue) 45%,transparent);pointer-events:none}
+    #videoPanel .video-track-pins{position:absolute;inset:0}
+    #videoPanel .video-track .video-pin{position:absolute;top:50%;width:12px;height:12px;padding:0;border-radius:50%;border:2px solid var(--panel);background:#42e4ff;transform:translate(-50%,-50%);box-shadow:0 1px 4px #0008}
+    #videoPanel .video-track .video-pin[aria-current=true]{background:#ffdb38;transform:translate(-50%,-50%) scale(1.2)}
+    #videoPanel .video-track .video-pin.assert-fail{background:var(--red)}
+    #videoPanel .video-assert-btn{color:var(--red);border-color:color-mix(in srgb,var(--red) 50%,var(--line))}
+    #videoPanel #videoMarks,#videoPanel #videoAsserts{max-height:130px;overflow:auto}#videoPanel #videoMarks button,#videoPanel #videoAsserts button{max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:left}
+    #videoPanel #videoError,#videoStop,#videoToggle[data-live]:not([data-paused]){color:var(--red)}
+    #videoToggle .lbl,#videoProgress,#videoMarks button,.video-assert-btn,.anno-state,.anno-delta input,.anno-zoom-readout,.anno-zoom-bar button{font-variant-numeric:tabular-nums}
+    #videoToggle[data-live][data-paused]{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 55%,var(--line))}
+    #videoToggle[data-live] .lbl,#videoToggle[data-progress] .lbl{position:static;width:auto;height:auto;overflow:visible;clip-path:none}
+    .video-notice{color:var(--amber);font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .app.video-review-mode{grid-template-rows:auto minmax(0,1fr)}
+    #videoPosition{font-variant-numeric:tabular-nums;color:var(--muted);margin-right:auto}#videoPanel #videoMark{background:var(--blue-strong);color:white}
 </style>
 </head>
 <body data-qxqy-font-ui>
@@ -186,6 +233,8 @@
     <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3.5h6M10 3.5v5L5.6 17a2 2 0 0 0 1.8 3h9.2a2 2 0 0 0 1.8-3L14 8.5v-5"/><path d="M7.8 14h8.4"/></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.2c.9 4.2 1.8 5.1 6 6-4.2.9-5.1 1.8-6 6-.9-4.2-1.8-5.1-6-6 4.2-.9 5.1-1.8 6-6Z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-annotate" viewBox="0 0 24 24"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><path d="m8 15 3-3 2 2 3-3 2 2"/><circle cx="9" cy="9" r="1"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2.2"/><path d="m16 10.5 5-3v9l-5-3z"/></symbol>
+    <symbol id="i-record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5" fill="currentColor" stroke="none"/></symbol>
   </svg>
   <div class="app">
     <header class="bar">
@@ -198,13 +247,31 @@
       <main class="workspace play-view" id="workspace"><div class="stage-shell veiled" id="shell"><div class="stage-label" id="stageLabel"></div><div class="stage" id="stage"><canvas id="cv" class="stage-canvas"></canvas></div></div><div class="loading" id="loading"><span class="spin"></span><span data-i18n="正在准备试玩…">正在准备试玩…</span></div><div class="fatal hidden" id="fatal"></div></main>
       <section class="debug-view hidden" id="logView">
         <aside class="panel tree-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-tree"/></svg><span data-i18n="运行时场景树">运行时场景树 </span><small id="nodeCount" data-i18n="0 节点">0 节点</small></div><div class="tree" id="sceneTree"></div><div class="panel-head"><svg aria-hidden="true"><use href="#i-db"/></svg><span data-i18n="服务端变量">服务端变量 </span><small id="varCount" data-i18n="0 项">0 项</small></div><div class="vars" id="serverVars"></div></aside>
-        <div class="log-stack"><main class="panel log-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-terminal"/></svg><span data-i18n="客户端脚本日志">客户端脚本日志 </span><small data-i18n="最近 100 条">最近 100 条</small></div><div class="log" id="log"></div></main><aside class="panel log-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-server"/></svg><span data-i18n="服务端日志">服务端日志 </span><small data-i18n="变量 / 信号">变量 / 信号</small></div><div class="log" id="serverLog"></div></aside><section class="panel case-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-flask"/></svg><span data-i18n="自动测用例">自动测用例 </span><small id="caseHint" data-i18n="先试玩，再保存回放">先试玩，再保存回放</small></div><div class="case-body"><textarea id="caseAsserts" spellcheck="false" placeholder='断言 JSON 数组，例如 [{"kind":"log","contains":"clicked"}]' data-i18n-placeholder="断言 JSON 数组，例如 [{&quot;kind&quot;:&quot;log&quot;,&quot;contains&quot;:&quot;clicked&quot;}]"></textarea><button id="saveCase" data-i18n="保存用例">保存用例</button><button id="runCase" data-i18n="回放用例">回放用例</button></div></section></div>
+        <div class="log-stack"><main class="panel log-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-terminal"/></svg><span data-i18n="客户端脚本日志">客户端脚本日志 </span><small data-i18n="最近 100 条">最近 100 条</small></div><div class="log" id="log" data-empty="暂无客户端脚本日志。Lua print / printerr 会显示在这里。" data-i18n-empty="暂无客户端脚本日志。Lua print / printerr 会显示在这里。"></div></main><aside class="panel log-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-server"/></svg><span data-i18n="服务端日志">服务端日志 </span><small data-i18n="变量 / 信号">变量 / 信号</small></div><div class="log" id="serverLog" data-empty="暂无服务端日志。变量缺失、越界和信号投递记录在这里，不会混入脚本输出。" data-i18n-empty="暂无服务端日志。变量缺失、越界和信号投递记录在这里，不会混入脚本输出。"></div></aside><section class="panel case-panel"><div class="panel-head"><svg aria-hidden="true"><use href="#i-flask"/></svg><span data-i18n="自动测用例">自动测用例 </span><small id="caseHint" data-i18n="先试玩，再保存回放">先试玩，再保存回放</small></div><div class="case-body"><textarea id="caseAsserts" spellcheck="false" placeholder='断言 JSON 数组，例如 [{"kind":"log","contains":"clicked"}]' data-i18n-placeholder="断言 JSON 数组，例如 [{&quot;kind&quot;:&quot;log&quot;,&quot;contains&quot;:&quot;clicked&quot;}]"></textarea><button id="saveCase" data-i18n="保存用例">保存用例</button><button id="runCase" data-i18n="回放用例">回放用例</button></div></section></div>
       </section>
     </div>
     <footer class="status"><div class="status-left"><span class="live" id="state" data-i18n="● 正在启动">● 正在启动</span><span id="saveWarning" class="error hidden" role="alert"></span><span id="viewMode" data-i18n="页面：试玩">页面：试玩</span></div><button id="annotate" title="截图批注：暂停并标注当前画面，生成给 AI 的提示词" data-i18n-title="截图批注：暂停并标注当前画面，生成给 AI 的提示词"><svg class="ico" aria-hidden="true"><use href="#i-annotate"/></svg><span data-i18n="截图批注">截图批注</span></button><div class="status-right"><select id="fpsSel" class="playersel" aria-label="试玩帧率" data-i18n-aria-label="试玩帧率" title="切换目标帧率，游戏速度保持不变" data-i18n-title="切换目标帧率，游戏速度保持不变"><option value="30">30 FPS</option><option value="60">60 FPS</option></select><select id="keyHintSel" class="devsel" aria-label="按键图标预览" data-i18n-aria-label="按键图标预览" title="切换按键图标并重新试玩" data-i18n-title="切换按键图标并重新试玩"><option value="auto" data-i18n="按键：跟随画布">按键：跟随画布</option><option value="keyboard" data-i18n="按键：键鼠">按键：键鼠</option><option value="controller" data-i18n="按键：手柄">按键：手柄</option></select><span class="metric" id="frame">Frame 0</span><span class="metric" id="time">0.00s</span></div></footer>
   </div>
+  <dialog id="videoPanel" aria-labelledby="videoHeading">
+    <header><strong id="videoHeading" data-i18n="试玩录制">试玩录制</strong><button id="videoClose" type="button" data-i18n="关闭">关闭</button></header>
+    <div class="video-row"><select id="videoFps" aria-label="FPS"><option value="30">30 FPS</option><option value="60">60 FPS</option></select>
+      <label><input id="videoSound" type="checkbox" checked> <span data-i18n="游戏声音">游戏声音</span></label>
+      <label><input id="videoClicks" type="checkbox"> <span data-i18n="显示点击位置">显示点击位置</span></label>
+      <button id="videoStart" type="button" data-i18n="开始录制">开始录制</button><button id="videoExport" type="button" data-i18n="导出回放视频">导出回放视频</button>
+      <button id="videoCancel" type="button" hidden data-i18n="取消导出">取消导出</button></div>
+    <small data-i18n="只录游戏画面。回放使用已保存用例或本局历史。新录制会替换当前视频和批注，请先下载。">只录游戏画面。回放使用已保存用例或本局历史。新录制会替换当前视频和批注，请先下载。</small>
+    <small id="videoProgress" role="status"></small><small id="videoError" role="alert"></small>
+    <div class="video-row" id="videoHistoryRow" hidden><div id="videoHistoryClips" class="video-clips"></div><label id="videoCompareLabel" class="video-ab-toggle"><input id="videoCompareToggle" type="checkbox"> <span data-i18n="A/B 对照上一段">A/B 对照上一段</span></label></div>
+    <section id="videoResult" hidden>
+      <div class="video-stage" id="videoStage"><video id="videoPreview" playsinline controls></video><video id="videoCompare" hidden muted playsinline></video></div>
+      <div id="videoTrackBar" class="video-track" hidden><div id="videoTrackFill" class="video-track-fill"></div><div id="videoTrackPins" class="video-track-pins"></div></div>
+      <div class="video-row"><button id="videoPrev" type="button" hidden data-i18n="上一帧">上一帧</button><button id="videoNext" type="button" hidden data-i18n="下一帧">下一帧</button><span id="videoPosition"></span><button id="videoMark" type="button" data-i18n="批注当前帧">批注当前帧</button></div>
+      <div class="video-row"><a id="videoDownload" data-i18n="下载视频">下载视频</a><button id="videoNotes" type="button" data-i18n="下载批注">下载批注</button><button id="videoCopy" type="button" data-i18n="复制回复">复制回复</button></div>
+      <div class="video-row" id="videoMarks"></div><div class="video-row" id="videoAsserts" hidden></div><small id="videoInfo"></small>
+    </section>
+  </dialog>
   <script type="module">
-    import { MAX_PLAYERS, PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand, openPlayAnnotation, watchTheme, themeSelect } from '/qxqy-simulator/play-renderer.js'
+    import { MAX_PLAYERS, PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand, openPlayAnnotation, watchTheme, themeSelect, mountVideoControls } from '/qxqy-simulator/play-renderer.js'
 
     (() => {
       'use strict'
@@ -212,20 +279,46 @@
       const GLYPH = /^[\s■□▶▷Ⅱ↻◐●⚠•]+/u
       const plain = (value) => value.replace(GLYPH, '')
       const polish = () => {
-        for (const el of document.querySelectorAll('.bar .lbl')) el.textContent = plain(el.textContent)
+        for (const el of document.querySelectorAll('.bar .lbl')) {
+          if (el.closest('[data-live],[data-progress]')) continue
+          el.textContent = plain(el.textContent)
+        }
+        for (const el of document.querySelectorAll('[data-i18n-empty]')) {
+          el.dataset.empty = t(el.dataset.i18nEmpty)
+        }
         const state = document.getElementById('state')
         if (state) state.textContent = plain(state.textContent)
       }
       // The parent reads qxqyEmbeddedPlay synchronously on iframe load. Do not
       // delay that controller's registration behind an OS-language request.
       void loadSystemLanguage('/qxqy-simulator/api/locale')
+      const fontReady = loadBrowserFont()
+      void fontReady.catch(() => {})
+      let onLocaleChange = null
       localizePage()
       polish()
+      subscribeLocale(() => { localizePage(); polish(); onLocaleChange?.() })
       document.getElementById('theme').replaceWith(themeSelect())
       watchTheme((theme, mode) => {
         document.body.dataset.theme = theme
         for (const select of document.querySelectorAll('.theme-select')) select.value = mode
       })
+      if (new URLSearchParams(location.search).has('video')) {
+        const [videoId, session] = location.hash.slice(1).split('/')
+        const api = async (_action, args) => {
+          const response = await fetch('/qxqy-simulator/api/video', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(session ? { sessionId: decodeURIComponent(session), ...args } : args),
+          })
+          const result = await response.json()
+          if (!result.ok) throw new Error(result.error)
+          return result.value
+        }
+        const videoUrl = (id, dl) => `/qxqy-simulator/api/video/${encodeURIComponent(id)}.webm?${new URLSearchParams({ ...(session ? { sessionId: decodeURIComponent(session) } : {}), ...(dl ? { download: '1' } : {}) })}`
+        const review = mountVideoControls({ api, videoId, videoUrl })
+        addEventListener('pagehide', () => review.dispose())
+        return
+      }
       if (new URLSearchParams(location.search).has('review')) {
         const [reviewId, session] = location.hash.slice(1).split('/')
         const requestReview = async (action, body = {}) => {
@@ -242,11 +335,11 @@
         requestReview('open').then(frame => {
           let revision = frame.revision
           openPlayAnnotation({ ...frame, reviewId,
-            async onSubmit(annotations) {
-              revision = (await requestReview('submit', { revision, annotations })).revision
+            async onSubmit(annotations, annotatedImage) {
+              revision = (await requestReview('submit', { revision, annotations, ...(annotatedImage ? { annotatedImage } : {}) })).revision
             },
             onClose() {
-              if (window.parent !== window) window.parent.postMessage({ closedReview: reviewId }, location.origin)
+              if (window.parent !== window) window.parent.postMessage({ closedReview: reviewId }, location.origin === 'null' ? '*' : location.origin)
               else {
                 app.textContent = t('已关闭')
                 if (history.length > 1) history.back()
@@ -254,10 +347,9 @@
               }
             },
           })
-        }).catch(error => { app.textContent = error.message })
+        }).catch(error => { app.textContent = t(error.message) })
         return
       }
-      subscribeLocale(() => { localizePage(); polish(); if (play.snapshot) applyStatus(play.snapshot) })
       const API = '/qxqy-simulator/api/play'
       const sessionId = decodeURIComponent(location.hash.slice(1))
       const embedded = window.parent !== window && new URLSearchParams(location.search).get('embedded') === '1'
@@ -273,7 +365,7 @@
       }
       const stage = $('stage')
       const cv = $('cv')
-      const renderer = new PixiPlayRenderer(cv, { fontReady: loadBrowserFont() })
+      const renderer = new PixiPlayRenderer(cv, { fontReady })
       const shell = $('shell')
       const workspace = $('workspace')
       const logView = $('logView')
@@ -288,13 +380,20 @@
         if (showLog) { closeInspector(); void play.releaseInputs() }
         workspace.classList.toggle('hidden', showLog)
         logView.classList.toggle('hidden', !showLog)
-        if (showLog) for (const id of ['log', 'serverLog']) $(id).scrollTop = $(id).scrollHeight
-        $('viewMode').textContent = showLog ? t('页面：日志') : t('页面：试玩')
+        if (showLog) {
+          renderVars(latestServerVars ?? play.snapshot?.serverVars)
+          for (const id of ['log', 'serverLog']) $(id).scrollTop = $(id).scrollHeight
+        }
+        const modeKey = showLog ? '页面：日志' : '页面：试玩'
+        $('viewMode').dataset.i18n = modeKey
+        $('viewMode').textContent = t(modeKey)
         for (const button of document.querySelectorAll('[data-view]')) button.classList.toggle('active', button.dataset.view === view)
         if (!showLog) requestAnimationFrame(() => fitStage(true))
       }
 
       function api(action, args = {}) {
+        if (['frame', 'view', 'get'].includes(action) && args.view) args = video.frameArgs(args)
+        if (['device','start','runCase'].includes(action) && video.active) return Promise.reject(new Error(t('请先结束录制')))
         if ((action === 'get' || action === 'frame') && !logView.classList.contains('hidden')) {
           args = { ...args, logLimit: Math.max(...Array.from(logFilters.values(), f => Number(f.limit.value))) }
         }
@@ -320,18 +419,27 @@
         return envelope.value
       }
 
+      let lastVarsSig = ''
+      let latestServerVars = null
       function renderVars(rows) {
-        const host = $('serverVars')
-        host.replaceChildren()
+        latestServerVars = rows
+        if (logView.classList.contains('hidden')) return
         const list = Array.isArray(rows) ? rows : []
-        $('varCount').textContent = list.length + t(' 项')
+        const sig = getLocale() + '\n' + JSON.stringify(list)
+        if (sig === lastVarsSig) return
+        lastVarsSig = sig
+        const varCount = $('varCount')
+        varCount.removeAttribute('data-i18n')
+        varCount.textContent = list.length + t(' 项')
+        const host = $('serverVars')
         if (!list.length) {
           const empty = document.createElement('div')
           empty.className = 'var-empty'
           empty.textContent = t('暂无自定义变量。脚本 Get/Set 或 serverSet 之后会出现在这里。')
-          host.appendChild(empty)
+          host.replaceChildren(empty)
           return
         }
+        const frag = document.createDocumentFragment()
         for (const row of list) {
           const el = document.createElement('div')
           el.className = 'var-row'
@@ -346,18 +454,33 @@
           const valueCell = document.createElement('span')
           valueCell.textContent = value
           el.append(entityCell, nameCell, typeCell, valueCell)
-          host.appendChild(el)
+          frag.appendChild(el)
         }
+        host.replaceChildren(frag)
       }
 
+      let treeEmptyEl = null
+      let treeEmptyLocale = ''
+      let lastNodeCountText = ''
       function renderTree(snapshot) {
-        const host = $('sceneTree')
-        host.replaceChildren()
-        const empty = document.createElement('div')
-        empty.className = 'var-empty'
-        empty.textContent = t('完整运行树请用 Agent 的 inspect 快照。舞台按左树上方盖住下方绘制。')
-        host.appendChild(empty)
-        $('nodeCount').textContent = (snapshot?.scene?.count || snapshot?.paint?.length || 0) + t(' 个可见图元')
+        const locale = getLocale()
+        if (!treeEmptyEl) {
+          treeEmptyEl = document.createElement('div')
+          treeEmptyEl.className = 'var-empty'
+          $('sceneTree').replaceChildren(treeEmptyEl)
+        }
+        if (treeEmptyLocale !== locale) {
+          treeEmptyLocale = locale
+          treeEmptyEl.textContent = t('完整运行树请用 Agent 的 inspect 快照。舞台按左树上方盖住下方绘制。')
+        }
+        const count = snapshot?.scene?.count || snapshot?.paint?.length || 0
+        const countText = count + t(' 个可见图元')
+        if (countText !== lastNodeCountText) {
+          lastNodeCountText = countText
+          const nodeCount = $('nodeCount')
+          nodeCount.removeAttribute('data-i18n')
+          nodeCount.textContent = countText
+        }
       }
 
       function fitStage(force = false) {
@@ -381,17 +504,24 @@
         $('loading').classList.add('hidden')
       }
 
+      function setStateDisplay(key, className) {
+        $('state').dataset.i18n = key
+        $('state').textContent = plain(t(key))
+        $('state').className = className
+      }
+
       function applyStatus(next) {
         if (next.fps) $('fpsSel').value = String(next.fps)
         $('frame').textContent = 'Frame ' + (next.frame || 0)
         $('time').textContent = Number(next.time || 0).toFixed(2) + 's'
         $('pause').dataset.paused = String(!!next.paused)
-        $('pauseLabel').textContent = plain(next.paused ? t('继续') : t('暂停'))
+        const pauseKey = next.paused ? '继续' : '暂停'
+        $('pauseLabel').dataset.i18n = pauseKey
+        $('pauseLabel').textContent = plain(t(pauseKey))
         $('pause').disabled = false
         $('step').disabled = !next.paused
         if (!play.snapshot?.mountError) {
-          $('state').textContent = plain(next.paused ? t('Ⅱ 已暂停') : t('● 试玩运行中'))
-          $('state').className = next.paused ? 'paused' : 'live'
+          setStateDisplay(next.paused ? 'Ⅱ 已暂停' : '● 试玩运行中', next.paused ? 'paused' : 'live')
         }
       }
 
@@ -459,6 +589,7 @@
       }
 
       async function renderChrome(next) {
+        video.presented(next)
         $('fatal').classList.add('hidden')
         fitStage()
         syncDeviceSelect(next)
@@ -470,8 +601,11 @@
         applyStatus(next)
         $('stop').disabled = false
         $('restart').classList.add('hidden')
-        $('state').textContent = plain(next.mountError ? t('⚠ 脚本挂载失败') : next.paused ? t('Ⅱ 已暂停') : t('● 试玩运行中'))
-        $('state').className = next.mountError ? 'error' : next.paused ? 'paused' : 'live'
+        setStateDisplay(
+          next.mountError ? '⚠ 脚本挂载失败' : next.paused ? 'Ⅱ 已暂停' : '● 试玩运行中',
+          next.mountError ? 'error' : next.paused ? 'paused' : 'live',
+        )
+        video.syncState()
         renderTree(next)
         renderVars(next.serverVars)
         renderLogs(next)
@@ -485,21 +619,20 @@
         $('loading').classList.add('hidden')
         $('fatal').classList.remove('hidden')
         $('fatal').textContent = t(error?.message || String(error))
-        $('state').className = 'error'
-        $('state').textContent = plain(t('⚠ 试玩错误'))
+        setStateDisplay('⚠ 试玩错误', 'error')
       }
 
       // Another page or the AI took over the same play session: leave it running.
       function showPreempted() {
         if (closing) return
-        annotationSession?.close()
+        void video.finish()
         stopped = true
-        $('state').textContent = t('AI或其他进程开启了试玩，本试玩自动退出')
-        $('state').className = 'error'
+        setStateDisplay('AI或其他进程开启了试玩，本试玩自动退出', 'error')
         $('pause').disabled = true
         $('step').disabled = true
         $('stop').disabled = true
         $('restart').classList.remove('hidden')
+        video.syncState()
       }
 
       const play = createPlaySession({
@@ -516,32 +649,68 @@
           $('audio').title = status.error ? t(status.error) : (status.muted || status.unlocked ? t('切换静音') : t('点击或在画布内操作以解锁音效'))
         },
         isActive: () => !closing,
-        isInputActive: () => !workspace.classList.contains('hidden') && !annotationOpen && !inspecting,
+        isInputActive: () => !workspace.classList.contains('hidden') && !annotationOpen && !inspecting && !video.busy,
       })
+      let lastCase = null
+      const videoUrl = (id, dl) => `/qxqy-simulator/api/video/${encodeURIComponent(id)}.webm?${new URLSearchParams({ ...(sessionId ? { sessionId } : {}), ...(dl ? { download: '1' } : {}) })}`
+      const video = mountVideoControls({ play, renderer, api, getCase: () => lastCase, videoUrl })
+      onLocaleChange = () => {
+        if (play.snapshot) {
+          syncDeviceSelect(play.snapshot)
+          syncPlayerSelects(play.snapshot)
+          const viewLabel = play.snapshot.playerCount > 1 ? (t(' / 玩家') + (play.snapshot.viewPlayerIndex || 1)) : ''
+          $('stageLabel').textContent = play.snapshot.canvasWidth + '×' + play.snapshot.canvasHeight + viewLabel + t(' / 点击输入')
+          if (play.running) applyStatus(play.snapshot)
+        }
+        renderTree(play.snapshot)
+        renderVars(latestServerVars ?? play.snapshot?.serverVars)
+      }
       play.bindInput(stage, { keysOn: window })
+      function bindDebouncedSearch(input, run) {
+        let timer = null
+        input.oninput = () => {
+          clearTimeout(timer)
+          if (!input.value) { run(); return }
+          timer = setTimeout(run, 100)
+        }
+      }
       const logFilters = new Map()
       for (const id of ['log', 'serverLog']) {
         const head = $(id).previousElementSibling
         const limit = document.createElement('select'), query = document.createElement('input')
         limit.setAttribute('aria-label', t('日志条数'))
+        limit.setAttribute('data-i18n-aria-label', '日志条数')
         for (const n of [25, 50, 100, 250, 500, 1000]) limit.add(new Option(String(n), String(n)))
         limit.value = '100'
         query.type = 'search'
         query.placeholder = t('筛选日志')
+        query.setAttribute('data-i18n-placeholder', '筛选日志')
         head.querySelector('small').replaceWith(query, limit)
-        logFilters.set(id, { query, limit })
-        query.oninput = () => renderLogs(play.snapshot)
+        const state = { query, limit, lastSig: '' }
+        logFilters.set(id, state)
+        bindDebouncedSearch(query, () => renderLogs(play.snapshot))
         limit.onchange = () => renderLogs(play.snapshot)
+      }
+      function logRowKey(row) {
+        return row ? `${row.time ?? ''}:${row.level ?? ''}:${row.text ?? ''}` : ''
       }
       function renderLogs(next) {
         if (!next) return
-        for (const [id, { query, limit }] of logFilters) {
+        const logHidden = logView.classList.contains('hidden')
+        for (const [id, state] of logFilters) {
+          const { query, limit } = state
           const el = $(id), rows = id === 'log' ? next.logs : next.serverLogs || next.server?.logs
+          const list = Array.isArray(rows) ? rows : []
           const needle = query.value.toLowerCase()
-          const text = (rows || []).filter(row => !needle || (row.level + ' ' + row.text).toLowerCase().includes(needle)).slice(-Number(limit.value))
+          const first = list[0], mid = list[list.length >> 1], last = list[list.length - 1]
+          const sig = `${list.length}|${limit.value}|${needle}|${logRowKey(first)}|${logRowKey(mid)}|${logRowKey(last)}`
+          if (sig === state.lastSig) continue
+          state.lastSig = sig
+          const text = list.filter(row => !needle || (row.level + ' ' + row.text).toLowerCase().includes(needle)).slice(-Number(limit.value))
             .map(row => Number(row.time || 0).toFixed(2).padStart(7, ' ') + '  [' + row.level + ']  ' + row.text).join('\n')
           if (text === el.textContent) continue
-          const follow = el.scrollHeight - el.scrollTop - el.clientHeight < 8
+          if (logHidden) { el.textContent = text; continue }
+          const follow = el.scrollHeight - el.scrollTop - el.clientHeight <= 24
           el.textContent = text
           if (follow) el.scrollTop = el.scrollHeight
         }
@@ -549,55 +718,138 @@
 
       const inspectToggle = document.createElement('button')
       inspectToggle.id = 'inspectToggle'
+      inspectToggle.dataset.i18n = '检查控件'
       inspectToggle.textContent = t('检查控件')
       inspectToggle.setAttribute('aria-pressed', 'false')
       $('viewMode').after(inspectToggle)
+      const BACKDROP_KEY = 'qxqy-stage-backdrop'
+      const BACKDROPS = [
+        ['starry', '底纹：星海深蓝'],
+        ['checker', '底纹：透明棋盘格'],
+        ['gray', '底纹：中性灰'],
+        ['dark', '底纹：纯黑'],
+        ['light', '底纹：纯白'],
+      ]
+      const canUseStorage = () => typeof window !== 'undefined' && !globalThis.process?.versions?.node
+      const readBackdrop = () => {
+        if (!canUseStorage()) return 'starry'
+        try {
+          const saved = window.localStorage.getItem(BACKDROP_KEY)
+          return BACKDROPS.some(([id]) => id === saved) ? saved : 'starry'
+        } catch { return 'starry' }
+      }
+      const writeBackdrop = value => {
+        if (!canUseStorage()) return
+        try { window.localStorage.setItem(BACKDROP_KEY, value) } catch {}
+      }
+      const backdropPills = document.createElement('div')
+      backdropPills.className = 'backdrop-pills'
+      backdropPills.setAttribute('role', 'radiogroup')
+      backdropPills.dataset.i18nAriaLabel = '舞台底纹'
+      backdropPills.setAttribute('aria-label', t('舞台底纹'))
+      for (const [id, labelKey] of BACKDROPS) {
+        const pill = document.createElement('button')
+        pill.type = 'button'
+        pill.setAttribute('role', 'radio')
+        pill.dataset.backdrop = id
+        pill.dataset.i18nTitle = labelKey
+        pill.dataset.i18nAriaLabel = labelKey
+        pill.title = t(labelKey)
+        pill.setAttribute('aria-label', t(labelKey))
+        pill.onclick = () => setBackdrop(id, true)
+        backdropPills.append(pill)
+      }
+      function setBackdrop(next, persist = false) {
+        const id = BACKDROPS.some(([key]) => key === next) ? next : 'starry'
+        stage.dataset.backdrop = id
+        for (const btn of backdropPills.querySelectorAll('button[data-backdrop]')) {
+          btn.setAttribute('aria-checked', String(btn.dataset.backdrop === id))
+        }
+        if (persist) writeBackdrop(id)
+      }
+      inspectToggle.after(backdropPills)
+      setBackdrop(readBackdrop())
+      window.addEventListener('storage', event => {
+        if (!event.key || event.key === BACKDROP_KEY) setBackdrop(readBackdrop())
+      })
       const panel = document.createElement('aside')
       panel.id = 'probePanel'
       panel.hidden = true
       panel.innerHTML = '<strong id="probeTitle"></strong><div id="probeStack"></div><button id="addHit" hidden></button><input id="probeSearch" type="search"><div id="probeNodes"></div><pre id="probeDetails"></pre>'
       workspace.append(panel)
       $('probeSearch').placeholder = t('搜索控件名称、类型或 ID')
+      $('probeSearch').setAttribute('data-i18n-placeholder', '搜索控件名称、类型或 ID')
       const overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
       overlay.id = 'probeOverlay'
       shell.append(overlay)
       const nodes = new Map()
+      let probeStack = []
+      function makeProbePolygon(points, attrs) {
+        const poly = document.createElementNS(overlay.namespaceURI, 'polygon')
+        poly.setAttribute('points', points)
+        for (const [key, value] of Object.entries(attrs)) poly.setAttribute(key, value)
+        return poly
+      }
+      function outlinePoints(raw) {
+        return (raw || []).map(p => `${p.x},${inspectedFrame.canvasHeight - p.y}`).join(' ')
+      }
       function showNode(id, outline) {
         const item = nodes.get(id)
         if (!item) return
         const { children, ...fields } = item.node
         $('probeDetails').textContent = item.path + '\n' + Object.entries(fields).filter(([key, value]) => value != null && key !== 'outline')
           .map(([key, value]) => key + '  ' + (typeof value === 'object' ? JSON.stringify(value) : value)).join('\n')
-        const polygon = document.createElementNS(overlay.namespaceURI, 'polygon')
-        polygon.setAttribute('points', (outline || fields.outline || []).map(p => `${p.x},${inspectedFrame.canvasHeight - p.y}`).join(' '))
-        polygon.setAttribute('style', 'fill:#48baff22;stroke:#49caff;stroke-width:2;vector-effect:non-scaling-stroke')
-        overlay.replaceChildren(polygon)
+        const layers = []
+        for (const row of probeStack) {
+          if (row.id === id) continue
+          const pts = outlinePoints(row.outline || nodes.get(row.id)?.node.outline)
+          if (!pts) continue
+          const accent = row.reason === 'covered' ? '#ffd166d9' : '#ffffffbf'
+          layers.push(
+            makeProbePolygon(pts, { fill: 'none', stroke: '#091326b8', 'stroke-width': '3.2', 'stroke-dasharray': '5 4', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' }),
+            makeProbePolygon(pts, { fill: 'none', stroke: accent, 'stroke-width': '1.4', 'stroke-dasharray': '5 4', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' }),
+          )
+        }
+        const primaryPts = outlinePoints(outline || fields.outline)
+        if (primaryPts) {
+          layers.push(
+            makeProbePolygon(primaryPts, { fill: 'none', stroke: '#091326d9', 'stroke-width': '4.5', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' }),
+            makeProbePolygon(primaryPts, { fill: '#49caff18', stroke: '#49caff', 'stroke-width': '2', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' }),
+          )
+        }
+        overlay.replaceChildren(...layers)
         panel.querySelectorAll('[data-node]').forEach(el => el.setAttribute('aria-current', String(el.dataset.node === String(id))))
       }
-      function nodeButton(host, row, label) {
+      function nodeButton(host, row, label, keepStack = false) {
         const button = document.createElement('button')
         button.textContent = label
         button.dataset.node = row.id
         if (row.reason) button.dataset.reason = row.reason
-        button.onclick = () => showNode(row.id, row.outline)
+        button.onclick = () => {
+          if (!keepStack) probeStack = []
+          showNode(row.id, row.outline)
+        }
         host.append(button)
+        return button
       }
       function listNodes() {
         const host = $('probeNodes'), query = $('probeSearch').value.trim().toLowerCase()
-        host.replaceChildren()
+        const frag = document.createDocumentFragment()
         for (const { node, depth } of nodes.values()) {
           const label = `${node.name} · ${node.kind} #${node.id}`
           if (query && !label.toLowerCase().includes(query)) continue
-          nodeButton(host, node, label)
-          host.lastChild.style.paddingLeft = (8 + Math.min(depth, 8) * 12) + 'px'
+          const button = nodeButton(frag, node, label)
+          button.style.paddingLeft = (8 + Math.min(depth, 8) * 12) + 'px'
         }
+        host.replaceChildren(frag)
       }
-      $('probeSearch').oninput = listNodes
+      bindDebouncedSearch($('probeSearch'), listNodes)
       function closeInspector(resume = true) {
         if (!inspecting) return
         inspecting = false
         probeVersion++
         inspectedFrame = null
+        probeStack = []
         panel.hidden = true
         nodes.clear()
         overlay.replaceChildren()
@@ -662,8 +914,9 @@
           const { stack, target } = state.probe
           const reasons = { target: t('命中'), covered: t('被遮挡'), pass: t('穿透'), parent: t('父级不转发'), hidden: t('隐藏'), clipped: t('被裁剪') }
           $('probeTitle').textContent = `(${x.toFixed(1)}, ${y.toFixed(1)}) → ${target?.targetName ?? t('无命中')}`
+          probeStack = Array.isArray(stack) ? stack : []
           $('probeStack').replaceChildren()
-          for (const row of stack) nodeButton($('probeStack'), row, `${reasons[row.reason]} · ${row.name} #${row.id}`)
+          for (const row of stack) nodeButton($('probeStack'), row, `${reasons[row.reason]} · ${row.name} #${row.id}`, true)
           const selected = target || stack[0]
           overlay.replaceChildren()
           $('probeDetails').textContent = ''
@@ -736,13 +989,14 @@
       $('annotate').addEventListener('click', () => void openAnnotation())
       $('stop').addEventListener('click', async () => {
         if (!play.running) return
+        await video.finish()
         try { await play.stop() } catch (error) { showError(error); return }
-        $('state').textContent = plain(t('■ 试玩已结束，可重新开始或返回编辑'))
-        $('state').className = ''
+        setStateDisplay('■ 试玩已结束，可重新开始或返回编辑', '')
         $('pause').disabled = true
         $('step').disabled = true
         $('stop').disabled = true
         $('restart').classList.remove('hidden')
+        video.syncState()
       })
       $('restart').addEventListener('click', async () => {
         try {
@@ -839,6 +1093,8 @@
         location.replace('/editor')
       }
       addEventListener('keydown', event => {
+        if (video.busy) return
+        if (embedded && event.key === 'Escape' && video.active) { event.preventDefault(); void video.finish(); return }
         if (event.key === 'Escape' && annotationOpen) {
           event.preventDefault()
           annotationSession?.close()
@@ -847,6 +1103,7 @@
         if (embedded && event.key === 'Escape') { event.preventDefault(); requestEmbeddedClose() }
       })
       $('close').addEventListener('click', async () => {
+        if (video.active) { await video.finish(); return }
         if (embedded) {
           requestEmbeddedClose()
           return
@@ -863,8 +1120,7 @@
           showError(error)
         }
       })
-      let lastCase = null
-      $('caseAsserts').oninput = () => { lastCase = null }
+      $('caseAsserts').oninput = () => { lastCase = null; video.syncState() }
       function parseAsserts() {
         const text = $('caseAsserts').value.trim()
         if (!text) return []
@@ -877,6 +1133,7 @@
           const saved = await api('saveCase', { name: 'play-case', asserts: parseAsserts(), driverId: play.driverId })
           if (saved?.preempted) return showPreempted()
           lastCase = saved
+          video.syncState()
           $('caseHint').textContent = t('已保存 ') + (lastCase.events || []).length + t(' 步 / ') + (lastCase.asserts || []).length + t(' 条断言')
         } catch (error) { showError(error) }
       })
@@ -899,6 +1156,7 @@
       const stageResize = new ResizeObserver(() => { if (workspace.clientWidth) fitStage(true) })
       stageResize.observe(workspace)
       addEventListener('pagehide', () => {
+        video.dispose()
         stageResize.disconnect()
         closing = true
         play.destroy()

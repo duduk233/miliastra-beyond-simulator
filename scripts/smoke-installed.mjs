@@ -55,6 +55,13 @@ end
   assert.deepEqual(started.server.inbound[0].values, [{ $int64: '9223372036854775807' }])
   const playImage = await controller.requestScreenshot()
   assert.equal(playImage.data.subarray(1, 4).toString(), 'PNG')
+  let video = await controller.play('video', { op: 'export', case: { events: [] }, duration: .1 })
+  for (let i = 0; i < 200 && video.status === 'encoding'; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+    video = await controller.play('video', { op: 'status', videoId: video.videoId })
+  }
+  assert.equal(video.status, 'ready', video.error)
+  assert.equal(video.frames, 3)
   const gia = controller.exportData('gia')
   assert.ok(controller.importData('gia', gia.data, gia.filename).snapshot)
   const effect = controller.patch({ op: 'add', parentId: controller.get().tree.find(row => row.kind === 'container').id, kind: 'animation', name: 'Installed effect' })

@@ -67,6 +67,7 @@ npm install -g beyond-simulator-mcp
 - `qxqy_studio_play`
 - `qxqy_studio_ui_screenshot` / `qxqy_studio_play_screenshot`
 - `qxqy_studio_play_annotate`：[AI 双向批注](../studio/docs/play-annotation.md#ai-双向批注)。`inspect:true` 截图后用 `captureId` 展示批注，把 Web 链接发给用户，按 `reviewId` 读取用户保存的批注。
+- `qxqy_studio_play` 的 `video` 动作：[录制、用例导出和时间点批注](../studio/docs/play-video.md#ai-操作)。`save` 可离线写 WebM；`show` 需要同工作区 Web，返回可发给用户的链接。
 - `qxqy_studio_load`
 - `qxqy_preview_status` / `qxqy_preview_open`
 

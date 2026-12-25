@@ -20,6 +20,7 @@ import { controlTransformStyle } from './control-transform.js'
 import { createTextPreview } from './text-preview.js'
 import { textAnchor } from '../studio/play/text-alignment.js'
 import { BUTTON_RADIUS, outlineWidth } from '../studio/ui/visual-rules.js'
+import { invertMatrix } from '../studio/ui/layout.js'
 import { createKeyHintPreview } from './key-hint-preview.js'
 import { createMaskedControls } from './mask-preview.js'
 import { GUID_MIN, GUID_MAX, isValidGuid } from '../studio/gia/guid.js'
@@ -34,10 +35,56 @@ import { createServerExportDialog } from './server-export.js'
 import { createQuickStart, QUICK_START_CSS, QUICK_START_ID } from './quick-start.js'
 import { t, createUseLocale } from '../studio/i18n.js'
 import { watchTheme } from '../studio/theme.js'
+import { browserAudioMutedByDefault } from '../studio/play/audio-policy.js'
+
+const SLIDER_DEBOUNCE_MS = 150
+const LOGIC_SECTIONS = ['rules', 'variables', 'signalSchemas', 'mirrorCenter']
+const logicSectionJsonCache = new WeakMap()
+function logicSectionJson(value) {
+  if (!value || typeof value !== 'object') return JSON.stringify(value)
+  let cached = logicSectionJsonCache.get(value)
+  if (cached === undefined) {
+    cached = JSON.stringify(value)
+    logicSectionJsonCache.set(value, cached)
+  }
+  return cached
+}
 
 function suggestedArchivePath(snap) {
   return snap.storage?.path || snap.quickStart?.savePath || 'qxqy-simulator.save.json'
 }
+
+const BACKDROP_STORAGE_KEY = 'qxqy-stage-backdrop'
+const STAGE_BACKDROPS = [
+  ['checker', '底纹：透明棋盘格'],
+  ['starry', '底纹：星海深蓝'],
+  ['gray', '底纹：中性灰'],
+  ['dark', '底纹：纯黑'],
+  ['light', '底纹：纯白'],
+]
+const VALID_BACKDROPS = new Set(STAGE_BACKDROPS.map(([key]) => key))
+function readStoredBackdrop() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 'checker'
+  try {
+    const value = window.localStorage.getItem(BACKDROP_STORAGE_KEY)
+    return VALID_BACKDROPS.has(value) ? value : 'checker'
+  } catch { return 'checker' }
+}
+function writeStoredBackdrop(value) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return
+  try { window.localStorage.setItem(BACKDROP_STORAGE_KEY, value) } catch {}
+}
+
+const ZOOM_PRESETS = [
+  ['fit', '适应'],
+  ['0.25', '25%'],
+  ['0.5', '50%'],
+  ['0.75', '75%'],
+  ['1', '100%'],
+  ['2', '200%'],
+  ['4', '400%'],
+  ['8', '800%'],
+]
 
 export function createEditor(React, { api, playUrl, readOnly = false, subscribePreview, saveToWorkspace = false, version = '', quickStart = null, connectTools = null }) {
     const e = React.createElement
@@ -67,20 +114,20 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
 
     const STYLE_ID = 'qxqy-simulator-style'
     const CSS = PARTIAL_EXPORT_CSS + QUICK_START_CSS + `
-.qxsim-save-overlay{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:#0006}.qxsim-save-dialog{width:min(440px,90%);padding:24px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 12px 48px #0005}.qxsim-save-dialog h2{margin:0 0 16px;font-size:17px}.qxsim-save-dialog input{width:100%;margin:8px 0 16px;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--input)}.qxsim-save-dialog footer{display:flex;justify-content:flex-end;gap:8px}.qxsim-save-dialog [role=alert]{color:var(--danger);margin-bottom:12px;overflow-wrap:anywhere}
+.qxsim-save-overlay{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:#0006}.qxsim-save-dialog{width:min(440px,92vw);padding:24px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 16px 56px #0006}dialog.qxsim-modal.qxsim-save-dialog{padding:0;width:min(440px,92vw);border-radius:12px}dialog.qxsim-modal.qxsim-server-export-dialog{width:min(540px,94vw)}dialog.qxsim-modal.qxsim-font-dialog{width:min(680px,94vw)}dialog.qxsim-modal.qxsim-save-dialog>form{padding:24px;display:flex;flex-direction:column}.qxsim-save-dialog h2{margin:0 0 14px;font-size:17px;font-weight:650}.qxsim-save-dialog p{margin:0 0 12px;color:var(--muted);line-height:1.6}.qxsim-save-dialog label{display:flex;flex-direction:column;gap:6px;margin:0 0 14px;color:var(--text);font-size:12.5px;font-weight:550}.qxsim-save-dialog label :is(small,span:not(.qxsim-field-label)){color:var(--muted);font-size:11.5px;font-weight:400;line-height:1.5}.qxsim-save-dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select){width:100%;min-width:0;height:36px;margin:0;padding:0 10px;border:1px solid var(--line);border-radius:7px;outline:0;background:var(--input);color:var(--text);font-size:13px;transition:border-color .14s ease,box-shadow .14s ease}.qxsim-save-dialog select{padding-right:28px;cursor:pointer}.qxsim-save-dialog input[type=file]{width:100%;margin:0;padding:7px 10px;border:1px dashed var(--line);border-radius:7px;outline:0;background:var(--panel2);color:var(--text);font-size:12px;cursor:pointer;transition:border-color .14s ease,box-shadow .14s ease}.qxsim-save-dialog input[type=file]::file-selector-button{margin-right:10px;padding:4px 10px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--text);font:inherit;font-weight:550;cursor:pointer}.qxsim-save-dialog :is(input:not([type=checkbox]):not([type=radio]),select):hover:not(:disabled){border-color:color-mix(in srgb,var(--blue) 48%,var(--line))}.qxsim-save-dialog :is(input:not([type=checkbox]):not([type=radio]),select):focus{border-color:var(--blue);box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 22%,transparent);outline:0}.qxsim-save-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid var(--lineSoft)}.qxsim-save-dialog [role=alert]{padding:9px 11px;margin:0 0 12px;border:1px solid color-mix(in srgb,var(--danger) 40%,var(--line));border-radius:7px;background:color-mix(in srgb,var(--danger) 8%,var(--panel));color:var(--danger);font-size:12px;line-height:1.5;overflow-wrap:anywhere}.qxsim-save-dialog [role=status]{padding:9px 11px;margin:0 0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .qxsim-editor-body{display:flex;flex:1;flex-direction:column;min-height:0}
 .qxsim-play-overlay{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--bg);color:var(--text)}.qxsim-play-overlay[open]{display:flex;flex-direction:column}.qxsim-play-overlay::backdrop{background:#0008}.qxsim-play-header{display:flex;align-items:center;justify-content:space-between;flex-shrink:0;gap:12px;padding:4px 12px;border-bottom:1px solid var(--line);background:var(--panel)}.qxsim-play-overlay iframe{display:block;flex:1;width:100%;min-height:0;border:0;background:var(--bg)}.qxsim-play-error{padding:8px 12px;color:var(--danger);overflow-wrap:anywhere}html[data-windows-titlebar] .qxsim-play-overlay{top:40px;height:calc(100% - 40px)}
 .qxsim-footer{display:flex;align-items:center;gap:12px;flex-shrink:0;min-height:32px;padding:4px 10px;border-top:1px solid var(--line);background:var(--panel);font-size:11px}.qxsim-footer .spacer{flex:1}.qxsim-footer button{border:0;background:transparent;color:var(--muted);font:inherit;cursor:pointer}.qxsim-footer a,.qxsim-modal a{color:var(--blue);text-decoration:none}.qxsim-footer button:hover,.qxsim-footer a:hover{color:var(--blue);text-decoration:underline}.qxsim-modal{width:min(620px,94vw);max-height:90vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:24px;background:var(--panel);color:var(--text);font:inherit;box-shadow:0 16px 60px #0006}.qxsim-modal::backdrop{background:#0008}.qxsim-modal h2{margin:0 0 16px;font-size:17px}.qxsim-modal p{overflow-wrap:anywhere;line-height:1.6}.qxsim-modal footer{display:flex;justify-content:flex-end;margin-top:20px}
 .qxsim{--blue:#477cf0;--danger:#e75a6a;--action-primary:#2b63d3;--action-primary-hover:#2255bd;--action-primary-pressed:#1c459c;--action-focus:#477cf0;position:relative;display:flex;flex:1 1 0;align-self:stretch;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0;max-height:none;container-type:inline-size;color:var(--text);background:var(--bg);font:13px/1.4 Inter,"Microsoft YaHei UI","Microsoft YaHei",sans-serif;overflow:hidden;color-scheme:inherit}
-.qxsim[data-theme=dark]{--bg:#20242e;--panel:#181d27;--panel2:#202632;--input:#151b25;--line:#363e4d;--lineSoft:#2b3240;--text:#edf1f7;--muted:#929baa;--hover:#252c37;--workspace:#383d47;--toolbarA:#242a35;--toolbarB:#1e232d;--status:#242a33;--button:#1d2430;--shadow:#0004;--action-focus:#91b6ff}
-.qxsim[data-theme=light]{--bg:#f5f6f8;--panel:#fff;--panel2:#f4f6f8;--input:#fff;--line:#d6dbe3;--lineSoft:#e7e9ed;--text:#20242a;--muted:#69717d;--hover:#eef1f5;--workspace:#d9dde3;--toolbarA:#fff;--toolbarB:#f3f5f8;--status:#f7f8fa;--button:#f7f8fa;--shadow:#18203318}
+.qxsim[data-theme=dark]{--bg:#0f141e;--panel:#161c28;--panel2:#1e2636;--input:#121823;--line:#2b3548;--lineSoft:#222b3a;--text:#edf2fa;--muted:#94a2b8;--hover:#232d3f;--workspace:#0d121b;--toolbarA:#18202e;--toolbarB:#141a25;--status:#161c28;--button:#1a2231;--shadow:#0006;--action-focus:#91b6ff;--blue-text:#8ab4ff;--warn-text:#f3c169;--teal-text:#4fd1c5;--purple-text:#c49bff}
+.qxsim[data-theme=light]{--bg:#eef1f6;--panel:#ffffff;--panel2:#f3f6fb;--input:#f6f8fc;--line:#cfd7e3;--lineSoft:#e3e8f0;--text:#162032;--muted:#55637a;--hover:#eaeff7;--workspace:#ebeff5;--toolbarA:#ffffff;--toolbarB:#f3f6fb;--status:#f6f8fc;--button:#f6f8fc;--shadow:#12203818;--blue-text:#2456bd;--warn-text:#9a6308;--teal-text:#0f766e;--purple-text:#7e22ce}
 .qxsim *{box-sizing:border-box}.qxsim button,.qxsim input,.qxsim textarea,.qxsim select{font:inherit;color:inherit}.qxsim button{cursor:pointer}.qxsim button:disabled{opacity:.42;cursor:default}
 .qxsim-control,.qxsim-iconbtn,.qxsim-action{height:32px;border:1px solid var(--line);background:var(--input);border-radius:6px}.qxsim-control{min-width:156px;padding:0 28px 0 9px}.qxsim-control.zoom{min-width:78px}.qxsim-iconbtn{width:32px}.qxsim-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 11px;white-space:nowrap;font-weight:550}.qxsim-action,.qxsim-iconbtn{transition:background-color .14s ease,border-color .14s ease,box-shadow .14s ease;touch-action:manipulation}.qxsim-action:not(:disabled):hover,.qxsim-iconbtn:not(:disabled):hover{border-color:var(--blue);background:var(--hover)}.qxsim-action:not(:disabled):active,.qxsim-iconbtn:not(:disabled):active{background:color-mix(in srgb,var(--blue) 16%,var(--input));box-shadow:inset 0 1px 3px #0002}.qxsim-action.primary{color:#fff;border-color:var(--action-primary);background:var(--action-primary);box-shadow:0 1px 2px #173d8426}.qxsim-action.primary:not(:disabled):hover{color:#fff;border-color:var(--action-primary-hover);background:var(--action-primary-hover);box-shadow:0 2px 5px #173d8433}.qxsim-action.primary:not(:disabled):active{border-color:var(--action-primary-pressed);background:var(--action-primary-pressed);box-shadow:inset 0 2px 4px #0003}.qxsim-action.danger{color:var(--danger)}.qxsim-action.danger:not(:disabled):hover{border-color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,var(--input))}
 .qxsim :is(button,select,summary):focus-visible{outline:2px solid var(--action-focus);outline-offset:2px}.qxsim :is(.qxsim-action,.qxsim-iconbtn):disabled{opacity:1;color:var(--muted);background:var(--panel2);border-color:var(--line);box-shadow:none;cursor:not-allowed}.qxsim .qxsim-action[aria-busy=true]{cursor:wait}.qxsim .qxsim-action.primary[aria-busy=true]{color:#fff;background:var(--action-primary);border-color:var(--action-primary)}.qxsim-action[aria-busy=true]:before{content:"";display:inline-block;flex:0 0 12px;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:qxsim-button-spin .7s linear infinite}@keyframes qxsim-button-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.qxsim .qxsim-action,.qxsim .qxsim-iconbtn{transition:none}.qxsim-action[aria-busy=true]:before{animation:none}}
 .qxsim-main{position:relative;display:grid;grid-template-columns:clamp(220px,17cqi,280px) minmax(360px,1fr) clamp(310px,22cqi,356px);flex:1;min-height:0}.qxsim-tree,.qxsim-inspector{min-height:0;background:var(--panel)}.qxsim-tree{display:flex;flex-direction:column;border-right:1px solid var(--line)}.qxsim-inspector{display:flex;flex-direction:column;border-left:1px solid var(--line)}.qxsim-pane-head{height:44px;flex:0 0 44px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-bottom:1px solid var(--lineSoft)}.qxsim-pane-title{font-weight:650;font-size:13px}.qxsim-muted{color:var(--muted);font-size:10px}.qxsim-asset-switch{display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:8px 8px 0;padding:3px;border:1px solid var(--line);border-radius:18px;background:var(--input)}.qxsim-asset-switch button{height:29px;min-width:0;border:0;border-radius:15px;background:transparent;color:var(--muted);font-weight:600;white-space:nowrap}.qxsim-asset-switch button.active{color:#fff;background:linear-gradient(#4f86ff,#3c6ed8);box-shadow:0 2px 7px #1d4b9f55}.qxsim-template-tag{padding:1px 5px;border:1px solid currentColor;border-radius:8px;color:#9cc2ff;font-size:9px}.qxsim-template-id{color:var(--muted);font:9px ui-monospace,Consolas,monospace}.qxsim-palette-head{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:0 0 4px;color:var(--muted);font-size:10px}.qxsim-palette-head>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.qxsim-add-mode{display:flex;flex:0 0 auto;gap:2px;padding:1px;border:1px solid var(--line);border-radius:10px;background:var(--input)}.qxsim-add-mode button{height:18px;padding:0 6px;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:9px}.qxsim-add-mode button.active{color:var(--text);background:var(--hover)}
 .qxsim-search{height:32px;margin:8px;display:flex;align-items:center;gap:7px;padding:0 9px;border:1px solid var(--line);border-radius:16px;background:var(--input);color:var(--muted)}.qxsim-search input{min-width:0;flex:1;border:0;outline:0;background:transparent}.qxsim-search button{border:0;background:transparent;color:var(--muted)}.qxsim-tree-scroll{flex:1;min-height:0;overflow:auto;padding:3px 6px 8px}.qxsim-row{position:relative;height:32px;display:flex;align-items:center;gap:6px;padding-right:7px;border:1px solid transparent;border-radius:4px;cursor:pointer;white-space:nowrap;overflow:hidden}.qxsim-row.template-root{height:38px;margin-top:5px;border-top-color:var(--lineSoft);background:color-mix(in srgb,var(--blue) 5%,transparent)}.qxsim-row.template-root:first-child{margin-top:0}.qxsim-row:not(.template-root):before{content:"";position:absolute;left:13px;top:-6px;bottom:16px;border-left:1px solid var(--lineSoft);pointer-events:none}.qxsim-row:hover{background:var(--hover)}.qxsim-row.active{background:linear-gradient(90deg,#3569cf,#315a9f);border-color:#4d7ee4;color:#fff}.qxsim-chevron{width:9px;color:var(--muted);font-size:9px}.qxsim-kind{width:19px;height:19px;display:inline-grid;place-items:center;flex:0 0 19px;border:1px solid currentColor;border-radius:3px;font-size:9px}.qxsim-row-label{min-width:0;overflow:hidden;text-overflow:ellipsis}.qxsim-row-end{margin-left:auto;display:flex;align-items:center;gap:4px;flex:0 0 auto}.qxsim-row.canvas-hidden .qxsim-row-label{opacity:.45}.qxsim-eye{width:20px;height:20px;display:grid;place-items:center;border:0;border-radius:4px;background:transparent;color:var(--muted);font-size:12px;line-height:1}.qxsim-eye:hover{background:var(--hover);color:var(--text)}.qxsim-row.active .qxsim-eye{color:#d7e6ff}.qxsim-row.active .qxsim-eye:hover{background:#ffffff24;color:#fff}.qxsim-eye.off{opacity:.55}.qxsim-incomplete{color:#e4a743;font-size:9px}.qxsim-tree-foot{flex:0 0 auto;padding:5px;border-top:1px solid var(--lineSoft)}.qxsim-hierarchy{margin-bottom:5px;padding:5px;border:1px solid var(--line);border-radius:6px;background:color-mix(in srgb,var(--input) 78%,transparent)}.qxsim-hierarchy-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;font-size:10px}.qxsim-hierarchy-head strong{font-weight:650}.qxsim-hierarchy-head span{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}.qxsim-parent-row{display:grid;grid-template-columns:minmax(0,1fr) 24px 24px;gap:3px}.qxsim-parent-row select,.qxsim-parent-row button{height:24px;min-width:0;border:1px solid var(--line);border-radius:4px;background:var(--button)}.qxsim-parent-row select{padding:0 5px}.qxsim-hierarchy-note{margin-top:3px;color:var(--muted);font-size:9px;line-height:1.3}.qxsim-add{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}.qxsim-add button{height:22px;padding:0 4px;border:1px solid var(--line);border-radius:4px;background:var(--button);color:var(--muted);font-size:11px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.qxsim-add button:hover{color:var(--text);border-color:var(--blue)}
-.qxsim-center{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--workspace)}.qxsim-workspace{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:34px 22px 20px;overflow:auto;background-color:var(--workspace);background-image:radial-gradient(#ffffff0b 1px,transparent 1px),linear-gradient(135deg,#ffffff09 25%,transparent 25%,transparent 75%,#00000008 75%);background-size:4px 4px,24px 24px}.qxsim-stage-shell{position:relative;flex:0 0 auto;max-width:100%;filter:drop-shadow(0 12px 24px #0004)}.qxsim-stage-label{position:absolute;left:0;right:0;top:-27px;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:10px}.qxsim-stage-label b{padding:2px 7px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--text);font-weight:600}.qxsim-stage{position:relative;max-width:100%;background-color:#28313e;background-image:linear-gradient(45deg,#ffffff08 25%,transparent 25%),linear-gradient(-45deg,#ffffff08 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#ffffff08 75%),linear-gradient(-45deg,transparent 75%,#ffffff08 75%),radial-gradient(circle at 50% 45%,#466f9b38,transparent 48%);background-position:0 0,0 8px,8px -8px,-8px 0,0 0;background-size:16px 16px,16px 16px,16px 16px,16px 16px,100% 100%;border:1px solid #40b8cf;outline:1px solid #1f2732b3;overflow:hidden;touch-action:none;user-select:none}.qxsim-stage:before,.qxsim-stage:after{content:"";position:absolute;pointer-events:none;opacity:.12}.qxsim-stage:before{left:50%;top:0;bottom:0;border-left:1px dashed #cfe9ff}.qxsim-stage:after{top:50%;left:0;right:0;border-top:1px dashed #cfe9ff}
-.qxsim-box{position:absolute;box-sizing:border-box;border:1px solid #cbdaged80;overflow:visible;display:flex;align-items:center;justify-content:center;white-space:pre-wrap;pointer-events:none;transform:rotate(var(--rotation,0deg));transform-origin:center}.qxsim-box.container{border-color:#4ea5e66b;background:transparent}.qxsim-box.textbox,.qxsim-box.textwindow{overflow:hidden}.qxsim-box.cursor{border-style:dashed;background:#4a8eb519}.qxsim-box.reference{border-style:dashed;background:#7365c219}.qxsim-box.grid{background-image:linear-gradient(#6a92bd26 1px,transparent 1px),linear-gradient(90deg,#6a92bd26 1px,transparent 1px);background-size:20px 20px}.qxsim-box.keyhint{border-radius:4px;background:#2b3441b8}.qxsim-box.animation,.qxsim-box.fullscreen{border-style:dotted}.qxsim-box.button{border-radius:6px;background:#202020;box-shadow:inset 0 0 0 1px #ffffff14}.qxsim-box.selected{z-index:2;border-color:#61b9ff;box-shadow:inset 0 0 0 1px #3a76ff,0 0 0 1px #0006}.qxsim-box.dynamic{border-style:dashed}.qxsim-box.pressed{filter:brightness(.72);transform:rotate(var(--rotation,0deg)) scale(.98)}.qxsim-box-label{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 4px;border-radius:3px;color:#e7edf5;background:#111925a8;text-shadow:0 1px 2px #000;font-size:10px}.qxsim-box.fullscreen>.qxsim-box-label{position:absolute;left:5px;top:5px}.qxsim-handle{position:absolute;width:7px;height:7px;border:1px solid #fff;background:#4388ff;box-shadow:0 0 0 1px #2d4e88}.qxsim-handle.tl{left:-4px;top:-4px}.qxsim-handle.tr{right:-4px;top:-4px}.qxsim-handle.bl{left:-4px;bottom:-4px}.qxsim-handle.br{right:-4px;bottom:-4px}
+.qxsim-center{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--workspace)}.qxsim-workspace{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:34px 22px 20px;overflow:auto;background-color:var(--workspace);background-image:radial-gradient(#ffffff0b 1px,transparent 1px),linear-gradient(135deg,#ffffff09 25%,transparent 25%,transparent 75%,#00000008 75%);background-size:4px 4px,24px 24px}.qxsim-stage-shell{position:relative;flex:0 0 auto;max-width:100%;filter:drop-shadow(0 12px 24px #0004)}.qxsim-stage-label{position:absolute;left:0;right:0;top:-27px;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:10px}.qxsim-stage-label b{padding:2px 7px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--text);font-weight:600}.qxsim-stage{position:relative;max-width:100%;background-color:#28313e;background-image:linear-gradient(45deg,#ffffff08 25%,transparent 25%),linear-gradient(-45deg,#ffffff08 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#ffffff08 75%),linear-gradient(-45deg,transparent 75%,#ffffff08 75%),radial-gradient(circle at 50% 45%,#466f9b38,transparent 48%);background-position:0 0,0 8px,8px -8px,-8px 0,0 0;background-size:16px 16px,16px 16px,16px 16px,16px 16px,100% 100%;border:0;outline:0;overflow:hidden;touch-action:none;user-select:none}.qxsim-stage:before,.qxsim-stage:after{content:"";position:absolute;pointer-events:none;opacity:.12}.qxsim-stage:before{left:50%;top:0;bottom:0;border-left:1px dashed #cfe9ff}.qxsim-stage:after{top:50%;left:0;right:0;border-top:1px dashed #cfe9ff}
+.qxsim-box{position:absolute;box-sizing:border-box;border:1px solid #cbd5e180;overflow:visible;display:flex;align-items:center;justify-content:center;white-space:pre-wrap;pointer-events:none;transform:rotate(var(--rotation,0deg));transform-origin:center}.qxsim-box.container{border-color:#4ea5e66b;background:transparent}.qxsim-box.textbox,.qxsim-box.textwindow{overflow:hidden}.qxsim-box.cursor{border-style:dashed;background:#4a8eb519}.qxsim-box.reference{border-style:dashed;background:#7365c219}.qxsim-box.grid{background-image:linear-gradient(#6a92bd26 1px,transparent 1px),linear-gradient(90deg,#6a92bd26 1px,transparent 1px);background-size:20px 20px}.qxsim-box.keyhint{border-radius:4px;background:#2b3441b8}.qxsim-box.animation,.qxsim-box.fullscreen{border-style:dotted}.qxsim-box.button{border-radius:6px;background:#202020;box-shadow:inset 0 0 0 1px #ffffff14}.qxsim-box.selected{z-index:2;border:1.5px solid #3b82f6;box-shadow:inset 0 0 0 1px #ffffffd9,0 0 0 1px #ffffffd9,0 0 0 2px #09132680}.qxsim-box.dynamic{border-style:dashed}.qxsim-box.pressed{filter:brightness(.72);transform:rotate(var(--rotation,0deg)) scale(.98)}.qxsim-box-label{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 4px;border-radius:3px;color:#e7edf5;background:#111925a8;text-shadow:0 1px 2px #000;font-size:10px}.qxsim-box.fullscreen>.qxsim-box-label{position:absolute;left:5px;top:5px}.qxsim-handle{position:absolute;width:7px;height:7px;border:1px solid #fff;background:#3b82f6;box-shadow:0 0 0 1px #09132680}.qxsim-handle.hollow{border:1.5px solid #3b82f6;background:#fff;box-shadow:0 0 0 1px #09132680}.qxsim-handle.tl{left:-4px;top:-4px}.qxsim-handle.tr{right:-4px;top:-4px}.qxsim-handle.bl{left:-4px;bottom:-4px}.qxsim-handle.br{right:-4px;bottom:-4px}
 .qxsim-status{min-height:30px;display:flex;align-items:center;gap:10px;padding:5px 10px;border-top:1px solid var(--line);background:var(--status);color:var(--muted);font-size:10px}.qxsim-status .spacer{flex:1}.qxsim-community{color:inherit;text-decoration:none;white-space:nowrap}.qxsim-community:hover{color:var(--text);text-decoration:underline}.qxsim-status.error{color:var(--danger)}
 .qxsim-inspector-head{padding:9px 11px 8px;border-bottom:1px solid var(--lineSoft)}.qxsim-inspector-line{display:flex;align-items:center;gap:7px}.qxsim-inspector-line strong{font-size:15px}.qxsim-node-id{margin-top:2px;color:var(--muted);font-size:10px}.qxsim-node-id code{color:#4f7fe9}.qxsim-tabs{display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:7px 9px 5px;padding:3px;border:1px solid var(--line);border-radius:17px;background:var(--input)}.qxsim-tabs button{height:28px;border:0;border-radius:14px;background:transparent;color:var(--muted)}.qxsim-tabs button.active{color:#fff;background:linear-gradient(#4c83ff,#3d70dc)}.qxsim-inspector-scroll{flex:1;min-height:0;overflow:auto;padding:0 7px 9px;scrollbar-color:color-mix(in srgb,var(--muted) 55%,transparent) transparent}
 .qxsim-section{margin:5px 0;border:1px solid var(--line);border-radius:6px;background:var(--panel2);overflow:hidden}.qxsim-section summary{height:34px;display:flex;align-items:center;gap:7px;padding:0 9px;font-weight:650;cursor:pointer;list-style:none}.qxsim-section summary::-webkit-details-marker{display:none}.qxsim-section summary:before{content:"›";color:var(--muted)}.qxsim-section[open] summary:before{transform:rotate(90deg)}.qxsim-section summary:after{content:"≡";margin-left:auto;color:var(--muted)}.qxsim-section-body{padding:8px 9px 9px;border-top:1px solid var(--lineSoft)}.qxsim-field{display:flex;flex-direction:column;gap:4px;margin-bottom:8px}.qxsim-field:last-child{margin-bottom:0}.qxsim-field-label{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:11px}.qxsim-field small{color:var(--muted)}.qxsim-field input[type=text],.qxsim-field input[type=number],.qxsim-field textarea,.qxsim-field select{width:100%;min-width:0;border:1px solid var(--line);border-radius:5px;outline:0;background:var(--input);padding:5px 7px}.qxsim-field input:focus,.qxsim-field textarea:focus,.qxsim-field select:focus{border-color:var(--blue);box-shadow:0 0 0 2px #4075e52e}.qxsim-field select,.qxsim-field input[type=number]{height:31px}.qxsim-field textarea{resize:vertical}.qxsim-note{padding:7px 8px;border-left:2px solid #dea943;background:color-mix(in srgb,#dea943 10%,var(--panel2));color:var(--muted)}
@@ -156,7 +203,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       document.body.appendChild(link)
       link.click()
       link.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 1_000)
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
     }
     async function fileBase64(file) {
       const bytes = new Uint8Array(await file.arrayBuffer())
@@ -182,7 +229,73 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       return `${Math.round(width) / d}:${Math.round(height) / d}`
     }
 
-    function DraftField({ field, commit, axis }) {
+    function PercentField({ field, commit, registerFlush }) {
+      const serverPercent = Math.round(Number(field.value || 0) * 100)
+      const [percent, setPercent] = React.useState(serverPercent)
+      const rangeRef = React.useRef(null)
+      const pending = React.useRef(null)
+      const inFlight = React.useRef(0)
+      const lastFlushed = React.useRef(null)
+      const latest = React.useRef({ key: field.key, serverPercent, commit, readonly: !!field.readonly })
+      latest.current = { key: field.key, serverPercent, commit, readonly: !!field.readonly }
+      React.useEffect(() => {
+        if (!pending.current && inFlight.current === 0) setPercent(serverPercent)
+      }, [serverPercent])
+      function sendCommit(nextPercent) {
+        if (pending.current) {
+          clearTimeout(pending.current.timer)
+          pending.current = null
+        }
+        const { key, commit: save } = latest.current
+        inFlight.current += 1
+        Promise.resolve(save(key, nextPercent / 100)).finally(() => { inFlight.current -= 1 })
+      }
+      function flush() {
+        if (pending.current) sendCommit(pending.current.percent)
+      }
+      React.useEffect(() => {
+        const el = rangeRef.current
+        const onNativeChange = event => {
+          if (latest.current.readonly) return
+          const raw = Number(event.currentTarget.value)
+          if (!Number.isFinite(raw)) return
+          const nextPercent = Math.max(0, Math.min(100, Math.round(raw)))
+          setPercent(nextPercent)
+          if (pending.current || nextPercent !== latest.current.serverPercent) {
+            sendCommit(nextPercent)
+            lastFlushed.current = nextPercent
+            queueMicrotask(() => { if (lastFlushed.current === nextPercent) lastFlushed.current = null })
+          }
+        }
+        el?.addEventListener('change', onNativeChange)
+        const unregister = registerFlush?.({ flush, isPending: () => Boolean(pending.current) })
+        return () => {
+          el?.removeEventListener('change', onNativeChange)
+          unregister?.()
+          flush()
+        }
+      }, [registerFlush])
+      function onSlide(event) {
+        if (field.readonly) return
+        const raw = Number(event.target.value)
+        if (!Number.isFinite(raw)) return
+        const nextPercent = Math.max(0, Math.min(100, Math.round(raw)))
+        setPercent(nextPercent)
+        if (lastFlushed.current === nextPercent) {
+          lastFlushed.current = null
+          return
+        }
+        if (pending.current) clearTimeout(pending.current.timer)
+        pending.current = { percent: nextPercent, timer: setTimeout(flush, SLIDER_DEBOUNCE_MS) }
+      }
+      return e('label', { className: 'qxsim-field' },
+        e('span', { className: 'qxsim-field-label' }, t(field.label)),
+        e('span', { className: 'qxsim-percent' },
+          e('input', { ref: rangeRef, type: 'range', min: 0, max: 100, value: percent, disabled: !!field.readonly, onChange: onSlide, onBlur: flush }),
+          e('output', null, `${percent}%`)))
+    }
+
+    function DraftField({ field, commit, axis, registerFlush }) {
       const initial = field.value == null ? '' : String(field.value)
       const [draft, setDraft] = React.useState(initial)
       React.useEffect(() => setDraft(field.value == null ? '' : String(field.value)), [field.value, field.type])
@@ -197,17 +310,14 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         }
         return e('label', { className: 'qxsim-field' }, e('span', { className: 'qxsim-field-label' }, t(field.label)), e('select', { value: current, disabled: !!field.readonly, onChange: (event) => commit(field.key, event.target.value) }, options.map((option) => e('option', { key: String(optionValue(option)), value: optionValue(option) }, optionLabel(option)))))
       }
-      if (field.type === 'percent') {
-        const percent = Math.round(Number(field.value || 0) * 100)
-        return e('label', { className: 'qxsim-field' }, e('span', { className: 'qxsim-field-label' }, t(field.label)), e('span', { className: 'qxsim-percent' }, e('input', { type: 'range', min: 0, max: 100, value: percent, onInput: (event) => commit(field.key, Number(event.target.value) / 100) }), e('output', null, `${percent}%`)))
-      }
-      if (field.type === 'color') return e(ColorField, { field, commit })
+      if (field.type === 'percent') return e(PercentField, { field, commit, registerFlush })
+      if (field.type === 'color') return e(ColorField, { field, commit, registerFlush })
       const inputProps = { value: draft, disabled: !!field.readonly, readOnly: !!field.readonly, onChange: (event) => setDraft(event.target.value), onBlur: () => { if (!field.readonly) commit(field.key, draft) }, onKeyDown: (event) => { if (event.key === 'Enter' && field.type !== 'text') event.currentTarget.blur(); if (event.key === 'Escape') setDraft(field.value == null ? '' : String(field.value)) } }
       return e('label', { className: 'qxsim-field', 'data-quick-start-target': field.key === 'text' ? 'text' : undefined }, e('span', { className: 'qxsim-field-label' }, axis ? e('b', { className: `qxsim-axis ${axis.toLowerCase()}` }, axis) : null, t(field.label)), field.type === 'text' ? e('textarea', { ...inputProps, rows: 4 }) : e('input', { ...inputProps, type: field.type === 'number' ? 'number' : 'text', step: field.type === 'number' ? 'any' : undefined }))
     }
     function Section({ title, open = true, children }) { return e('details', { className: 'qxsim-section', open }, e('summary', null, title), e('div', { className: 'qxsim-section-body' }, children)) }
     function mapFields(fields) { const out = {}; for (const field of fields || []) out[field.key] = field; return out }
-    function Pair({ label, x, y, xAxis = 'X', yAxis = 'Y', commit }) { return e('div', { className: 'qxsim-pair' }, e('div', { className: 'qxsim-pair-name' }, label), e(DraftField, { field: x, axis: xAxis, commit }), e(DraftField, { field: y, axis: yAxis, commit })) }
+    function Pair({ label, x, y, xAxis = 'X', yAxis = 'Y', commit, registerFlush }) { return e('div', { className: 'qxsim-pair' }, e('div', { className: 'qxsim-pair-name' }, label), e(DraftField, { field: x, axis: xAxis, commit, registerFlush }), e(DraftField, { field: y, axis: yAxis, commit, registerFlush })) }
     function NodeReferenceField({ field, commit, createStateChild }) {
       return e('div', { className: 'qxsim-state-field' },
         e('div', { className: 'qxsim-state-label' }, t(field.label)),
@@ -226,11 +336,12 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
             disabled: field.readonly, onClick: () => { if (value !== field.value) commit(field.key, value) } })
         })), e(DraftField, { field, commit }))
     }
-    function BaseInspector({ inspector, commit, createStateChild, restoreFields }) {
+    function BaseInspector({ inspector, assetType, commit, registerFlush, createStateChild, restoreFields }) {
+      const boundCommit = React.useCallback((key, value) => commit(key, value, inspector.id, assetType), [commit, inspector.id, assetType])
       const f = mapFields(inspector.fields)
       const renderField = (field) => field?.type === 'node'
-        ? e(NodeReferenceField, { key: field.key, field, commit, createStateChild })
-        : field ? e(DraftField, { key: field.key, field, commit }) : null
+        ? e(NodeReferenceField, { key: field.key, field, commit: boundCommit, createStateChild })
+        : field ? e(DraftField, { key: field.key, field, commit: boundCommit, registerFlush }) : null
       let typeFields = (TYPE_KEYS[inspector.kind] || []).map((key) => f[key]).filter(Boolean).map(renderField)
       let typeSections = null
       if (inspector.kind === 'image') {
@@ -240,33 +351,70 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         const maskFields = [
           renderField(f.enableMask),
           renderField(f.enableSoftEdge),
-          f.enableSoftEdge?.value ? e('div', { className: 'qxsim-subfields', key: 'soft-fields' }, renderField(f.softEdgeMode), e(Pair, { label: t('羽化宽度'), x: f.softEdgeWidthX, y: f.softEdgeWidthY, commit }), e(Pair, { label: t('羽化范围'), x: f.horizontalSoftRange, y: f.verticalSoftRange, commit })) : null,
+          f.enableSoftEdge?.value ? e('div', { className: 'qxsim-subfields', key: 'soft-fields' }, renderField(f.softEdgeMode), e(Pair, { label: t('羽化宽度'), x: f.softEdgeWidthX, y: f.softEdgeWidthY, commit: boundCommit, registerFlush }), e(Pair, { label: t('羽化范围'), x: f.horizontalSoftRange, y: f.verticalSoftRange, commit: boundCommit, registerFlush })) : null,
           renderField(f.enableFill),
           f.enableFill?.value ? e('div', { className: 'qxsim-subfields', key: 'fill-fields' }, renderField(f.fillType), renderField(fillDirection), renderField(f.fillAmount)) : null,
           renderField(f.reverseMaskArea),
         ]
         typeSections = e(React.Fragment, null,
           e(Section, { title: t('图片设置') }, renderField(f.imageSource), renderField(f.imageId),
-            e(ImageTypeField, { imageId: f.imageId?.value, imageSource: f.imageSource?.value, value: f.imageType?.value, commit }), renderField(f.imageColor)),
+            e(ImageTypeField, { imageId: f.imageId?.value, imageSource: f.imageSource?.value, value: f.imageType?.value, commit: boundCommit }), renderField(f.imageColor)),
           e(Section, { title: t('遮罩设置') }, maskFields))
       }
       const typeTitle = inspector.kind === 'textbox' ? t('文本框设置') : inspector.kind === 'button' ? t('按钮设置') : t`${t(inspector.label)}设置`
       return e(React.Fragment, null,
-        e(Section, { title: t('节点信息'), open: false }, e(DraftField, { field: f.name, commit })),
-        e(Section, { title: t('变换') }, f.posX ? e(Pair, { label: t('位置'), x: f.posX, y: f.posY, commit }) : null,
-          f.width ? e(Pair, { label: t('大小'), x: f.width, y: f.height, xAxis: 'W', yAxis: 'H', commit }) : null,
+        e(Section, { title: t('节点信息'), open: false }, e(DraftField, { field: f.name, commit: boundCommit, registerFlush })),
+        e(Section, { title: t('变换') }, f.posX ? e(Pair, { label: t('位置'), x: f.posX, y: f.posY, commit: boundCommit, registerFlush }) : null,
+          f.width ? e(Pair, { label: t('大小'), x: f.width, y: f.height, xAxis: 'W', yAxis: 'H', commit: boundCommit, registerFlush }) : null,
           (f.rotationX || f.rotationY || f.rotationZ) && e('div', { className: 'qxsim-pair qxsim-rotation' },
-            e('div', { className: 'qxsim-pair-name' }, t('旋转')), ['X', 'Y', 'Z'].map(axis => f['rotation' + axis] ? e(DraftField, { key: axis, axis, field: f['rotation' + axis], commit }) : null)),
+            e('div', { className: 'qxsim-pair-name' }, t('旋转')), ['X', 'Y', 'Z'].map(axis => f['rotation' + axis] ? e(DraftField, { key: axis, axis, field: f['rotation' + axis], commit: boundCommit, registerFlush }) : null)),
           renderField(f.syncAllDevices), restoreFields),
         (f.anchorType || f.anchorMinX || f.anchorMaxX || f.pivotX) && e(Section, { title: t('锚点') },
-          f.anchorType && e(AnchorPicker, { field: f.anchorType, commit }),
-          f.anchorMinX ? e(Pair, { label: 'Min', x: f.anchorMinX, y: f.anchorMinY, commit }) : null,
-          f.anchorMaxX ? e(Pair, { label: 'Max', x: f.anchorMaxX, y: f.anchorMaxY, commit }) : null,
-          f.pivotX ? e(Pair, { label: t('中心'), x: f.pivotX, y: f.pivotY, commit }) : null),
-        e(Section, { title: t('创建设置') }, f.active ? e(DraftField, { field: f.active, commit }) : null, f.visible ? e(DraftField, { field: f.visible, commit }) : null),
+          f.anchorType && e(AnchorPicker, { field: f.anchorType, commit: boundCommit }),
+          f.anchorMinX ? e(Pair, { label: 'Min', x: f.anchorMinX, y: f.anchorMinY, commit: boundCommit, registerFlush }) : null,
+          f.anchorMaxX ? e(Pair, { label: 'Max', x: f.anchorMaxX, y: f.anchorMaxY, commit: boundCommit, registerFlush }) : null,
+          f.pivotX ? e(Pair, { label: t('中心'), x: f.pivotX, y: f.pivotY, commit: boundCommit, registerFlush }) : null),
+        e(Section, { title: t('创建设置') }, f.active ? e(DraftField, { field: f.active, commit: boundCommit, registerFlush }) : null, f.visible ? e(DraftField, { field: f.visible, commit: boundCommit, registerFlush }) : null),
         typeSections || (typeFields.length ? e(Section, { title: typeTitle }, typeFields) : null),
-        f.canControllerFocus ? e(Section, { title: t('手柄导航'), open: false }, e(DraftField, { field: f.canControllerFocus, commit })) : null,
-        f.incomplete ? e(Section, { title: t('实现状态') }, e(DraftField, { field: f.incomplete, commit })) : null)
+        f.canControllerFocus ? e(Section, { title: t('手柄导航'), open: false }, e(DraftField, { field: f.canControllerFocus, commit: boundCommit, registerFlush })) : null,
+        f.incomplete ? e(Section, { title: t('实现状态') }, e(DraftField, { field: f.incomplete, commit: boundCommit, registerFlush })) : null)
+    }
+    const memoize = typeof React.memo === 'function' ? React.memo : (fn => fn)
+    const TreeRow = memoize(function TreeRow({
+      id, guid, kind, name, label, depth, childCount, incomplete,
+      template, active, canvasHidden, selfHidden, closed, searching,
+      onSelect, onToggleBranch, onToggleVisible,
+    }) {
+      const meta = KIND_META[kind] || [Square, label]
+      const displayGuid = guid ?? id
+      const toggleLabel = closed ? t`展开 ${name}` : t`收起 ${name}`
+      return e('div', {
+        className: `qxsim-row${template ? ' template-root' : ''}${active ? ' active' : ''}${canvasHidden ? ' canvas-hidden' : ''}`,
+        style: { paddingLeft: 6 + depth * 14 },
+        title: `${t(meta[1])} / ${name} / GUID ${displayGuid}`,
+        onClick: () => onSelect(id),
+      },
+      childCount && !searching
+        ? e('button', {
+          className: 'qxsim-chevron', type: 'button', title: toggleLabel, 'aria-label': toggleLabel,
+          'aria-expanded': !closed, onClick: event => onToggleBranch(event, id),
+        }, icon(closed ? ChevronRight : ChevronDown, 14))
+        : e('span', { className: 'qxsim-chevron' }),
+      e('span', { className: 'qxsim-kind' }, icon(meta[0], 15)),
+      e('div', { className: 'qxsim-row-name' }, e('span', { className: 'qxsim-row-label' }, name), template && e('span', { className: 'qxsim-template-id' }, t('模板'), ` #${displayGuid}`)),
+      e('span', { className: 'qxsim-row-end' }, incomplete ? e('span', { className: 'qxsim-incomplete' }, t('暂不支持')) : null,
+        e('button', {
+          className: `qxsim-eye${selfHidden ? ' off' : ''}`, type: 'button',
+          title: selfHidden ? t('在画布上显示（不影响控件初始可见性）') : t('在画布上隐藏（不影响控件初始可见性）'),
+          'aria-label': t`${name}画布可见性`, 'aria-pressed': !selfHidden,
+          onClick: event => onToggleVisible(event, id),
+        }, icon(selfHidden ? EyeOff : Eye, 15))))
+    })
+    function buildLogicBaseline(serverLogic) {
+      const base = cloneServerLogic(serverLogic)
+      const json = {}
+      for (const key of LOGIC_SECTIONS) json[key] = logicSectionJson(base[key])
+      return { source: serverLogic, base, json }
     }
     function ControlGuidEditor({ inspector, autofill, onSave, onClient }) {
       const label = inspector.kind === 'server-container' ? t('服务端控件索引') : t('客户端控件索引')
@@ -339,7 +487,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
             e('span', { className: 'qxsim-field-label' }, t('选择脚本挂载到该控件')),
             e('select', { value: '', 'aria-label': t('选择脚本挂载到该控件'), onChange: (event) => { const id = event.target.value; event.target.value = ''; if (id) mountScriptTo(id) } },
               e('option', { value: '' }, t('选择脚本…')),
-              otherScripts.map((script) => e('option', { key: script.id, value: script.id }, `${script.path || t('(未命名脚本)')} / ${script.id}${script.mounted ? t`（当前挂载于 ${script.assetLabel} / ${script.controlName}，将移动到此控件）` : t('（未挂载）')}`))))
+              otherScripts.map((script) => e('option', { key: script.id, value: script.id }, `${script.path || t('(未命名脚本)')} / ${script.id}${script.mounted ? t`（当前挂载于 ${t(script.assetLabel)} / ${script.controlName}，将移动到此控件）` : t('（未挂载）')}`))))
             : e('div', { className: 'qxsim-note' }, t('存档内还没有其他脚本，可点击下方按钮新建。')),
           e('div', { className: 'qxsim-script-actions', style: { marginTop: 8 } }, e('button', { onClick: () => addScriptMounted(snap.selectedId) }, t('＋ 新建脚本并挂载到此控件')))))
     }
@@ -368,8 +516,8 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       const style = { left: `${left / canvasWidth * 100}%`, bottom: `${bottom / canvasHeight * 100}%`, width: `${width / canvasWidth * 100}%`, height: `${height / canvasHeight * 100}%`, '--rotation': `${-Number(rotationZ)}deg`, fontSize: Math.max(8, Math.min(40, Number(item.fontSize || 12))), color: textKind ? argb(item.fontColor, 0xffffffff) : '#fff' }
       Object.assign(style, controlTransformStyle(box, canvasWidth, canvasHeight))
       if (selectionOnly) return e('div', { className: 'qxsim-box selected qxsim-selection', 'data-selection-id': item.id,
-        style: { ...style, border: '1px solid #61b9ff', background: 'transparent', zIndex: 2 } },
-        kind !== 'container' ? ['tl', 'tr', 'bl', 'br'].map(pos => e('i', { key: pos, className: `qxsim-handle ${pos}` })) : null)
+        style: { ...style, background: 'transparent', zIndex: 2 } },
+        ['tl', 'tr', 'bl', 'br'].map(pos => e('i', { key: pos, className: `qxsim-handle ${pos}${kind === 'container' ? ' hollow' : ''}` })))
       if (textKind && fontFamily) style.fontFamily = fontFamily
       const filledPrimitive = kind === 'image' && item.primitive !== 'sprite' && item.enableFill
       if (kind === 'image' && !filledPrimitive) Object.assign(style, shape(item.primitive, argb(item.imageColor, 0xffffffff)))
@@ -401,13 +549,13 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
     }
 
     // Percentage-sized children need the full canvas aspect ratio inside the frame.
-    const stageFrame = { border: 0, boxShadow: 'inset 0 0 0 1px #40b8cf' }
+    const stageFrame = { border: 0 }
     function artwork(boxes, snap, canvasWidth, canvasHeight, zoom, fontFamily) {
       return e(PlaySurface, { boxes, canvasWidth, canvasHeight, fontFamily,
         fallback: () => e(MaskedControls, { boxes, canvasWidth, canvasHeight,
           renderControl: item => renderControl(item, snap, canvasWidth, canvasHeight, zoom, fontFamily) }) })
     }
-    function ExportPreview({ snapshot, fontFamily }) {
+    function ExportPreview({ snapshot, fontFamily, backdrop = 'checker' }) {
       const ref = React.useRef(null)
       const [size, setSize] = React.useState({ width: 560, height: 300 })
       React.useEffect(() => {
@@ -419,8 +567,35 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       const width = Math.max(1, Math.min(size.width, size.height * cw / ch))
       const boxes = snapshot.boxes.filter(box => box.kind !== 'server-container' && box.visible && box.visibleInHierarchy !== false)
       return e('div', { ref, className: 'qxsim-export-canvas' },
-        e('div', { className: 'qxsim-stage', 'data-export-preview-id': snapshot.selectedId, style: { ...stageFrame, width: `${width}px`, aspectRatio: `${cw}/${ch}` } },
+        e('div', { className: 'qxsim-stage', 'data-backdrop': backdrop, 'data-export-preview-id': snapshot.selectedId, style: { ...stageFrame, width: `${width}px`, aspectRatio: `${cw}/${ch}` } },
           artwork(boxes, snapshot, cw, ch, width / cw, fontFamily)))
+    }
+    function SaveDialog({ savePath, setSavePath, saving, error, onClose, onSubmit }) {
+      const dialogRef = React.useRef(null)
+      const downOnSelf = React.useRef(false)
+      React.useLayoutEffect(() => {
+        const el = dialogRef.current
+        if (el && !el.open) el.showModal?.()
+      }, [])
+      return e('dialog', {
+        ref: dialogRef,
+        className: 'qxsim-modal qxsim-save-dialog',
+        'aria-label': t('保存到工作区'),
+        onCancel: event => { event.preventDefault(); if (!saving) onClose() },
+        onMouseDown: event => { downOnSelf.current = event.target === event.currentTarget },
+        onClick: event => {
+          if (saving || !downOnSelf.current || event.target !== event.currentTarget) return
+          const r = event.currentTarget.getBoundingClientRect()
+          if (r.width > 0 && (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom)) onClose()
+        },
+      },
+        e('form', { onSubmit: event => { event.preventDefault(); onSubmit() } },
+          e('h2', null, t('保存到工作区')),
+          e('label', null, t('存档相对路径'), e('input', { autoFocus: true, required: true, value: savePath, disabled: saving, onChange: event => setSavePath(event.target.value) })),
+          error ? e('div', { role: 'alert' }, t(error)) : null,
+          e('footer', null,
+            e('button', { className: 'qxsim-action', type: 'button', disabled: saving, onClick: onClose }, t('取消')),
+            e('button', { className: 'qxsim-action primary', type: 'submit', disabled: saving || !savePath.trim() }, saving ? t('保存中…') : t('保存')))))
     }
 
     function SimulatorView({ sessionId }) {
@@ -469,6 +644,16 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       const [page, setPage] = React.useState('ui'); const [inspectorTab, setInspectorTab] = React.useState('base')
       const [tutorialLocation, setTutorialLocation] = React.useState(null)
       const [zoom, setZoom] = React.useState('fit'); const [hiddenCanvasIds, setHiddenCanvasIds] = React.useState({}); const [search, setSearch] = React.useState(''); const [addMode, setAddMode] = React.useState('template')
+      const [backdrop, setBackdrop] = React.useState(readStoredBackdrop)
+      const changeBackdrop = React.useCallback((next) => {
+        setBackdrop(next)
+        writeStoredBackdrop(next)
+      }, [])
+      const [cleanPreview, setCleanPreview] = React.useState(false)
+      const [tempCleanPreview, setTempCleanPreview] = React.useState(false)
+      const [selectionHidden, setSelectionHidden] = React.useState(false)
+      const [nudgePreview, setNudgePreview] = React.useState(null)
+      const nudgeRef = React.useRef(null)
       const [collapsedByAsset, setCollapsedByAsset] = React.useState({})
       const query = search.trim().toLowerCase()
       const treeList = React.useRef(null)
@@ -482,8 +667,46 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       const [selectedScriptId, setSelectedScriptId] = React.useState('')
       const [scriptDraft, setScriptDraft] = React.useState(null)
       const [logicDraft, setLogicDraft] = React.useState({ version: 1, rules: [], dirty: false })
+      const projectEpoch = React.useRef(0)
+      const pendingFlushes = React.useRef(new Set())
+      const registerFlush = React.useCallback((entry) => {
+        const item = typeof entry === 'function' ? { flush: entry, isPending: () => false } : entry
+        pendingFlushes.current.add(item)
+        return () => pendingFlushes.current.delete(item)
+      }, [])
+      const flushPendingCommits = React.useCallback(() => {
+        for (const item of [...pendingFlushes.current]) item.flush()
+      }, [])
+      const hasPendingCommits = React.useCallback(() => {
+        for (const item of pendingFlushes.current) {
+          if (item.isPending?.()) return true
+        }
+        return false
+      }, [])
+      const logicBaseline = React.useMemo(() => buildLogicBaseline(snap?.serverLogic), [snap?.serverLogic])
+      const logicBaselineRef = React.useRef(logicBaseline)
+      logicBaselineRef.current = logicBaseline
+      function getLogicBaseline(serverLogic = snapRef.current?.serverLogic) {
+        if (logicBaselineRef.current.source === serverLogic) return logicBaselineRef.current
+        const built = buildLogicBaseline(serverLogic)
+        logicBaselineRef.current = built
+        return built
+      }
+      const draftDirty = Boolean(logicDraft.dirty || scriptDraft?.dirty || syncDraft)
       const hasDraft = React.useRef(false)
-      React.useLayoutEffect(() => { hasDraft.current = Boolean(logicDraft.dirty || scriptDraft?.dirty || syncDraft) }, [logicDraft, scriptDraft, syncDraft])
+      React.useLayoutEffect(() => { hasDraft.current = draftDirty }, [draftDirty])
+      React.useEffect(() => {
+        if (readOnly || browserAudioMutedByDefault()) return
+        const onBeforeUnload = (event) => {
+          const pending = hasPendingCommits()
+          if (pending) flushPendingCommits()
+          if (!snapRef.current?.storage?.dirty && !hasDraft.current && !pending) return
+          event.preventDefault()
+          event.returnValue = ''
+        }
+        window.addEventListener('beforeunload', onBeforeUnload)
+        return () => window.removeEventListener('beforeunload', onBeforeUnload)
+      }, [readOnly, hasPendingCommits, flushPendingCommits])
       const comparison = useComparison(snap, hiddenCanvasIds, setHiddenCanvasIds, patch, setNotice)
       const visible = React.useMemo(() => snap && visibleControls(snap.boxes, snap.tree, hiddenCanvasIds),
         [snap?.boxes, snap?.tree, hiddenCanvasIds])
@@ -491,6 +714,8 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         const previous = snapRef.current
         snapRef.current = next; setSnap(next)
         if (replaceProject) {
+          projectEpoch.current += 1
+          pendingFlushes.current.clear()
           localHistory.current = { undo: [], redo: [] }
           // Different files (or two versions of one file) can share IDs and revisions.
           resetProject(); setSyncDraft(false); setReloadNotice('')
@@ -567,6 +792,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       // Agent requests share the editor's queue, but keep the revision observed by
       // the caller instead of rebasing the change onto a newer UI edit.
       React.useEffect(() => connectTools?.(task => {
+        flushPendingCommits()
         const run = () => task({
           request: (action, body) => callApi(sessionId, action, body),
           hasDraft: hasDraft.current,
@@ -575,7 +801,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         const result = queueRef.current.then(run, run)
         queueRef.current = result.catch(() => {})
         return result
-      }), [sessionId])
+      }), [sessionId, flushPendingCommits])
       function patch(op, assetType = '') {
         const run = async () => {
           const current = snapRef.current
@@ -600,6 +826,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         setNotice(t('控件索引已修改。请选择上方「全量替换脚本索引」或「复制提示词给 AI」。'))
       }
       async function copyGuidChanges() {
+        flushPendingCommits()
         await saveScriptDraft()
         await saveLogicDraft()
         await queueRef.current
@@ -626,7 +853,139 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         catch { setNotice(t('存档已保存。剪贴板不可用，可从下方文本框手动复制提示词。')) }
         return prompt
       }
-      const commit = (key, value) => void patch(current => ({ op: 'set', key, value: typeof value === 'function' ? value(current.inspector.fields.find(field => field.key === key)?.value) : value })).catch(() => {})
+      const patchRef = React.useRef(patch)
+      patchRef.current = patch
+      const commit = React.useCallback((key, value, id = snapRef.current?.inspector?.id, targetAsset = snapRef.current?.asset?.type) => {
+        if (!id) return Promise.resolve()
+        setSelectionHidden(false)
+        const epoch = projectEpoch.current
+        return patchRef.current(current => {
+          if (projectEpoch.current !== epoch) return null
+          const baseValue = current.inspector?.id === id
+            ? current.inspector.fields.find(field => field.key === key)?.value
+            : current.boxes?.find(box => box.id === id)?.[key]
+          return { op: 'set', id, key, value: typeof value === 'function' ? value(baseValue) : value }
+        }, targetAsset).catch(() => {})
+      }, [])
+
+      React.useEffect(() => {
+        setSelectionHidden(false)
+        setNudgePreview(null)
+      }, [snap?.selectedId, snap?.asset?.type])
+
+      React.useEffect(() => {
+        const flushNudge = () => {
+          const pending = nudgeRef.current
+          if (!pending) return
+          clearTimeout(pending.timer)
+          nudgeRef.current = null
+          const { id, assetType: targetAsset, canvasId, values } = pending
+          void patchRef.current(current => {
+            if (current.asset?.type !== targetAsset || current.canvasId !== canvasId) return null
+            return { op: 'setRects', rows: [{ id, values }] }
+          }, targetAsset).catch(() => {}).finally(() => {
+            setNudgePreview(prev => prev?.id === id ? null : prev)
+          })
+        }
+        const unregister = registerFlush({ flush: flushNudge, isPending: () => Boolean(nudgeRef.current) })
+        return () => {
+          unregister()
+          flushNudge()
+        }
+      }, [registerFlush])
+
+      React.useEffect(() => {
+        if (page !== 'ui') {
+          setTempCleanPreview(false)
+          return
+        }
+        const isEditable = target => Boolean(
+          target?.closest?.('input,textarea,select,[contenteditable=true],[contenteditable=""],[role=slider],.monaco-editor'),
+        )
+        const hasOpenModal = () => Boolean(
+          savePath !== null || picker || exportMode || fontSettingsOpen || playLauncher.overlay
+          || document.querySelector('dialog[open],.qxsim-save-dialog'),
+        )
+        const onKeyDown = event => {
+          if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
+          if (isEditable(event.target) || hasOpenModal()) return
+          if ((event.key === '`' || event.code === 'Backquote') && !event.shiftKey) {
+            event.preventDefault()
+            setTempCleanPreview(true)
+            return
+          }
+          if (event.key === 'Escape') {
+            if (!comparison.mode && !document.querySelector('.qxsim-popover:not([hidden])')) {
+              setSelectionHidden(true)
+            }
+            return
+          }
+          if (readOnly) return
+          const step = event.shiftKey ? 10 : 1
+          const delta = {
+            ArrowLeft: [-step, 0],
+            ArrowRight: [step, 0],
+            ArrowUp: [0, step],
+            ArrowDown: [0, -step],
+          }[event.key]
+          if (!delta) return
+          const current = snapRef.current
+          if (!current) return
+          const box = current.boxes?.find(item => item.id === current.selectedId)
+          const row = current.tree?.find(item => item.id === current.selectedId)
+          if (!box || box.kind === 'server-container' || box.kind === 'fullscreen'
+            || (current.asset?.type === 'server-control-template' && row?.parentId === current.root?.id)) return
+          event.preventDefault()
+          setSelectionHidden(false)
+          const parent = current.boxes?.find(item => item.id === row?.parentId)
+          const inv = parent?.renderMatrix && invertMatrix(parent.renderMatrix)
+          const localDx = inv ? inv.a * delta[0] + inv.c * delta[1] : delta[0]
+          const localDy = inv ? inv.b * delta[0] + inv.d * delta[1] : delta[1]
+          const prev = nudgeRef.current
+          const sameTarget = prev && prev.id === box.id && prev.assetType === current.asset?.type && prev.canvasId === current.canvasId
+          if (prev && !sameTarget) {
+            clearTimeout(prev.timer)
+            const old = prev
+            nudgeRef.current = null
+            void patchRef.current({ op: 'setRects', rows: [{ id: old.id, values: old.values }] }, old.assetType).catch(() => {})
+          } else if (prev) {
+            clearTimeout(prev.timer)
+          }
+          const baseValues = sameTarget ? prev.values : { posX: box.posX, posY: box.posY }
+          const roundCoord = n => Math.round(n * 1000) / 1000
+          const values = {
+            posX: roundCoord(baseValues.posX + localDx),
+            posY: roundCoord(baseValues.posY + localDy),
+          }
+          setNudgePreview({ id: box.id, values })
+          const targetAsset = current.asset?.type
+          const canvasId = current.canvasId
+          const id = box.id
+          const timer = setTimeout(() => {
+            if (!nudgeRef.current || nudgeRef.current.id !== id) return
+            nudgeRef.current = null
+            void patchRef.current(cur => {
+              if (cur.asset?.type !== targetAsset || cur.canvasId !== canvasId) return null
+              return { op: 'setRects', rows: [{ id, values }] }
+            }, targetAsset).catch(() => {}).finally(() => {
+              setNudgePreview(cur => cur?.id === id ? null : cur)
+            })
+          }, SLIDER_DEBOUNCE_MS)
+          nudgeRef.current = { id, assetType: targetAsset, canvasId, values, timer }
+        }
+        const onKeyUp = event => {
+          if (event.key === '`' || event.code === 'Backquote') setTempCleanPreview(false)
+        }
+        const onBlur = () => setTempCleanPreview(false)
+        window.addEventListener('keydown', onKeyDown)
+        window.addEventListener('keyup', onKeyUp)
+        window.addEventListener('blur', onBlur)
+        return () => {
+          window.removeEventListener('keydown', onKeyDown)
+          window.removeEventListener('keyup', onKeyUp)
+          window.removeEventListener('blur', onBlur)
+        }
+      }, [page, readOnly, comparison.mode, savePath, picker, exportMode, fontSettingsOpen, playLauncher.overlay])
       async function refreshSelectedImage() {
         const { imageId, imageSource } = snapRef.current?.boxes?.find(item => item.id === snapRef.current.selectedId) || {}
         if (!isRemoteImage(imageId, imageSource)) return
@@ -675,8 +1034,11 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
           if (history.undo.length > 50) history.undo.shift()
           history.redo.length = 0
         }
-        const base = cloneServerLogic(snapRef.current.serverLogic)
-        setLogicDraft({ ...next, dirty: next.enabled !== base.enabled || next.playerCount !== base.playerCount || ['rules', 'variables', 'signalSchemas', 'mirrorCenter'].some(key => JSON.stringify(next[key]) !== JSON.stringify(base[key])) })
+        const { base, json } = getLogicBaseline()
+        const dirty = next.enabled !== base.enabled
+          || next.playerCount !== base.playerCount
+          || LOGIC_SECTIONS.some(key => logicSectionJson(next[key]) !== json[key])
+        setLogicDraft({ ...next, dirty })
       }
       function historyAction(direction) {
         if (readOnly || scriptDraft?.dirty || syncDraft) return
@@ -714,12 +1076,13 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         }
         const next = await patch({ op: 'setServerLogic', logic: sanitizeLogic(draft) })
         setLogicDraft(prev => prev === draft ? cloneServerLogic(next.serverLogic) : prev)
-        setNotice('服务端逻辑已保存到当前存档')
+        setNotice(t('服务端逻辑已保存到当前存档'))
       }
       function saveLogicDraftSilently() {
         void saveLogicDraft({ silent: true }).catch(() => {})
       }
       async function leavePage(nextPage) {
+        flushPendingCommits()
         if (scriptDraft?.dirty) {
           try { await saveScriptDraft() } catch { return }
         }
@@ -752,15 +1115,19 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       }
       async function selectAsset(assetType) {
         if (snapRef.current?.asset?.type === assetType) return
+        flushPendingCommits()
         try {
           const next = await patch({ op: 'selectAsset', assetType })
           setSearch(''); setAddMode(assetType === 'client-control-template' ? 'template' : 'child')
           setNotice(t`已切换到存档内的${t(next.asset.label)}`)
         } catch {}
       }
-      function selectRow(id) {
-        void patch({ op: 'select', id }).then(() => setPane(tutorial.step?.id === 'select-control' ? 'tree' : 'properties')).catch(() => {})
-      }
+      const tutorialStepIdRef = React.useRef(null)
+      const selectRow = React.useCallback((id) => {
+        flushPendingCommits()
+        setSelectionHidden(false)
+        void patchRef.current({ op: 'select', id }).then(() => setPane(tutorialStepIdRef.current === 'select-control' ? 'tree' : 'properties')).catch(() => {})
+      }, [flushPendingCommits])
       async function openClientGuids() {
         await selectAsset('client-control-template')
         setPane(snapRef.current.inspector ? 'properties' : 'tree')
@@ -777,6 +1144,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       }
       async function exportFile(format, arg = '', options = {}) {
         try {
+          flushPendingCommits()
           await queueRef.current.catch(() => {})
           await saveScriptDraft()
           await saveLogicDraft()
@@ -789,6 +1157,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       }
       async function openPartialExport(format) {
         try {
+          flushPendingCommits()
           await queueRef.current
           await saveScriptDraft()
           await saveLogicDraft()
@@ -797,6 +1166,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       }
       function loadWorkspaceArchive(path, { reload = false, confirmed = false } = {}) {
         if (!path) return
+        flushPendingCommits()
         const load = async () => {
           const current = snapRef.current
           // A click can commit the previous field on blur. Check after that patch.
@@ -824,7 +1194,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         if (reloading) return
         setReloading(true); setReloadNotice('')
         try { await loadWorkspaceArchive(snap.storage.path, { reload: true }) }
-        catch (reason) { setError(t`重载失败，已保留当前编辑内容。${reason.message || String(reason)}`) }
+        catch (reason) { setError(t`重载失败，已保留当前编辑内容。${t(reason?.message || String(reason))}`) }
         finally { setReloading(false) }
       }
       async function importFile(file) {
@@ -832,15 +1202,17 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         const format = file.name.toLowerCase().endsWith('.gia') ? 'gia' : file.name.toLowerCase().endsWith('.json') ? 'json' : file.name.toLowerCase().endsWith('.lua') ? 'lua' : ''
         if (!format) { setError(t('仅支持 .json、.gia 或 .lua 文件')); return }
         try {
+          flushPendingCommits()
           await queueRef.current.catch(() => {})
           const result = await callApi(sessionId, 'import', { format, filename: file.name, data: await fileBase64(file) })
           accept(result.snapshot, { replaceProject: true }); setError('')
-          setNotice([t`已导入 ${file.name}`, ...(result.warnings || [])].join('\n'))
+          setNotice([t`已导入 ${file.name}`, ...(result.warnings || []).map(warning => t(warning))].join('\n'))
         } catch (reason) { setError(t`导入 ${file.name} 失败：${t(reason?.message || String(reason))}`) }
         finally { if (fileInputRef.current) fileInputRef.current.value = '' }
       }
       function startPlay() {
         void playLauncher.open(async () => {
+          flushPendingCommits()
           await queueRef.current.catch(() => {})
           await saveScriptDraft()
           await saveLogicDraft()
@@ -852,6 +1224,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         if (saving || !savePath?.trim()) return
         setSaving(true)
         try {
+          flushPendingCommits()
           await saveScriptDraft()
           await saveLogicDraft()
           await queueRef.current.catch(() => {})
@@ -868,6 +1241,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         if (snap?.inspector?.kind === 'server-container') setInspectorTab('base')
       }, [snap?.inspector?.kind])
       async function prepareTutorial() {
+        flushPendingCommits()
         await queueRef.current
         await saveScriptDraft()
         await saveLogicDraft()
@@ -906,12 +1280,58 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       const tutorial = useQuickStart({ sessionId, info: quickStart, snap, page, locate: locateTutorial, exported, syncStatus,
         openWorkspace: () => setPicker('guide'), prepare: prepareTutorial,
         suspended: Boolean(picker) || savePath !== null || Boolean(exportMode) || fontSettingsOpen || Boolean(playLauncher.overlay) })
+      tutorialStepIdRef.current = tutorial.step?.id || null
       React.useEffect(() => {
         if (picker !== 'starting') return
         setPicker(null)
         tutorial.start()
       }, [picker])
-      if (!snap) return e('div', { className: 'qxsim', 'data-qxqy-font-ui': '', 'data-theme': theme, 'data-qxsim-session-id': sessionId }, e('div', { className: 'qxsim-status error' }, error || t('正在载入千星沙箱…')))
+      const assetType = snap?.asset?.type || ''
+      const assetTypeRef = React.useRef(assetType)
+      assetTypeRef.current = assetType
+      const clientTemplates = assetType === 'client-control-template'
+      const collapsed = assetType ? collapsedByAsset[assetType] : undefined
+      const filteredRows = React.useMemo(() => {
+        if (!snap) return []
+        if (query) return snap.tree.filter(row => `${row.name} ${row.label} ${t(row.label)}`.toLowerCase().includes(query))
+        if (collapsed?.size) return snap.tree.filter(row => !row.ancestorIds.some(id => collapsed.has(id)))
+        return snap.tree
+      }, [snap?.tree, query, collapsed, locale])
+      const hasCollapsed = React.useMemo(
+        () => Boolean(snap && collapsed?.size && snap.tree.some(row => row.childCount && collapsed.has(row.id))),
+        [snap?.tree, collapsed],
+      )
+      const selectedRow = React.useMemo(
+        () => snap?.tree.find((row) => row.id === snap.selectedId) || null,
+        [snap?.tree, snap?.selectedId],
+      )
+      const parentCandidates = React.useMemo(
+        () => clientTemplates && selectedRow && snap
+          ? snap.tree.filter((row) => row.id !== selectedRow.id && !(row.ancestorIds || []).includes(selectedRow.id))
+          : [],
+        [clientTemplates, snap?.tree, selectedRow],
+      )
+      const toggleCanvasVisible = React.useCallback((event, id) => {
+        event.stopPropagation()
+        setHiddenCanvasIds((prev) => {
+          const next = { ...prev }
+          if (next[id]) delete next[id]
+          else next[id] = true
+          return next
+        })
+      }, [])
+      const toggleBranch = React.useCallback((event, id) => {
+        event.stopPropagation()
+        const type = assetTypeRef.current
+        if (!type) return
+        setCollapsedByAsset(current => {
+          const ids = new Set(current[type])
+          if (ids.has(id)) ids.delete(id)
+          else ids.add(id)
+          return { ...current, [type]: ids }
+        })
+      }, [])
+      if (!snap) return e('div', { className: 'qxsim', 'data-qxqy-font-ui': '', 'data-theme': theme, 'data-qxsim-session-id': sessionId }, e('div', { className: 'qxsim-status error' }, error ? t(error) : t('正在载入千星沙箱…')))
       const canvasWidth = snap.canvas.width; const canvasHeight = snap.canvas.height
       const activeRatio = ratioText(canvasWidth, canvasHeight)
       const devicePresets = (snap.canvas.presets || []).filter((preset) => preset.platform === snap.canvas.platform)
@@ -921,58 +1341,31 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         if (!candidates.length) return
         // 换设备时保持当前屏幕比例，没有同比例预设才落到该设备第一个画布。
         const target = candidates.find((preset) => presetRatio(preset) === activeRatio) || candidates[0]
-        void patch({ op: 'setCanvas', canvasId: target.id }).then(() => setNotice(t`已切换到${target.label}`)).catch(() => {})
+        void patch({ op: 'setCanvas', canvasId: target.id }).then(() => setNotice(t`已切换到${t(target.label)}`)).catch(() => {})
       }
-      const clientTemplates = snap.asset?.type === 'client-control-template'
       const canInspectorScript = !readOnly && Boolean(snap.inspector && snap.inspector.kind !== 'server-container')
       const canEditControlGuid = !readOnly && Boolean(snap.inspector && (snap.inspector.kind !== 'server-container' || snap.asset?.type === 'server-control-template'))
       const { excluded: canvasHiddenIds, boxes: renderBoxes } = visible
       const selectionBox = snap.boxes.find(box => box.id === snap.selectedId && box.kind !== 'server-container' && !canvasHiddenIds.has(box.id))
-      function renderStage(boxes, scale, handlers, label) {
+      const hideSelection = cleanPreview || tempCleanPreview || selectionHidden
+      function renderStage(boxes, scale, handlers, label, previewById = null) {
         const ghost = handlers && comparison.mode && comparison.ghost
+        const activeSelectionBox = selectionBox && (previewById?.[selectionBox.id] || selectionBox)
         return e(React.Fragment, null,
           label && e('div', { className: 'qxsim-stage-label' }, e('b', null, clientTemplates ? t('Lua 模板预览') : t('界面控件组')),
             e('span', { className: 'qxsim-platform-tag' }, snap.canvas.platform), e('span', null, t`${activeRatio} / ${canvasWidth}×${canvasHeight} / 左下原点`),
-            selectionBox?.visibleInHierarchy === false && e('span', null, t('初始状态隐藏，仅显示选框'))),
-          e('div', { className: 'qxsim-stage', style: { ...stageFrame, width: '100%', aspectRatio: `${canvasWidth} / ${canvasHeight}` }, ...handlers },
+            activeSelectionBox?.visibleInHierarchy === false && !hideSelection && e('span', null, t('初始状态隐藏，仅显示选框'))),
+          e('div', { className: 'qxsim-stage', 'data-backdrop': backdrop, style: { ...stageFrame, width: '100%', aspectRatio: `${canvasWidth} / ${canvasHeight}` }, ...handlers },
             e(UIVfxEffects, { key: `${sessionId}:${snap.asset?.type}:${snap.asset?.currentTemplateId}`, boxes, canvasWidth, canvasHeight }),
             artwork(boxes, snap, canvasWidth, canvasHeight, scale, fontFamily),
-            handlers && selectionBox && renderControl(selectionBox, snap, canvasWidth, canvasHeight, scale, fontFamily, true),
-            ghost && selectionBox && e('div', { className: 'qxsim-ab-ghost', style: controlTransformStyle({ ...ghost, centerX: ghost.posX, centerY: ghost.posY }, canvasWidth, canvasHeight) })))
+            !hideSelection && handlers && activeSelectionBox && renderControl(activeSelectionBox, snap, canvasWidth, canvasHeight, scale, fontFamily, true),
+            !hideSelection && ghost && activeSelectionBox && e('div', { className: 'qxsim-ab-ghost', style: controlTransformStyle({ ...ghost, centerX: ghost.posX, centerY: ghost.posY }, canvasWidth, canvasHeight) })))
       }
-      function toggleCanvasVisible(event, id) {
-        event.stopPropagation()
-        setHiddenCanvasIds((prev) => {
-          const next = { ...prev }
-          if (next[id]) delete next[id]
-          else next[id] = true
-          return next
-        })
-      }
-      const assetType = snap.asset.type
-      const collapsed = collapsedByAsset[assetType]
-      const filteredRows = query
-        ? snap.tree.filter(row => `${row.name} ${row.label} ${t(row.label)}`.toLowerCase().includes(query))
-        : collapsed?.size ? snap.tree.filter(row => !row.ancestorIds.some(id => collapsed.has(id))) : snap.tree
-      const hasCollapsed = snap.tree.some(row => row.childCount && collapsed?.has(row.id))
       const toggleAllLabel = hasCollapsed ? t('展开所有层级') : t('收起所有层级')
       function toggleAll() {
         const ids = hasCollapsed ? new Set() : new Set(snap.tree.filter(row => row.childCount).map(row => row.id))
         setCollapsedByAsset(current => ({ ...current, [assetType]: ids }))
       }
-      function toggleBranch(event, id) {
-        event.stopPropagation()
-        setCollapsedByAsset(current => {
-          const ids = new Set(current[assetType])
-          if (ids.has(id)) ids.delete(id)
-          else ids.add(id)
-          return { ...current, [assetType]: ids }
-        })
-      }
-      const selectedRow = snap.tree.find((row) => row.id === snap.selectedId)
-      const parentCandidates = clientTemplates && selectedRow
-        ? snap.tree.filter((row) => row.id !== selectedRow.id && !(row.ancestorIds || []).includes(selectedRow.id))
-        : []
       const selectedParentId = selectedRow?.parentId || snap.root.id
       const deleteLabel = clientTemplates && selectedRow?.depth === 0 ? t('删除当前模板') : t('删除当前控件')
       const showSave = saveToWorkspace && (snap.storage?.dirty || scriptDraft?.dirty || logicDraft.dirty)
@@ -993,15 +1386,10 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
           initialId: clientTemplates ? snap.selectedId : '',
           onClose: () => setExportMode(''),
           onExport: options => exportFile(exportMode, exportMode === 'gia-partial' ? 'client-control-template' : '', options),
-          renderPreview: snapshot => e(ExportPreview, { snapshot, fontFamily }) }) : null,
+          renderPreview: snapshot => e(ExportPreview, { snapshot, fontFamily, backdrop }) }) : null,
         fontSettingsOpen ? e(FontSettings, { onClose: () => setFontSettingsOpen(false) }) : null,
         page === 'script' && error ? e('div', { className: 'qxsim-status error', role: 'alert' }, t(error)) : null,
-        savePath !== null ? e('div', { className: 'qxsim-save-overlay' },
-          e('form', { className: 'qxsim-save-dialog', role: 'dialog', 'aria-modal': true, 'aria-label': t('保存到工作区'), onSubmit: event => { event.preventDefault(); void saveWorkspace() } },
-            e('h2', null, t('保存到工作区')),
-            e('label', null, t('存档相对路径'), e('input', { autoFocus: true, required: true, value: savePath, disabled: saving, onChange: event => setSavePath(event.target.value) })),
-            error ? e('div', { role: 'alert' }, t(error)) : null,
-            e('footer', null, e('button', { className: 'qxsim-action', type: 'button', disabled: saving, onClick: () => setSavePath(null) }, t('取消')), e('button', { className: 'qxsim-action primary', type: 'submit', disabled: saving || !savePath.trim() }, saving ? t('保存中…') : t('保存'))))) : null,
+        savePath !== null ? e(SaveDialog, { savePath, setSavePath, saving, error, onClose: () => setSavePath(null), onSubmit: () => void saveWorkspace() }) : null,
         !readOnly && e('input', { ref: fileInputRef, hidden: true, type: 'file', accept: '.json,.gia,.lua,application/json,application/octet-stream,text/plain', onChange: event => void importFile(event.target.files?.[0]) }),
         e(Toolbar, { readOnly, snap, page, onPage: leavePage, onWorkspace: () => setPicker('open'), onImport: () => fileInputRef.current?.click(),
           historyButtons: !readOnly && ['undo', 'redo'].map((direction, i) => e('button', { key: direction, className: 'qxsim-action',
@@ -1019,7 +1407,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
           e('summary', null, t`上次导出说明（${exportWarnings.length} 项，请核对导入后的效果）`),
           e('button', { className: 'qxsim-action', onClick: () => setExportWarnings([]) }, t('关闭导出说明')),
           e('ul', null, exportWarnings.map((warning, index) => e('li', { key: index }, t(warning))))) : null,
-        readOnly && !snap.storage?.path ? e('div', { className: 'qxsim-empty' }, snap.previewError || t('等待工作区存档')) :
+        readOnly && !snap.storage?.path ? e('div', { className: 'qxsim-empty' }, snap.previewError ? t(snap.previewError) : t('等待工作区存档')) :
         page === 'ui' ? e('div', { className: 'qxsim-main', 'data-pane': pane },
           e('div', { className: 'qxsim-pane-switch' },
             [['properties', '属性'], ['tree', '层级']].map(([id, label]) => e('button', { key: id, 'aria-pressed': pane === id, onClick: () => setPane(id) }, t(label)))),
@@ -1033,22 +1421,27 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
               e('button', { className: clientTemplates ? '' : 'active', title: t('编辑存档内的服务端 UI 控件'), onClick: () => void selectAsset('server-control-template') }, t('UI控件-服务端')),
               e('button', { className: clientTemplates ? 'active' : '', title: t('编辑存档内的客户端控件模板'), onClick: () => void selectAsset('client-control-template') }, t('UI控件-客户端'))),
             e('label', { className: 'qxsim-search' }, icon(Search), e('input', { value: search, placeholder: clientTemplates ? t('搜索模板或控件') : t('搜索控件'), onChange: (event) => setSearch(event.target.value) }), search ? e('button', { onClick: () => setSearch('') }, '×') : null),
-            e('div', { className: 'qxsim-tree-scroll', ref: treeList }, filteredRows.length ? filteredRows.map((row) => {
-              const meta = KIND_META[row.kind] || [Square, row.label]
-              const template = clientTemplates && row.depth === 0
-              const canvasHidden = canvasHiddenIds.has(row.id)
-              const selfHidden = Boolean(hiddenCanvasIds[row.id])
-              const closed = collapsed?.has(row.id)
-              const toggleLabel = closed ? t`展开 ${row.name}` : t`收起 ${row.name}`
-              return e('div', { key: row.id, className: `qxsim-row${template ? ' template-root' : ''}${row.id === snap.selectedId ? ' active' : ''}${canvasHidden ? ' canvas-hidden' : ''}`, style: { paddingLeft: 6 + row.depth * 14 }, title: `${t(meta[1])} / ${row.name} / GUID ${row.guid ?? row.id}`, onClick: () => selectRow(row.id) },
-                row.childCount && !query ? e('button', { className: 'qxsim-chevron', type: 'button', title: toggleLabel, 'aria-label': toggleLabel,
-                  'aria-expanded': !closed, onClick: event => toggleBranch(event, row.id) }, icon(closed ? ChevronRight : ChevronDown, 14))
-                  : e('span', { className: 'qxsim-chevron' }),
-                e('span', { className: 'qxsim-kind' }, icon(meta[0], 15)),
-                e('div', { className: 'qxsim-row-name' }, e('span', { className: 'qxsim-row-label' }, row.name), template && e('span', { className: 'qxsim-template-id' }, t('模板'), ` #${row.guid ?? row.id}`)),
-                e('span', { className: 'qxsim-row-end' }, row.incomplete ? e('span', { className: 'qxsim-incomplete' }, t('暂不支持')) : null,
-                  e('button', { className: `qxsim-eye${selfHidden ? ' off' : ''}`, type: 'button', title: selfHidden ? t('在画布上显示（不影响控件初始可见性）') : t('在画布上隐藏（不影响控件初始可见性）'), 'aria-label': t`${row.name}画布可见性`, 'aria-pressed': !selfHidden, onClick: (event) => toggleCanvasVisible(event, row.id) }, icon(selfHidden ? EyeOff : Eye, 15))))
-            }) : e('div', { className: 'qxsim-empty' }, t('没有匹配的控件'))),
+            e('div', { className: 'qxsim-tree-scroll', ref: treeList }, filteredRows.length ? filteredRows.map((row) => e(TreeRow, {
+              key: row.id,
+              id: row.id,
+              guid: row.guid,
+              kind: row.kind,
+              name: row.name,
+              label: row.label,
+              depth: row.depth,
+              childCount: row.childCount,
+              incomplete: Boolean(row.incomplete),
+              template: Boolean(clientTemplates && row.depth === 0),
+              active: row.id === snap.selectedId,
+              canvasHidden: canvasHiddenIds.has(row.id),
+              selfHidden: Boolean(hiddenCanvasIds[row.id]),
+              closed: Boolean(collapsed?.has(row.id)),
+              searching: Boolean(query),
+              locale,
+              onSelect: selectRow,
+              onToggleBranch: toggleBranch,
+              onToggleVisible: toggleCanvasVisible,
+            })) : e('div', { className: 'qxsim-empty' }, t('没有匹配的控件'))),
             !readOnly && e('div', { className: 'qxsim-tree-foot', hidden: !adding && !(clientTemplates && selectedRow) },
               clientTemplates && selectedRow ? e('div', { className: 'qxsim-hierarchy' }, e('div', { className: 'qxsim-hierarchy-head' }, e('strong', null, t('层级与模板边界')), e('span', null, selectedRow.name)), e('div', { className: 'qxsim-parent-row' }, e('select', { 'aria-label': t('父级控件'), value: selectedParentId, onChange: (event) => void patch({ op: 'reparent', id: selectedRow.id, parentId: event.target.value }).then(() => setNotice(event.target.value === snap.root.id ? t('已提升为可实例化顶层模板') : t('已调整控件父级'))).catch(() => {}) }, e('option', { value: snap.root.id }, t('顶层模板（可实例化）')), parentCandidates.map((row) => e('option', { key: row.id, value: row.id }, `${'　'.repeat(row.depth)}${row.name}`))), e('button', { title: t('在同级中上移'), disabled: selectedRow.siblingIndex <= 0, onClick: () => void patch({ op: 'moveSibling', id: selectedRow.id, direction: 'up' }).catch(() => {}) }, '↑'), e('button', { title: t('在同级中下移'), disabled: selectedRow.siblingIndex >= selectedRow.siblingCount - 1, onClick: () => void patch({ op: 'moveSibling', id: selectedRow.id, direction: 'down' }).catch(() => {}) }, '↓')), e('div', { className: 'qxsim-hierarchy-note' }, selectedRow.depth === 0 ? t('该节点会写入独立 UIControlTemplate，可直接作为 prefabId。') : t`当前为第 ${selectedRow.depth} 层子控件，不会单独成为 prefabId。`)) : null,
               adding && e('div', { className: 'qxsim-palette-head' }, e('span', { title: clientTemplates && addMode === 'template' ? t('新增独立可实例化模板') : t`添加到${selectedRow ? selectedRow.name : t('当前控件')}` }, clientTemplates && addMode === 'template' ? t('新增顶层模板') : t`添加到${selectedRow ? `“${selectedRow.name}”` : t('当前控件')}`), clientTemplates ? e('span', { className: 'qxsim-add-mode' }, e('button', { className: addMode === 'template' ? 'active' : '', onClick: () => setAddMode('template') }, t('顶层')), e('button', { className: addMode === 'child' ? 'active' : '', onClick: () => setAddMode('child') }, t('子控件'))) : null),
@@ -1060,11 +1453,56 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
               devicePresets.map((preset) => e('option', { key: preset.id, value: preset.id }, `${presetRatio(preset)} / ${preset.width}×${preset.height}`))),
             e('select', { className: 'qxsim-control', 'aria-label': t('按键图标预览'), title: t('按键图标预览'), value: snap.keyHintDevice || 'auto', onChange: event => void patch({ op: 'setKeyHintDevice', device: event.target.value }).catch(() => {}) },
               [['auto', '按键：跟随画布'], ['keyboard', '按键：键鼠'], ['controller', '按键：手柄']].map(([value, label]) => e('option', { key: value, value }, t(label)))),
-            e('select', { className: 'qxsim-control zoom', 'aria-label': t('画布缩放'), value: zoom, onChange: (event) => setZoom(event.target.value) }, [['fit', t('适应')], ['0.25', '25%'], ['0.5', '50%'], ['0.75', '75%'], ['1', '100%']].map(([value, label]) => e('option', { key: value, value }, label)))),
-            e(Board, { snap, comparison, boxes: renderBoxes, renderStage, zoom, onPick: (point, id) => {
-              setPane('properties'); setSearch('')
-              void patch(id ? { op: 'select', id } : { op: 'pick', ...point }).catch(() => {})
-            } }),
+            e('div', { className: 'qxsim-stage-tools' },
+              e('div', { className: 'qxsim-backdrop-pills', role: 'group', 'aria-label': t('舞台底纹') },
+                STAGE_BACKDROPS.map(([id, label]) => {
+                  const text = t(label)
+                  return e('button', {
+                    key: id,
+                    type: 'button',
+                    className: 'qxsim-backdrop-pill',
+                    'data-backdrop-swatch': id,
+                    title: text,
+                    'aria-label': text,
+                    'aria-pressed': backdrop === id,
+                    onClick: () => changeBackdrop(id),
+                  })
+                })),
+              e('button', {
+                type: 'button',
+                className: 'qxsim-iconbtn qxsim-clean-preview',
+                'aria-label': t('纯净预览'),
+                'aria-pressed': cleanPreview || tempCleanPreview,
+                title: t('纯净预览（隐藏选框，按住 ` 键临时预览）'),
+                onClick: () => setCleanPreview(prev => !prev),
+              }, icon(cleanPreview || tempCleanPreview ? EyeOff : Eye, 15))),
+            e('select', { className: 'qxsim-control zoom', 'aria-label': t('画布缩放'), value: String(zoom), onChange: (event) => setZoom(event.target.value) },
+              !ZOOM_PRESETS.some(([value]) => value === String(zoom))
+                ? e('option', { key: 'custom', value: String(zoom) }, `${Math.round(Number(zoom) * 100)}%`)
+                : null,
+              ZOOM_PRESETS.map(([value, label]) => e('option', { key: value, value }, value === 'fit' ? t(label) : label)))),
+            e(Board, {
+              snap,
+              comparison,
+              boxes: renderBoxes,
+              renderStage,
+              zoom,
+              onZoomChange: setZoom,
+              readOnly,
+              nudgePreview,
+              onRevealSelection: () => setSelectionHidden(false),
+              onHideSelection: () => setSelectionHidden(true),
+              onPick: (point, id) => {
+                flushPendingCommits()
+                setPane('properties'); setSearch('')
+                if (!id) {
+                  setSelectionHidden(true)
+                  return
+                }
+                setSelectionHidden(false)
+                void patch({ op: 'select', id }).catch(() => {})
+              },
+            }),
             error || snap.previewError ? e('div', { className: 'qxsim-status error', role: 'alert' }, '⚠ ', t(error || snap.previewError)) : e('div', { className: 'qxsim-status' }, e('span', null, t`● ${t(snap.asset?.label) || t('控件')}编辑`), e('span', null, notice || (selectedRow ? t`当前：${selectedRow.name}` : '')), e('span', { className: 'spacer' }), e('span', null, clientTemplates ? t('GIA 导出后可在 Lua 中按 prefabId 实例化') : t('字段在失焦或 Enter 时提交')))),
           e('aside', { className: 'qxsim-inspector', 'data-quick-start-target': 'inspector' }, snap.inspector ? e(React.Fragment, null,
             e('div', { className: 'qxsim-inspector-head' },
@@ -1079,7 +1517,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
               canInspectorScript ? e('button', { className: inspectorTab === 'script' ? 'active' : '', onClick: () => setInspectorTab('script') }, t('脚本')) : null),
             e('div', { className: 'qxsim-inspector-scroll' }, canInspectorScript && inspectorTab === 'script'
               ? e(ControlScriptTab, { snap, addScriptMounted: (controlId) => void addScript({ controlId, controlAsset: snap.asset?.type }).then(() => leavePage('script')), mountScriptTo, unmountScript, openScript: (id) => { setSelectedScriptId(id); leavePage('script') } })
-               : e(readOnly ? 'div' : React.Fragment, readOnly ? { inert: true } : null, e(BaseInspector, { key: `${snap.asset.type}:${snap.inspector.id}`, inspector: snap.inspector, commit, createStateChild, restoreFields: comparison.fields }),
+               : e(readOnly ? 'div' : React.Fragment, readOnly ? { inert: true } : null, e(BaseInspector, { key: `${snap.asset.type}:${snap.inspector.id}`, inspector: snap.inspector, assetType: snap.asset.type, commit, registerFlush, createStateChild, restoreFields: comparison.fields }),
                  !readOnly && ['animation', 'fullscreen'].includes(snap.inspector.kind) ? e(UIVfxPicker, { key: snap.selectedId,
                    item: snap.boxes.find(item => item.id === snap.selectedId), commit: (key, value) => patch({ op: 'set', key, value }) }) : null,
                 !readOnly && snap.boxes?.some(item => item.id === snap.selectedId && isRemoteImage(item.imageId, item.imageSource)) ? e('div', { className: 'qxsim-section-body' },

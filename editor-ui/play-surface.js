@@ -17,10 +17,32 @@ export function editorPaint(boxes) {
   })
 }
 
+export function adaptiveStageResolution(displayWidth, canvasWidth, devicePixelRatio = globalThis.devicePixelRatio || 1) {
+  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1
+  const maxResolution = Math.min(2, Math.max(1, dpr))
+  if (!(displayWidth > 0) || !(canvasWidth > 0)) return maxResolution
+  const physicalWidth = displayWidth * dpr
+  if (physicalWidth <= canvasWidth) return 1
+  const stepped = Math.ceil((physicalWidth / canvasWidth) * 2) / 2
+  return Math.min(maxResolution, Math.max(1, stepped))
+}
+
+function syncRendererResolution(instance, canvas, canvasWidth) {
+  const pixi = instance?.app?.renderer
+  if (!pixi || !canvas) return false
+  const displayWidth = canvas.getBoundingClientRect().width || canvas.clientWidth
+  const next = adaptiveStageResolution(displayWidth, canvasWidth)
+  if (pixi.resolution === next) return false
+  pixi.resolution = next
+  return true
+}
+
 export function createPlaySurface(React) {
   const e = React.createElement
   return function PlaySurface({ boxes, canvasWidth, canvasHeight, fontFamily, fallback }) {
     const ref = React.useRef(null)
+    const widthRef = React.useRef(canvasWidth)
+    widthRef.current = canvasWidth
     const [failed, setFailed] = React.useState('')
     function fallbackReason(stage, error) {
       const detail = `${stage}: ${error?.message || error}`
@@ -57,12 +79,26 @@ export function createPlaySurface(React) {
           renderer.clearNodes()
           renderer.fontFamily = fontFamily
         }
+        syncRendererResolution(renderer, canvas, canvasWidth)
         await renderer.render(editorPaint(boxes), canvasWidth, canvasHeight)
         if (active) canvas.dataset.ready = 'true'
       }
       paint().catch(error => { if (active) fallbackReason('Pixi render', error) })
       return () => { active = false }
     }, [renderer, failed, boxes, canvasWidth, canvasHeight, fontFamily])
+    React.useEffect(() => {
+      if (!renderer || failed || typeof ResizeObserver === 'undefined') return
+      const canvas = ref.current
+      if (!canvas) return
+      const observer = new ResizeObserver(() => {
+        if (canvas.dataset.ready !== 'true') return
+        if (syncRendererResolution(renderer, canvas, widthRef.current)) {
+          try { renderer.app?.render() } catch (error) { fallbackReason('Pixi resize', error) }
+        }
+      })
+      observer.observe(canvas)
+      return () => observer.disconnect()
+    }, [renderer, failed])
     if (failed) return e(React.Fragment, null, fallback(), e('small', {
       className: 'qxsim-compat', role: 'status', style: { position: 'absolute', right: 4, bottom: 4, pointerEvents: 'none',
         maxWidth: '90%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },

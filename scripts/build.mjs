@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { root, products, cleanGenerated } from './paths.mjs'
 import { distributable } from './distribution-filter.mjs'
 
-const external = ['@deepseek-ai/*', '@napi-rs/canvas', 'protobufjs']
+const external = ['@deepseek-ai/*', '@napi-rs/canvas', '@libav.js/variant-webm', 'mpg123-decoder', 'protobufjs']
 // The GIA codec parses its schema during import. Keep the full protobuf
 // implementation inside DSH bundles rather than relying on a host process's
 // mutable CommonJS module cache or dependency interop for protobuf.parse.

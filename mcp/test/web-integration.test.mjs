@@ -298,6 +298,33 @@ test('separate MCP and Web processes discover saves, retain paths and explicitly
   }
 })
 
+test('MCP publishes an isolated replay and reads Web edits without switching projects', { timeout: 60000 }, async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'qxqy-video-review-'))
+  let web, mcp
+  try {
+    web = await startWeb(workspace)
+    mcp = startMcp(workspace, web.url)
+    await initialize(mcp)
+    const { handle } = await callTool(mcp, 'qxqy_project_open')
+    const video = args => callTool(mcp, 'qxqy_studio_play', { handle, action: 'video', args })
+    const { videoId } = await video({ op: 'export', case: { events: [] }, duration: .1 })
+    await eventually(async () => (await video({ op: 'status', videoId })).status === 'ready', 'offline video')
+    const review = await video({ op: 'show', videoId })
+    assert.equal(review.url, `${web.url}/editor/play?video=1#${videoId}`)
+    const response = await fetch(`${web.url}/editor/api/video`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ op: 'annotate', videoId, at: .05, revision: 0, annotations: [{ type: 'box', targetId: 2, text: 'move title' }] }) })
+    assert.equal(response.status, 200)
+    assert.deepEqual((await video({ op: 'status', videoId })).markers, [.05])
+    assert.equal((await video({ op: 'show', videoId })).revision, 1)
+    const { notes } = await video({ op: 'get', videoId })
+    assert.equal(notes[0].annotations[0].text, 'move title')
+    assert.equal((await preview(web)).activePath, '')
+  } finally {
+    await Promise.all([stopProcess(mcp), stopProcess(web)])
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
 test('an MCP save larger than 8 MiB is discovered by an initially empty Web process', { timeout: 120_000 }, async () => {
   const workspace = mkdtempSync(join(tmpdir(), 'qxqy-mcp-web-large-'))
   let web
