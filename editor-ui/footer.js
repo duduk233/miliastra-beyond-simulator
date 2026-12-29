@@ -53,7 +53,7 @@ export function createFooter(React) {
           !busy && !error && result ? e(React.Fragment, null,
             e('p', null, t(messages[result.status])),
             e('p', null, t`当前版本：${result.currentVersion}`),
-            result.latestVersion ? e('p', null, t`公开版本：${result.latestVersion}`) : null,
+            result.latestVersion ? e('p', null, t`npm 最新版：${result.latestVersion}`) : null,
             e('p', null, t('更新后请重启宿主并刷新编辑器与试玩页。')),
             e('a', { href: result.url, target: '_blank', rel: 'noreferrer' }, t('查看更新说明')),
             result.status === 'available' && result.downloadUrl ? e('p', null, e('a', { href: result.downloadUrl, target: '_blank', rel: 'noreferrer' }, t('下载更新包'))) : null) : null,

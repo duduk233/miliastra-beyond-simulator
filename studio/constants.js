@@ -1,5 +1,5 @@
 /** Canvas presets share GIA platform slots. Simulator-policy sizes (PC 1600×900 observed). */
-import { isRemoteImage, imageSourceName } from './assets/catalog.js'
+import { imagePlaceholder, isRemoteImage, imageSourceName } from './assets/catalog.js'
 
 export const DEFAULT_GIA_GAME_VERSION = '7.1.0'
 
@@ -68,6 +68,9 @@ export const CANVAS_PRESETS = Object.freeze({
 
 export const DEFAULT_CANVAS_ID = 'pc-16-9'
 export const LAYOUT_SCHEMA_VERSION = 2
+// Independent of the saved project's layout schema. Version 1 stored absolute
+// boxes and matrices directly in each video control record.
+export const VIDEO_LAYOUT_VERSION = 2
 
 /** Reference viewport for cross-platform edit projection, not stored layouts. */
 export const CANONICAL_CANVAS_BY_PLATFORM = Object.freeze({
@@ -90,6 +93,19 @@ export const KIND_LABELS = Object.freeze({
   keyhint: '按键提示',
   animation: '界面动效',
   fullscreen: '全屏动效',
+})
+
+// Batch steps are confined to a single UI asset. No project switches or I/O.
+export const CONTROL_BATCH_LIMIT = 100
+export const CONTROL_BATCH_KEYS = Object.freeze({
+  select: ['id'],
+  add: ['kind', 'parentId', 'name', 'as'],
+  addTemplate: ['kind', 'name', 'as'],
+  set: ['id', 'key', 'value'],
+  setRects: ['rows'],
+  reparent: ['id', 'parentId'],
+  moveSibling: ['id', 'direction'],
+  remove: ['id'],
 })
 
 export const CORE_KINDS = Object.freeze([
@@ -132,7 +148,7 @@ export const IMAGE_PRIMITIVES = Object.freeze({
 })
 
 export function imagePrimitive(id, source) {
-  return (imageSourceName(source) === 'StaticReference' && IMAGE_PRIMITIVES[id]) || (isRemoteImage(id, source) ? 'sprite' : 'missing')
+  return (imageSourceName(source) === 'StaticReference' && IMAGE_PRIMITIVES[id]) || (isRemoteImage(id, source) || imagePlaceholder(id, source) ? 'sprite' : 'missing')
 }
 
 export const DEFAULT_CLICK_AUDIO_ID = 50888

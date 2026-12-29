@@ -43,6 +43,9 @@ export class CatalogCache extends DiskAssetStore {
   async produce(_id, signal) {
     const cached = await this.cached(this.file)
     if (cached && !this.fetchManual && Date.now() - cached.fetchedAt < this.maxAge) return cached.data
+    // Reading the shared copy under the lock consumes the same request budget.
+    // A fetcher that subscribes to abort now would miss an earlier timeout.
+    signal.throwIfAborted()
     const etag = cached?.envelope?.etag
     const headers = etag ? { 'if-none-match': etag } : {}
     const response = await this.fetcher(this.url, { signal, redirect: 'error', headers, cache: 'no-cache' })

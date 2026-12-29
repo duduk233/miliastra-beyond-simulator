@@ -974,12 +974,14 @@ end` })
   assert.deepEqual(rt.logs.map(entry => entry.text), ['Front'])
 })
 
-test('cursor callbacks require showCursor on an ancestor container', () => {
+test('a hidden active sibling enables physical cursor input; simulated clicks only need activation', t => {
   const rt = createRuntime()
+  t.after(() => rt.destroy())
   const root = rt.addRoot({ active: true,
     name: 'Root',
     kind: 'container',
-    children: [{ name: 'Hit', kind: 'cursor' }],
+    children: [{ name: 'Hit', kind: 'cursor', active: true },
+      { name: 'Hidden', kind: 'container', active: false, visible: false, showCursor: true }],
   })
   rt.mountScript({
     path: 'cursor-gate',
@@ -993,11 +995,103 @@ end
 `,
   })
   const hit = root.GetChild('Hit')
-  hit.SimulateCursorClick()
+  rt.injectCursor(hit, 'CursorClick')
   assert.doesNotMatch(logText(rt), /cursor-fired/)
-  root.showCursor = true
+  hit.SetVisible(false)
+  hit.raycastTarget = false
   hit.SimulateCursorClick()
-  assert.match(logText(rt), /cursor-fired/)
+  assert.equal(logText(rt), 'cursor-fired')
+  hit.SetVisible(true)
+  hit.raycastTarget = true
+  root.GetChild('Hidden').SetActive(true)
+  rt.injectCursor(hit, 'CursorClick')
+  hit.SetActive(false)
+  hit.SimulateCursorClick()
+  rt.injectCursor(hit, 'CursorClick')
+  hit.SetActive(true)
+  rt.destroyControl(root.GetChild('Hidden'))
+  rt.injectCursor(hit, 'CursorClick')
+  assert.equal(logText(rt), 'cursor-fired\ncursor-fired')
+})
+
+test('cursor dispatch retains the current Lua listener snapshot through removal, nested dispatch and destruction', t => {
+  const rt = createRuntime()
+  t.after(() => rt.destroy())
+  const root = rt.addRoot({ active: true, children: [{ kind: 'cursor', active: true, name: 'hit' }] })
+  rt.mountScript({ path: 'events.lua', control: root, source: `
+    function OnStart()
+      local h = script.object:GetChild('hit')
+      local up = Enum.CursorEventType.CursorUp
+      local function second() print('second',h.alive) end
+      h:AddCursorEventListener(up, function()
+        h:RemoveAllCursorEventListeners()
+        h:AddCursorEventListener(up, function() print('nested'); game.DestroyClientUIControl(h) end)
+        h:AddCursorEventListener(up, second)
+        h:SimulateCursorClick()
+        print('outer')
+      end)
+      h:AddCursorEventListener(up, second)
+      h:SimulateCursorClick()
+    end` })
+  assert.deepEqual(rt.logs.map(row => row.text), ['nested', 'second\tfalse', 'outer', 'second\tfalse'])
+  assert.equal(rt.luaFunctions.size, 0)
+})
+
+test('simulated clicks transfer to the first post-destruction instance of the same template, independently of free slots', t => {
+  const rt = createRuntime()
+  t.after(() => rt.destroy())
+  const root = rt.addRoot({ active: true })
+  for (const id of [11,12]) rt.registerTemplate(id, { kind: 'button', active: true })
+  const make = (id, name) => {
+    const c = rt.instantiate(id, root)
+    c.AddCursorEventListener('CursorClick', () => rt.log('info', name))
+    return c
+  }
+  const old = make(11, 'old'), spare = make(11, 'spare')
+  rt.destroyControl(spare)
+  old.AddCursorEventListener('CursorUp', () => {
+    const earlier = make(11, 'before')
+    rt.destroyControl(earlier)
+    rt.destroyControl(old)
+    make(12, 'other')
+    make(11, 'first').SetVisible(false)
+    make(11, 'last')
+  })
+  old.SimulateCursorClick()
+  assert.equal(logText(rt), 'first')
+  assert.equal(rt.controlsById.has(old.Id), false)
+})
+
+test('bound references expand before host OnStart, keep one child and stop recursive bindings', t => {
+  const rt = createRuntime()
+  t.after(() => rt.destroy())
+  const ref = (name, index) => ({ kind: 'reference', name, active: true, visible: false, referencedPrefabIndex: index })
+  rt.registerTemplate(10, { kind: 'container', active: true, name: 'Frame', sizeDeltaX: 100,
+    children: [ref('Inner', 11), ref('Loop', 10)] })
+  rt.registerTemplate(11, { kind: 'image', name: 'Pic', active: true, sizeDeltaX: 80,
+    scripts: [{path:'pic.lua', source:`function OnStart() print('mounted',script.object.name) end`}] })
+  const root = rt.addRoot({ active: true, children: [ref('Outer', 10), ref('Unbound', null), ref('Unknown', 12)],
+    scripts: [{path:'host.lua', source:`function OnStart()
+      local c = script.object:FindChild('Outer/Frame/Inner/Pic')
+      assert(c == game.GetClientUIControl(c.id) and c.parent.referencedPrefabIndex == c.prefabIndex)
+      assert(c.activeInHierarchy and c.visible and c.sizeDeltaX == 80)
+      print('ready', #game.GetClientUIRoots())
+    end`}] })
+  assert.deepEqual(rt.mountErrors, [])
+  assert.deepEqual(rt.logs.filter(l => l.level === 'info').map(l => l.text).sort(), ['mounted\tPic','ready\t0'])
+  const frame = root.FindChild('Outer/Frame'), outer = root.GetChild('Outer')
+  assert.equal(frame.GetChild('Loop').children.length, 0)
+  assert.equal(root.GetChild('Unbound').children.length + root.GetChild('Unknown').children.length, 0)
+  frame.parent = root
+  assert.equal(outer.children.length, 0)
+  frame.parent = outer
+  outer.SetActive(false)
+  assert.equal(frame.activeInHierarchy, false)
+  rt.destroyControl(frame)
+  outer.SetActive(true)
+  rt.step(.01)
+  assert.equal(outer.children.length, 0)
+  assert.equal(rt.controlsById.has(frame.Id), false)
 })
 
 test('spec.scripts mount on addRoot and on instantiate, restoring the script global', () => {

@@ -92,8 +92,8 @@ function validateProjectReferences(project) {
   if (!ids.has(project.selectedId)) project.selectedId = clientRoot(project.root).id
 }
 
-function nextUniqueGuid(root) {
-  return nextFreeGuid(collectUsedGuids(root))
+function nextIdentity(root) {
+  return { id: nextUniqueId(root), guid: nextFreeGuid(collectUsedGuids(root)) }
 }
 
 function isNodeInside(root, id) {
@@ -138,23 +138,27 @@ function visibleBoxesForProject(project, boxes) {
   return ordered.filter((box) => ids.has(box.id))
 }
 
-export function snapshotProject(project) {
-  const { canvas, boxes } = layoutTree(project.root, project.canvasId, undefined, project.keyHintDevice)
-  const guidById = assignGuids(project, new Set(), { preserveLegacy: true })
-  const selected = findNode(project.root, project.selectedId)
-  const selectedBox = selected ? boxes[selected.id] : null
-  return toJson({
+export function snapshotProject(project, fields, controlIds) {
+  const wants = key => !fields || fields.has(key)
+  const matching = rows => controlIds ? rows.filter(row => controlIds.has(row.id)) : rows
+  // A revision, a tree or an edit receipt needs no layout pass or raw tree copy.
+  const snap = {
     layoutSchemaVersion: LAYOUT_SCHEMA_VERSION,
     version: project.version,
-    meta: { ...project.meta },
+    meta: project.meta,
     canvasId: project.canvasId,
     keyHintDevice: project.keyHintDevice || 'auto',
-    canvas: {
+    selectedId: project.selectedId,
+  }
+  if (fields) for (const key of Object.keys(snap)) if (!wants(key)) delete snap[key]
+  if (wants('canvas')) {
+    const canvas = CANVAS_PRESETS[project.canvasId]
+    snap.canvas = {
       id: project.canvasId,
       width: canvas.width,
       height: canvas.height,
-      platform: CANVAS_PRESETS[project.canvasId].platform,
-      label: CANVAS_PRESETS[project.canvasId].label,
+      platform: canvas.platform,
+      label: canvas.label,
       presets: Object.values(CANVAS_PRESETS).map((p) => ({
         id: p.id,
         label: p.label,
@@ -162,19 +166,26 @@ export function snapshotProject(project) {
         height: p.height,
         platform: p.platform,
       })),
-    },
-    selectedId: project.selectedId,
-    asset: {
-      type: project.meta.assetType,
-      label: project.meta.assetType === 'client-control-template' ? '客户端控件模板' : '服务端控件模板',
-      templateCount: project.meta.assetType === 'client-control-template' ? project.root.children.length : 1,
-      currentTemplateId: project.meta.assetType === 'client-control-template' ? selectedTemplateRoot(project)?.id || '' : '',
-    },
-    tree: rowsForProject(project, guidById),
-    boxes: visibleBoxesForProject(project, boxes),
-    inspector: inspectorDto(selected, project.canvasId, selectedBox || canvas, guidById),
-    root: project.root,
-  })
+    }
+  }
+  if (wants('asset')) snap.asset = {
+    type: project.meta.assetType,
+    label: project.meta.assetType === 'client-control-template' ? '客户端控件模板' : '服务端控件模板',
+    templateCount: project.meta.assetType === 'client-control-template' ? project.root.children.length : 1,
+    currentTemplateId: project.meta.assetType === 'client-control-template' ? selectedTemplateRoot(project)?.id || '' : '',
+  }
+  const guidById = (wants('tree') || wants('inspector')) && assignGuids(project, new Set(), { preserveLegacy: true })
+  if (wants('tree')) snap.tree = matching(rowsForProject(project, guidById))
+  if (wants('boxes') || wants('inspector')) {
+    const { canvas, boxes } = layoutTree(project.root, project.canvasId, undefined, project.keyHintDevice)
+    if (wants('boxes')) snap.boxes = matching(visibleBoxesForProject(project, boxes))
+    if (wants('inspector')) {
+      const selected = findNode(project.root, project.selectedId)
+      snap.inspector = inspectorDto(selected, project.canvasId, boxes[selected?.id] || canvas, guidById)
+    }
+  }
+  if (wants('root')) snap.root = project.root
+  return toJson(snap)
 }
 
 function writeTransform(project, node, nextRt) {
@@ -204,7 +215,7 @@ const DIRECT_FIELDS = new Set([
   'isolateNavigation', 'disableKeyEventPassthrough', 'disableCursorEventPassthrough', 'showCursor',
   'fontSize', 'adaptiveFontSize', 'minimumFontSize', 'fontColor', 'bgColor',
   'enableOutline', 'outlineColor', 'horizontalAlignment', 'verticalAlignment', 'text',
-  'imageSource', 'imageType', 'imageId', 'imageColor', 'enableMask', 'enableSoftEdge', 'softEdgeMode',
+  'imageSource', 'imageType', 'imageId', 'imageColor', 'enableMask', 'hideImage', 'enableSoftEdge', 'softEdgeMode',
   'softEdgeWidthX', 'softEdgeWidthY', 'horizontalSoftRange', 'verticalSoftRange',
   'enableFill', 'fillType', 'fillHorizontalType', 'fillVerticalType',
   'fillRadial90Type', 'fillRadialType', 'fillAmount', 'reverseMaskArea',
@@ -294,7 +305,7 @@ const NUMBER_FIELDS = new Set([
 const BOOLEAN_FIELDS = new Set([
   'active', 'visible', 'canControllerFocus', 'isolateNavigation',
   'disableKeyEventPassthrough', 'disableCursorEventPassthrough', 'showCursor',
-  'adaptiveFontSize', 'enableOutline', 'enableMask', 'enableSoftEdge',
+  'adaptiveFontSize', 'enableOutline', 'enableMask', 'hideImage', 'enableSoftEdge',
   'enableFill', 'reverseMaskArea', 'raycastTarget', 'interactable', 'showScrollBar',
   'playSoundEffect',
 ])
@@ -303,7 +314,7 @@ const STRING_FIELDS = new Set([
   'fillType', 'fillHorizontalType', 'fillVerticalType', 'fillRadial90Type', 'fillRadialType',
   'scrollDirection', 'layoutConstraint', 'referencedPrefabId', 'animationId',
 ])
-const STATE_NODE_FIELDS = new Set([
+export const STATE_NODE_FIELDS = new Set([
   'defaultChildId', 'hoverChildId', 'pressedChildId', 'unavailableChildId',
 ])
 const ENUM_VALUES = {
@@ -320,7 +331,7 @@ const ENUM_VALUES = {
   fillRadialType: ['Bottom', 'Left', 'Top', 'Right'],
 }
 
-function applyPatchMutating(project, op) {
+function applyPatchMutating(project, op, { allocate = nextIdentity, strict = false } = {}) {
   if (!op || typeof op !== 'object') throw new Error('patch requires op')
   const type = op.op
   if (type === 'setRects') {
@@ -365,8 +376,7 @@ function applyPatchMutating(project, op) {
   if (type === 'addTemplate') {
     if (project.meta.assetType !== 'client-control-template') throw new Error('只有客户端控件模板工程可以新增模板')
     const child = createNode(op.kind, {
-      id: nextUniqueId(project.root),
-      guid: nextUniqueGuid(project.root),
+      ...allocate(project.root),
       name: op.name || `新${op.kind === 'container' ? '容器节点' : op.kind}模板`,
     })
     project.root.children.push(child)
@@ -377,8 +387,7 @@ function applyPatchMutating(project, op) {
     const parent = findNode(project.root, op.parentId || project.selectedId)
     if (!parent) throw new Error('add: parent not found')
     const child = addChild(parent, op.kind, {
-      id: nextUniqueId(project.root),
-      guid: nextUniqueGuid(project.root),
+      ...allocate(project.root),
       name: op.name,
     })
     project.selectedId = child.id
@@ -479,6 +488,7 @@ function applyPatchMutating(project, op) {
       return project
     }
     if (DIRECT_FIELDS.has(key)) {
+      if (strict && !Object.hasOwn(node, key)) throw new Error(`set: ${key} is not a field of ${node.kind}`)
       if (key === 'keyboardKeyCode' || key === 'controllerKeyCode') {
         if (node.kind !== 'keyhint') throw new Error(`${key} requires a key hint control`)
         value = normalizeKeyHintCode(value, key === 'keyboardKeyCode' ? 'keyboard' : 'controller')
@@ -513,10 +523,8 @@ function applyPatchMutating(project, op) {
           }
         }
       }
-      if (node.kind === 'image' && (key === 'imageSource' || key === 'imageId') && node[key] !== value) {
-        node.imageType = null
-        node.giaRaw.imageSlotType = 0
-      }
+      // Source and ID are edited separately. Preserve the slot through both
+      // edits, including an intermediate invalid pairing or an unknown GIA value.
       node[key] = value
       if (node.kind === 'image' && key === 'imageType') node.giaRaw.imageSlotType = value === 'Stretch' ? 1 : 0
       if (key === 'canControllerFocus') node.giaRaw.footerField505 = value ? 1 : 0
@@ -598,6 +606,13 @@ function applyPatchMutating(project, op) {
   throw new Error(`unknown op ${type}`)
 }
 
+// Only call on a private draft. The caller commits a complete, valid draft.
+export function applyDraftPatch(draft, op, options) {
+  applyPatchMutating(draft, op, options)
+  validateProjectReferences(draft)
+  ensureClientAssetIndices(draft)
+}
+
 export function applyPatch(project, op) {
   if (!op || typeof op !== 'object') throw new Error('patch requires op')
   if (op.expectedRevision !== undefined && Number(op.expectedRevision) !== project.version) {
@@ -605,9 +620,7 @@ export function applyPatch(project, op) {
   }
   const previousVersion = project.version
   const next = JSON.parse(JSON.stringify(project))
-  applyPatchMutating(next, op)
-  validateProjectReferences(next)
-  ensureClientAssetIndices(next)
+  applyDraftPatch(next, op)
   next.version = previousVersion + 1
   Object.keys(project).forEach((key) => { delete project[key] })
   Object.assign(project, next)

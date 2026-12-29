@@ -17,11 +17,14 @@ test('a muted browser asks restarted play to stay silent without dropping caller
   await play.device({ canvasId: 'pc-16-9' })
   assert.equal(calls[0].args.muteAudio, true)
   assert.equal(calls[0].args.canvasId, 'mobile-16-9')
+  assert.equal(calls[0].args.recordUpdates, true)
   assert.equal(calls[1].args.muteAudio, true)
+  assert.equal(calls[1].args.recordUpdates, true)
   play.audio.audioChoice = 'on'
   play.audio.muted = false
-  await play.start()
+  await play.start({ recordUpdates: false })
   assert.equal(calls[2].args.muteAudio, false)
+  assert.equal(calls[2].args.recordUpdates, false)
 })
 
 test('reloading a browser attaches to the existing paused game without a start or player change', async t => {
@@ -263,6 +266,59 @@ test('late observations cannot revive stopped sessions or overwrite a replacemen
   assert.equal(statuses.length, 2)
 })
 
+test('replay presents the selected update before resolving, even with a late frame from the previous game', async t => {
+  const screen = display(60), calls = [], scenes = []
+  const early = { running: true, frame: 42, time: .7, paused: false, audio: { sessionId: 'old' },
+    scene: { format: 'tree-v1', reset: true, revision: 12 } }
+  const stopped = { ...early, frame: 0, time: 0, paused: true, audio: { sessionId: 'replacement' },
+    scene: { ...early.scene, revision: 1 } }
+  let late, unlock, ready = false, game = early
+  const play = createPlaySession({
+    frameScheduler: screen.scheduler,
+    renderer: { async applyScene(scene) { scenes.push(scene.revision) } },
+    async api(action, args) {
+      calls.push({ action, args })
+      if (action === 'frame' && !late) return new Promise(resolve => { late = resolve })
+      if (action === 'runCase') {
+        if (args.stopAtUpdate === -1) throw new Error('bad update')
+        game = stopped
+        return { passed: null, stoppedAtUpdate: 0, lastUpdate: 1 }
+      }
+      if (action === 'get') {
+        await new Promise(resolve => { unlock = resolve })
+        ready = true
+      }
+      return game
+    },
+  })
+  t.after(() => play.destroy())
+  await play.start()
+  await screen.run(20)
+  assert.equal(typeof late, 'function')
+  const spec = { updateDts: [0], events: [] }
+  const pending = play.runCase({ case: spec, stopAtUpdate: 0 })
+  await screen.run(300)
+  assert.deepEqual(calls.map(c => c.action), ['start', 'frame', 'runCase', 'get'])
+  assert.deepEqual(calls[2].args, { case: spec, driverId: play.driverId, stopAtUpdate: 0, recordUpdates: true })
+  assert.equal(calls[3].args.view, true)
+  assert.equal(calls[3].args.driverId, play.driverId)
+  assert.equal(ready, false)
+  unlock()
+  assert.equal((await pending).stoppedAtUpdate, 0)
+  assert.equal(ready, true)
+  assert.equal(play.snapshot.paused, true)
+  assert.equal(play.snapshot.frame, 0)
+  late(early)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(scenes, [12, 1])
+  assert.equal(play.snapshot.audio.sessionId, 'replacement')
+  await assert.rejects(play.runCase({ case: spec, stopAtUpdate: -1 }), /bad update/)
+  assert.equal(play.sceneRev, 1)
+  await screen.run(300)
+  assert.equal(calls.at(-1).action, 'frame')
+  assert.equal(play.snapshot.paused, true)
+})
+
 test('shared play loop polls compact scene views and sends light input', async () => {
   const calls = []
   const scenes = []
@@ -328,9 +384,9 @@ test('shared play loop polls compact scene views and sends light input', async (
   assert.equal(PLAY_POLL_INTERVAL_MS, 33)
 })
 
-test('browser key mapping covers the documented keyboard/mouse bindings and only supported letters', () => {
-  // Independent expectations transcribed from the official rev223 key table,
-  // not imported from the production map. 33–35 are comma, period, slash.
+test('browser key mapping covers all keyboard/mouse events and only supported letters', () => {
+  // Independent expectations: rev223 (33–35 are comma, period, slash)
+  // plus the three simulator bindings for inventory, equipment and map.
   const craft = [
     ...Array.from('1234567890', n => `Digit${n}`),
     ...Array.from('UZYGHIOPJKLV', letter => `Key${letter}`),
@@ -343,6 +399,7 @@ test('browser key mapping covers the documented keyboard/mouse bindings and only
     ['ControlLeft', 'SwitchToWalkOrRunKey'], ['Space', 'JumpKey'], ['KeyX', 'DropKey'],
     ['Tab', 'OpenShortcutWheelKey'], ['KeyF', 'InteractKey'], ['KeyE', 'CharacterSkill1Key'],
     ['KeyQ', 'CharacterSkill2Key'], ['KeyR', 'CharacterSkill3Key'], ['KeyT', 'CharacterSkill4Key'],
+    ['KeyB', 'InventoryKey'], ['KeyC', 'EquipmentKey'], ['KeyM', 'MapKey'],
   ])
   const actual = new Set()
   for (const phase of ['Down', 'Up']) {
@@ -357,17 +414,18 @@ test('browser key mapping covers the documented keyboard/mouse bindings and only
       actual.add(mapped)
     }
   }
-  const documented = Object.keys(buildEnumTree().KeyEventType).filter(name => name.startsWith('Keyboard'))
-  assert.deepEqual([...actual].sort(), documented.sort())
+  const keyboardEvents = Object.keys(buildEnumTree().KeyEventType).filter(name => name.startsWith('Keyboard'))
+  assert.deepEqual([...actual].sort(), keyboardEvents.sort())
   assert.equal(keyEventName({ code: 'KeyY', key: 'j' }, 'Down'), 'KeyboardCraftspersonKey19Down')
   assert.equal(keyEventName({ code: 'KeyF', key: 'D' }, 'Up'), 'KeyboardMoveRightKeyUp')
+  assert.equal(keyEventName({ code: 'KeyJ', key: 'c' }, 'Down'), 'KeyboardEquipmentKeyDown')
   for (const phase of ['Down','Up']) for (const digit of '1234567890') {
     const expected = `KeyboardCraftspersonKey${Number(digit) || 10}${phase}`
     assert.equal(keyEventName({ code: `Numpad${digit}`, key: digit }, phase), expected)
     assert.equal(keyEventName({ code: '', key: digit }, phase), expected)
   }
   assert.equal(keyEventName({ code: 'Numpad2', key: 'ArrowDown' }, 'Down'), '')
-  for (const event of [{ code: 'KeyJ', key: 'c' }, { code: 'KeyW', key: 'n' }, { code: 'KeyB', key: 'b' },
+  for (const event of [{ code: 'KeyW', key: 'n' }, { code: 'KeyN', key: 'n' },
     { code: 'BracketRight' }, { code: 'Backslash' }, { code: 'Escape' },
     { code: 'KeyJ', key: 'Process' }, { code: 'KeyJ', key: 'j', isComposing: true }]) {
     assert.equal(keyEventName(event, 'Down'), '', JSON.stringify(event))
@@ -393,7 +451,7 @@ end` })
       if (action === 'start') return studio.playStart(args)
       if (action === 'get') return studio.playGet(args)
       if (action === 'key') { events.push(args.key); return studio.playKey(args.key, { observe: false }) }
-      if (action === 'pointer') return studio.playPointer(args.type, args.x, args.y, { observe: false })
+       if (action === 'pointer') return studio.playPointer(args.type, args.x, args.y, { ...args, observe: false })
       if (action === 'view') return { running: true, canvasWidth: 1600, canvasHeight: 900 }
     },
   })
@@ -415,7 +473,7 @@ end` })
   await wait(0)
   assert.deepEqual(events.splice(0), ['KeyboardCraftspersonKey19Down', 'KeyboardCraftspersonKey19Up'])
 
-  for (const extra of [{ target: { closest: () => ({}) } }, { isComposing: true }, { key: 'c' }, { repeat: true }]) {
+  for (const extra of [{ target: { closest: () => ({}) } }, { isComposing: true }, { key: 'n' }, { repeat: true }]) {
     key('keydown', extra)
   }
   assert.deepEqual(events, [])
@@ -434,6 +492,23 @@ end` })
   await wait(0)
   assert.ok(calls.includes('pointer'), 'turning keys off must not disable cursor input')
   assert.deepEqual(events, [])
+  play.setKeyInputEnabled(true)
+  // Physical action and cursor edges are one Worker request each. Delayed
+  // compatibility events cannot deliver the same action a second time.
+  surface.handlers.pointerdown(pointer)
+  surface.handlers.mousedown(pointer)
+  surface.handlers.pointerup(pointer)
+  doc.handlers.mouseup(pointer)
+  await wait(0)
+  assert.deepEqual(studio.playHistory().events.slice(-2).map(e => [e.kind,e.payload.type,e.payload.primaryAction]),
+    [['pointer','down',true],['pointer','up',true]])
+  assert.deepEqual(studio.playGet().logs.slice(-2).map(l=>l.text), ['KeyboardNormalAttackKeyDown','KeyboardNormalAttackKeyUp'])
+  surface.handlers.pointerdown(pointer)
+  play.setKeyInputEnabled(false)
+  surface.handlers.pointerup(pointer)
+  await wait(0)
+  assert.deepEqual(events.splice(0), ['KeyboardNormalAttackKeyUp'])
+  assert.equal(studio.playHistory().events.at(-1).payload.primaryAction,undefined)
   play.setKeyInputEnabled(true)
   surface.handlers.mousedown(pointer)
   surface.handlers.mousedown({ ...pointer, button: 2 })
@@ -529,7 +604,7 @@ end` })
       if (action === 'pointer') {
         await beforePointer?.(args)
         pointers.push(args)
-        return studio.playPointer(args.type, args.x, args.y, { observe: false })
+        return studio.playPointer(args.type, args.x, args.y, { ...args, observe: false })
       }
       return null
     },
@@ -554,17 +629,93 @@ end` })
   return { play, pointers, actions, fire, cursorLogs, win, doc, captured, dispose, bind, setActive(value) { active = value } }
 }
 
-test('a quick browser drag reaches Lua as down, move, up instead of a click', async t => {
+test('a quick browser drag released over the button clicks before EndDrag', async t => {
   const { pointers, fire, cursorLogs } = await bindStudioPlay(t)
   fire('pointerdown', 790, 450)
   fire('pointermove', 810, 450)
   fire('pointerup', 810, 450)
   await wait(PLAY_MOVE_THROTTLE_MS + 20)
   assert.deepEqual(pointers.map(({ type, x }) => `${type}:${x}`), ['down:790', 'move:810', 'up:810'])
-  assert.deepEqual(cursorLogs(), ['CursorDown', 'CursorBeginDrag', 'CursorDrag', 'CursorUp', 'CursorEndDrag'])
+  assert.deepEqual(cursorLogs(), ['CursorDown', 'CursorBeginDrag', 'CursorDrag', 'CursorUp', 'CursorClick', 'CursorEndDrag'])
 })
 
-test('browser clicks still click and throttled moves coalesce without stale replays', async t => {
+test('pointerleave after a captured outside release or cancel does not overwrite the endpoint', async t => {
+  const { play, pointers, fire } = await bindStudioPlay(t)
+  const mouse = { pointerType: 'mouse' }
+  for (const [x, y] of [[-0.1,450], [1600.1,450], [800,-0.1], [800,900.1]]) {
+    fire('pointerdown',800,450,mouse)
+    fire('pointermove',830,450,mouse)
+    fire('pointerup',x,y,mouse)
+    fire('pointerleave',x,y,mouse)
+    await play.releaseKeys()
+    const rows = pointers.splice(0)
+    assert.deepEqual(rows.map(p=>p.type),['down','move','up'])
+    assert.equal(rows.at(-1).x,x)
+    assert.ok(Math.abs(rows.at(-1).y-y)<1e-9)
+  }
+  fire('pointerdown',800,450,mouse)
+  fire('pointermove',810,450,mouse)
+  await play.releaseKeys()
+  fire('pointercancel',0,0,mouse)
+  fire('pointerleave',0,0,mouse)
+  await play.releaseKeys()
+  assert.deepEqual(pointers.splice(0).map(p=>[p.type,p.x,p.y]),[['down',800,450],['move',810,450],['cancel',810,450]])
+  // A normal hover can still leave, including after a click inside the canvas.
+  for (const click of [false,true]) {
+    fire('pointermove',811,450,mouse)
+    if (click) {
+      fire('pointerdown',811,450,mouse)
+      fire('pointerup',811,450,mouse)
+    }
+    await play.releaseKeys()
+    fire('pointerleave',1608,420,mouse)
+    await play.releaseKeys()
+    assert.deepEqual(pointers.map(p=>p.type), click ? ['move','down','up','move'] : ['move','move'])
+    assert.deepEqual([pointers.at(-1).x,pointers.at(-1).y],[1608,420])
+    pointers.length = 0
+  }
+  fire('pointermove',800,450,mouse)
+  await play.releaseKeys()
+  fire('pointerleave',800,450,mouse)
+  await play.releaseKeys()
+  assert.deepEqual([pointers.at(-1).x,pointers.at(-1).y],[-1,-1])
+  fire('pointermove',800,450,mouse)
+  await play.releaseKeys()
+  await play.start()
+  play.stopPolling()
+  pointers.length = 0
+  fire('pointerleave',1608,420,mouse)
+  await play.releaseKeys()
+  assert.deepEqual(pointers,[])
+})
+
+test('mouse chord edges settle once at left release even when the right button goes down first', async t => {
+  const { play, fire, pointers, captured, cursorLogs, doc } = await bindStudioPlay(t)
+  const button = (button,buttons) => ({pointerType:'mouse',button,buttons})
+  for (const enabled of [true,false]) {
+    play.setKeyInputEnabled(enabled)
+    fire('pointerdown',795,450,button(2,2))
+    fire('mousedown',795,450,button(2,2))
+    fire('pointermove',800,450,button(0,3))
+    fire('mousedown',800,450,button(0,3))
+    assert.equal(captured.size,1)
+    fire('pointermove',830,450,button(-1,3))
+    // The release sample has returned over the pressed button. It must not
+    // turn into a second Drag, or wait for the later pointerup on the right.
+    fire('pointermove',802,450,button(0,2))
+    doc.handlers.mouseup(button(0,2))
+    assert.equal(captured.size,0)
+    fire('pointerup',1010,450,button(2,0))
+    doc.handlers.mouseup(button(2,0))
+    await play.releaseKeys()
+    assert.deepEqual(pointers.splice(0).map(p=>[p.type,p.x,!!p.primaryAction]),
+      [['down',800,enabled],['move',830,false],['up',802,enabled]])
+    assert.deepEqual(cursorLogs().slice(-6), ['CursorDown','CursorBeginDrag','CursorDrag','CursorUp','CursorClick','CursorEndDrag'])
+  }
+  assert.equal(cursorLogs().length,12)
+})
+
+test('browser clicks still click and pending moves coalesce without stale replays', async t => {
   const { pointers, fire, cursorLogs } = await bindStudioPlay(t)
   fire('pointerdown', 800, 450)
   fire('pointerup', 800, 450)
@@ -580,24 +731,55 @@ test('browser clicks still click and throttled moves coalesce without stale repl
   assert.deepEqual(cursorLogs(), ['CursorDown', 'CursorUp', 'CursorClick', 'CursorDown', 'CursorUp', 'CursorClick'])
 })
 
-test('a delayed pointer request cannot deliver release before press or lose a real click', async t => {
+test('move starts on the input queue and a busy worker only receives the latest unsent point before up', async t => {
+  const started = []
+  let resume
+  const { fire, pointers, play } = await bindStudioPlay(t, { beforePointer: args => {
+    started.push(args.x)
+    if (args.x === 808) return new Promise(resolve => { resume = resolve })
+  } })
+  t.after(() => resume?.())
+  fire('pointerdown', 800, 450)
+  await play.releaseKeys()
+  fire('pointermove', 808, 450)
+  await Promise.resolve()
+  assert.deepEqual(started, [800, 808], 'a free queue must not wait for a throttle timer')
+  for (let i = 809; i <= 860; i++) {
+    fire('pointermove', i, 450)
+    await Promise.resolve()
+  }
+  fire('pointerup', 861, 450)
+  fire('pointermove', 862, 450)
+  assert.deepEqual(started, [800, 808])
+  resume()
+  await play.releaseKeys()
+  assert.deepEqual(pointers.map(p => [p.type, p.x]), [
+    ['down', 800], ['move', 808], ['move', 860], ['up', 861], ['move', 862],
+  ])
+})
+
+test('a delayed pointer request keeps a completed gesture when the view goes inactive', async t => {
   let finishDown
   const started = []
-  const { fire, pointers, cursorLogs } = await bindStudioPlay(t, { beforePointer: async args => {
+  const { play, fire, pointers, cursorLogs, setActive } = await bindStudioPlay(t, { beforePointer: async args => {
     started.push(args.type)
     if (args.type === 'down') await new Promise(resolve => { finishDown = resolve })
   } })
   t.after(() => finishDown?.())
-  fire('pointerdown', 800, 450)
-  fire('pointermove', 802, 450)
-  fire('pointerup', 802, 450)
+  const mouse = { pointerType:'mouse' }
+  fire('pointerdown', 800, 450, mouse)
+  fire('pointermove', 820, 450, mouse)
+  fire('pointerup', 802, 450, mouse)
   await wait(0)
   assert.deepEqual(started, ['down'], 'the browser must wait for press delivery before sending move/release')
   assert.deepEqual(cursorLogs(), [])
+  setActive(false)
+  const drained = play.releaseInputs()
+  fire('pointerdown', 800, 450, mouse)
   finishDown()
-  await wait(0)
-  assert.deepEqual(pointers.map(p => p.type), ['down', 'move', 'up'])
-  assert.deepEqual(cursorLogs(), ['CursorDown', 'CursorUp', 'CursorClick'])
+  await drained
+  assert.deepEqual(pointers.map(p => [p.type,p.x,!!p.primaryAction]), [['down',800,true],['move',820,false],['up',802,true]])
+  assert.deepEqual(cursorLogs(), ['CursorDown', 'CursorBeginDrag', 'CursorDrag', 'CursorUp', 'CursorClick', 'CursorEndDrag'])
 })
 
 test('queued pointer cancellation follows press and old input cannot enter a restarted Worker', async t => {
@@ -634,7 +816,7 @@ test('blur, hidden pages, inactive views, player switches and unbinding cancel d
     fire('pointermove', 810, 450)
     await wait(PLAY_MOVE_THROTTLE_MS + 20)
     assert.deepEqual(cursorLogs(), ['CursorDown', 'CursorBeginDrag', 'CursorDrag'], reason)
-    fire('pointermove', 820, 450) // this throttled move must not survive cancellation
+    fire('pointermove', 820, 450) // this unsent move must not survive cancellation
     if (reason === 'blur') win.handlers.blur()
     if (reason === 'hidden') { doc.hidden = true; doc.handlers.visibilitychange(); doc.hidden = false }
     if (reason === 'inactive') { setActive(false); await play.releaseInputs(); setActive(true) }
@@ -670,11 +852,21 @@ test('wheel pixels/lines/pages scale into canvas units and cancellation ignores 
   t.after(() => play.destroy())
   await play.start()
   play.stopPolling()
+  const rect = { left: 10, bottom: 500, width: 800, height: 450 }
   const surface = {
     addEventListener(type, fn) { handlers[type] = fn }, removeEventListener(type) { delete handlers[type] },
-    getBoundingClientRect: () => ({ left: 10, bottom: 500, width: 800, height: 450 }),
+    getBoundingClientRect: () => rect,
   }
   const dispose = play.bindInput(surface)
+  // Successive moves can coalesce on either side of a wheel event, never across it.
+  const move = clientX => handlers.pointermove({ pointerId: 1, clientX, clientY: 275 })
+  move(300); move(310)
+  handlers.wheel({ clientX: 320, clientY: 275, deltaMode: 0, deltaX: 0, deltaY: 1, preventDefault() {} })
+  move(330); move(340)
+  await play.releaseKeys()
+  assert.deepEqual(calls.filter(c => c.action === 'pointer').map(c => [c.args.type, c.args.x]),
+    [['move', 600], ['wheel', 620], ['move', 660]])
+  calls.length = 0
   let prevented = 0
   for (const deltaMode of [0, 1, 2]) handlers.wheel({ clientX: 410, clientY: 275, deltaMode, deltaX: 1, deltaY: 2, preventDefault() { prevented++ } })
   await wait(0)
@@ -690,6 +882,23 @@ test('wheel pixels/lines/pages scale into canvas units and cancellation ignores 
   handlers.pointerup(p)
   await wait(PLAY_MOVE_THROTTLE_MS + 20)
   assert.deepEqual(calls.filter(c => c.action === 'pointer' && c.args.type !== 'wheel').map(c => c.args.type), ['down', 'cancel'])
+  calls.length = 0
+  const mouse = {...p, pointerType:'mouse', button:0}
+  handlers.pointerdown(mouse)
+  handlers.pointermove({...mouse,clientX:435,button:-1,buttons:1})
+  await wait(0)
+  rect.width = 0
+  handlers.pointermove({...mouse,clientX:450,button:-1,buttons:1})
+  handlers.wheel({...mouse,deltaX:2,deltaY:4,preventDefault(){}})
+  handlers.pointerup(mouse)
+  handlers.pointerdown(mouse)
+  handlers.mousedown(mouse)
+  handlers.mouseup(mouse)
+  handlers.pointerup(mouse)
+  await play.releaseInputs()
+  assert.deepEqual(calls.filter(c=>c.action==='pointer').map(({args:p})=>[p.type,p.x,p.y]),
+    [['down',800,450],['move',850,450],['cancel',850,450]])
+  assert.deepEqual(calls.filter(c=>c.action==='key').map(c=>c.args.key),['KeyboardNormalAttackKeyUp'])
   dispose()
   assert.equal(Object.keys(handlers).length, 0)
 })

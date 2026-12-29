@@ -171,7 +171,7 @@ test('hands-on guide starts at Play and delivers one project through GIA, indice
   })()`)
   await clearTarget()
   assert.deepEqual(await evaluate(`[...${exportMenu}.querySelectorAll('.qxsim-export-label')].map(el => el.textContent)`),
-    ['资产包GIA整合包（控件+脚本）', '部分组合导出', '仅已改动项导出', '服务端控件模板', '客户端控件模板', 'Lua 脚本'])
+    ['资产包GIA整合包（控件+脚本）', '部分组合导出', '仅已改动项导出', '服务端控件模板', '客户端控件模板', 'Lua 脚本', '服务端逻辑'])
   await clickElement(`${exportMenu}.querySelector('button')`)
   await wait(`document.querySelector('.qxsim-script-editor')?.textContent.includes('已导出')`)
   assert((await request(app, originalId, 'get')).value.scripts[0].source.includes('guide-edited'), 'export commits script drafts')

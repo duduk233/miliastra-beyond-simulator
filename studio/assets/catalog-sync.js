@@ -1,4 +1,4 @@
-import { imageSourceName, installImageRows, isRemoteImage } from './catalog.js'
+import { imageIssue, imageSourceName, installImageRows, isRemoteImage } from './catalog.js'
 import { installPrefabRows } from './prefab-catalog.js'
 import { audioDuration, installAudioRows } from './audio-catalog.js'
 import { installVfxRows, uiVfxAsset } from './ui-vfx-catalog.js'
@@ -23,7 +23,7 @@ export function installCatalogs({ images, prefabs, audio, uivfx }) {
 
 // Inspect actual render requests, including Lua-generated IDs. On normal play
 // frames this visits only the scene delta, not the whole control hierarchy.
-export function catalogNeeds({ boxes, scene, paint, tree, effects, audio }, live) {
+export function catalogNeeds({ boxes, scene, paint, tree, controls, effects, audio }, live) {
   const needs = {}
   // Keep only unresolved controls for this player. Moving an image or keeping
   // an effect on screen is not a new request, even after a network cooldown.
@@ -46,8 +46,10 @@ export function catalogNeeds({ boxes, scene, paint, tree, effects, audio }, live
           images.set(row.id, key)
         }
         const source = imageSourceName(row.imageSource)
-        if (source === 'StaticReference' && row.imageId > 100006) add('images', row.imageId)
-        if (source === 'Prefab') add('prefabs', row.imageId)
+        if (imageIssue(row.imageId, source) === 'unknown-image') {
+          if (source === 'StaticReference' && row.imageId > 100006) add('images', row.imageId)
+          if (source === 'Prefab') add('prefabs', row.imageId)
+        }
       } else if (row.kind === 'animation' || row.kind === 'fullscreen') {
         add('uivfx', Number(row.animationId))
       }
@@ -55,6 +57,9 @@ export function catalogNeeds({ boxes, scene, paint, tree, effects, audio }, live
     }
   }
   visit(boxes ?? scene?.nodes ?? scene?.changed ?? (paint?.length ? paint : tree))
+  // A targeted tool read can be the first observation of a Lua-created ID.
+  // These rows are shallow and include visibility inherited from ancestors.
+  if (controls?.length) visit(controls)
   let missingEffects
   for (const row of effects || []) {
     const id = Number(row.animationId)

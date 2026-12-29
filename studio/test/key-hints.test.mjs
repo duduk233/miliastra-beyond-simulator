@@ -57,7 +57,7 @@ test('PC keyboard sweep resolves physical keycaps, blank slots and the displaced
     'H', 'W', 'S', 'A', 'D', '左Ctrl', 'right', 'Space', 'X', 'Tab', 'F', 'left',
     'E', 'Q', 'R', 'Z', '', 'O', 'P', 'J', 'K', 'L', 'V', 'F5', 'F6', 'F7', 'F8',
     'F9', 'F10', '`', '-', '=', '[', ',', '.', '/', '↑', '↓', '←', '→', '右Ctrl',
-    '右Shift', 'Backspace', 'CapsLock', '', '', '', 'I',
+    '右Shift', 'Backspace', 'CapsLock', '', '', '', 'I', 'B', 'C', 'M',
   ]
   for (let code = 0; code < 100; code++) {
     const { name, tokens } = hint(code).keyHint
@@ -123,6 +123,43 @@ test('JSON and inspector preserve named choices, raw numbers round-trip, and sta
   setKey(studio, 'controllerKeyCode', 'None')
   assert.equal(roundtrip().keyboardKeyCode, 0)
   assert.equal(roundtrip().controllerKeyCode, 24)
+})
+
+test('inventory, equipment and map hints survive JSON and respond to Lua key events', t => {
+  const studio = createStudio()
+  studio.patch({ op: 'select', id: 'n8' })
+  const { runtime, key, session } = fixture(t)
+  runtime.mountScript({ path: 'keyboard-hints', control: key, source: `
+function OnStart()
+  for _, name in ipairs({'InventoryKey', 'EquipmentKey', 'MapKey'}) do
+    local code = assert(Enum.KeyboardKeyCode[name])
+    assert(Enum.ControllerKeyCode[name] == nil)
+    script.object:AddKeyEventListener(Enum.KeyEventType['Keyboard' .. name .. 'Down'], function()
+      script.object.keyboardKeyCode = code
+      return true
+    end)
+    script.object:AddKeyEventListener(Enum.KeyEventType['Keyboard' .. name .. 'Up'], function()
+      assert(script.object.keyboardKeyCode == code)
+      script.object.keyboardKeyCode = Enum.KeyboardKeyCode.None
+      return true
+    end)
+  end
+end` })
+  assert.deepEqual(runtime.mountErrors, [])
+  for (const [name, label, letter] of [['InventoryKey', '背包', 'B'], ['EquipmentKey', '装备', 'C'], ['MapKey', '地图', 'M']]) {
+    setKey(studio, 'keyboardKeyCode', name)
+    const loaded = createStudio(studio.archiveData())
+    const field = loaded.get().inspector.fields.find(f => f.key === 'keyboardKeyCode')
+    assert.equal(field.value, name)
+    assert.equal(field.options.find(o => o.value === name).label, `${letter} / ${label}`)
+    const expected = { device: 'keyboard', name, label, tokens: [{ type: 'key', label: letter }] }
+    assert.deepEqual(hintBox(loaded).keyHint, expected)
+    runtime.injectKey(`Keyboard${name}Down`)
+    assert.equal(key.keyboardKeyCode.Name, name)
+    assert.deepEqual(paintList(session)[0].keyHint, expected)
+    runtime.injectKey(`Keyboard${name}Up`)
+    assert.equal(key.keyboardKeyCode.Name, 'None')
+  }
 })
 
 test('key-hint-only edits keep an inactive asset in the GIA package', () => {

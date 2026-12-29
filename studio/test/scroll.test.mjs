@@ -4,7 +4,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { Container, Text } from 'pixi.js'
 import { pixiScene } from './fixtures/pixi-scene.mjs'
 import { createRuntime } from '../../client/lua-runtime/src/index.js'
-import { injectPlayClick, injectPlayPointer, paintList, playSnapshot, hitPlayControl, playAdapter } from '../play/session.js'
+import { injectPlayClick, injectPlayPointer, paintList, playSnapshot, hitPlayControl, playAdapter, stepPlay } from '../play/session.js'
 import { renderScenePng, renderPaintPng } from '../host-png.js'
 import { PixiPlayRenderer } from '../play/pixi-renderer.js'
 import { replayCase } from '../autotest/runner.js'
@@ -442,11 +442,13 @@ test('only delivered button clicks play their configured sound; hidden named cli
   control.parent.SetVisible(true)
   control.interactable = false
   pointer(session, 'click', 120, 80)
+  assert.equal(clicks, 1, 'an unavailable preset button still receives cursor callbacks')
+  assert.equal(runtime.audioSnapshot().recent.length, 0)
   control.interactable = true
   pointer(session, 'click', 120, 80)
   control.clickAudioId = 0
   injectPlayClick(session, 'Scroll')
-  assert.equal(clicks, 2)
+  assert.equal(clicks, 3)
   assert.deepEqual(runtime.audioSnapshot().recent.map(row => row.audioId), [50888])
 })
 
@@ -473,15 +475,217 @@ test('a grid button rebound between press and release cannot click the new data'
   const item = pointer(session, 'down', 75, 105)
   const clicks = []
   const ups = []
+  const pressedRow = () => playSnapshot(session,{view:true}).scene.nodes.find(n => n.name===item.name).pressed
+  assert.equal(pressedRow(),true)
   item.AddCursorEventListener('CursorUp', () => ups.push(item.name))
   item.AddCursorEventListener('CursorClick', () => clicks.push(item.name))
   control.RefreshItems(10, (row, index) => { row.name = `new-${index}` })
+  assert.equal(pressedRow(),false, 'the new binding does not inherit the pressed appearance')
   pointer(session, 'up', 75, 105)
   assert.equal(item.pressed, false)
   assert.deepEqual(ups, [])
   pointer(session, 'click', 75, 105)
   assert.deepEqual(ups, ['new-0'])
   assert.deepEqual(clicks, ['new-0'])
+  pointer(session, 'down', 75, 105)
+  item.parent = control.parent
+  item.SetAnchoredPosition(-45, 25) // Still under the pointer, now outside the list.
+  stepPlay(session)
+  assert.equal(hitPlayControl(session,75,105),item)
+  pointer(session, 'up', 75, 105)
+  assert.deepEqual(clicks, ['new-0'])
+  pointer(session, 'click', 75, 105)
+  assert.deepEqual(clicks, ['new-0','new-0'])
+})
+
+function nestedGrid(t, count) {
+  const grid = { kind:'grid', active:true, cellSizeX:70, cellSizeY:30, spacingX:0, spacingY:0,
+    padding1X:0, padding1Y:0, padding2X:0, padding2Y:0 }
+  const { runtime, session, control } = fixture(t, { ...grid, itemPrefabIndex:123 })
+  runtime.registerTemplate(123, { ...grid, itemPrefabIndex:124, sizeDeltaX:70, sizeDeltaY:30 })
+  runtime.registerTemplate(124, { kind:'button', name:'button', active:true, sizeDeltaX:70, sizeDeltaY:30 })
+  control.RefreshItems(10, row => row.RefreshItems(count, () => {}))
+  const inner = control._gridItems[0]
+  return { session, inner, item:inner._gridItems[0], rebind:() => control.RefreshItems(10, () => {}) }
+}
+
+test('an outer grid rebind also invalidates a nested button, including inside Up', t => {
+  const { session, item, rebind } = nestedGrid(t,1)
+  const events = []
+  item.AddCursorEventListener('CursorUp', () => {
+    events.push('Up')
+    if (events.length === 1) rebind()
+  })
+  item.AddCursorEventListener('CursorClick', () => events.push('Click'))
+  assert.equal(pointer(session,'down',75,105),item)
+  rebind()
+  const snapshot = playSnapshot(session,{ view:true, probe:{x:75,y:105} })
+  assert.equal(snapshot.probe.target.targetId, item.Id)
+  assert.equal(snapshot.probe.cursor.capture, null)
+  assert.equal(item.pressed, false)
+  pointer(session,'up',75,105)
+  assert.deepEqual(events,[])
+  pointer(session,'click',75,105)
+  assert.deepEqual(events,['Up'])
+  pointer(session,'click',75,105)
+  assert.deepEqual(events,['Up','Up','Click'])
+})
+
+test('a named click stops on an outer rebind without interrupting the current listener list or a new click', t => {
+  const { session, item, rebind } = nestedGrid(t,1)
+  item.name = 'nested-action'
+  const events = []
+  let generation = 1
+  item.AddCursorEventListener('CursorDown', () => {
+    events.push('Down' + generation)
+    if (generation === 1) {
+      generation++
+      rebind()
+      item.SimulateCursorClick()
+    }
+  })
+  item.AddCursorEventListener('CursorDown', () => events.push('second'))
+  item.AddCursorEventListener('CursorUp', () => events.push('Up' + generation))
+  item.AddCursorEventListener('CursorClick', () => events.push('Click' + generation))
+  injectPlayClick(session,'nested-action')
+  assert.deepEqual(events,['Down1','Down2','second','Up2','Click2','second'])
+})
+
+test('a simulated grid click cannot follow a destroyed row into an unrelated same-template button', t => {
+  const { session, inner, item } = nestedGrid(t,1)
+  const events = []
+  let replacement
+  item.AddCursorEventListener('CursorUp', () => {
+    events.push('up')
+    inner.RefreshItems(0, () => {})
+    replacement = session.runtime.instantiate(124,session.runtime.roots[0])
+    replacement.AddCursorEventListener('CursorClick', () => events.push('replacement'))
+  })
+  item.SimulateCursorClick()
+  assert.deepEqual(events,['up'])
+  replacement.SimulateCursorClick()
+  assert.deepEqual(events,['up','replacement'])
+})
+
+test('a nested viewport stops on an outer rebind but can recycle its own rows while scrolling', t => {
+  const { session, inner, item, rebind } = nestedGrid(t,6)
+  assert.equal(pointer(session,'down',75,105),item)
+  pointer(session,'move',75,115)
+  const offset = () => (1-inner.scrollProgress)*150
+  assert.ok(Math.abs(offset()-10)<.001)
+  rebind()
+  pointer(session,'move',75,135)
+  pointer(session,'up',75,135)
+  assert.ok(Math.abs(offset()-10)<.001)
+  pointer(session,'down',75,105)
+  pointer(session,'move',75,135)
+  const cursor = playSnapshot(session, { probe:{x:75,y:135} }).probe.cursor
+  assert.equal(cursor.capture, null, 'the pressed row was recycled')
+  assert.equal(cursor.scroll.id, inner.Id)
+  assert.equal(cursor.dragging, true, 'the viewport still owns the drag')
+  pointer(session,'move',75,155)
+  pointer(session,'up',75,155)
+  assert.ok(Math.abs(offset()-60)<.001)
+})
+
+test('a stationary pointer cannot revive a cancelled scroll press when its viewport returns', t => {
+  const { session, control } = gridFixture(t)
+  const item = control._gridItems[0], events = []
+  for (const type of ['Down','Up','Click']) item.AddCursorEventListener('Cursor'+type, () => events.push(type))
+  for (const fromExit of [false,true]) {
+    events.length = 0
+    if (fromExit) item.AddCursorEventListener('CursorExit', () => { control.raycastTarget = false })
+    const hidden = fromExit ? item : control
+    assert.equal(pointer(session,'down',75,105),item)
+    hidden.SetVisible(false)
+    stepPlay(session)
+    assert.deepEqual(events,['Down','Up'])
+    assert.equal(item.pressed,false)
+    control.raycastTarget = true
+    hidden.SetVisible(true)
+    stepPlay(session)
+    pointer(session,'up',75,105)
+    assert.deepEqual(events,['Down','Up'])
+    pointer(session,'click',75,105)
+    assert.deepEqual(events,['Down','Up','Down','Up','Click'])
+  }
+})
+
+test('a locked cursor and wheel samples still notice that the captured viewport became unusable', t => {
+  const { session, control } = gridFixture(t)
+  const item = control._gridItems[0], root = control.parent, events = []
+  for (const type of ['Down','Up','Click']) item.AddCursorEventListener('Cursor'+type, () => events.push(type))
+  for (const mode of ['wheel','hidden','resized','still active']) {
+    events.length = 0
+    assert.equal(pointer(session,'down',75,105),item)
+    if (mode==='wheel') {
+      control.SetVisible(false)
+      pointer(session,'wheel',75,105,{deltaY:20})
+    } else {
+      root.showCursor = false
+      stepPlay(session)
+      assert.deepEqual(events,['Down'], 'locking alone preserves the press')
+      if (mode==='hidden') control.SetVisible(false)
+      if (mode==='resized') control.SetSizeDelta(160,200) // fits all rows, with no intervening snapshot
+      stepPlay(session)
+    }
+    const kept = mode==='still active'
+    assert.deepEqual(events, kept ? ['Down'] : ['Down','Up'],mode)
+    assert.equal(item.pressed,kept,mode)
+    root.showCursor = true
+    control.SetVisible(true)
+    control.SetSizeDelta(160,80)
+    pointer(session,'up',75,105)
+    assert.deepEqual(events,kept ? ['Down','Up','Click'] : ['Down','Up'],mode)
+  }
+})
+
+test('Lua row binding during a scroll cannot leave a hidden viewport in charge of the next move', t => {
+  const { session, control, runtime } = gridFixture(t)
+  runtime.mountScript({ path:'hide-while-scrolling', control, source:`
+    function OnStart()
+      script.object:RefreshItems(60,function(row,index)
+        if index>=10 then script.object:SetVisible(false) end
+      end)
+    end` })
+  pointer(session,'down',75,105)
+  pointer(session,'move',75,140)
+  assert.equal(control.visible,false)
+  const progress = control.scrollProgress
+  control.SetVisible(true)
+  pointer(session,'move',75,175)
+  assert.equal(control.scrollProgress,progress)
+  pointer(session,'up',75,175)
+})
+
+test('invalidating a scroll capture on hover exit cannot start a row drag or a return click', t => {
+  const { session, control } = gridFixture(t)
+  const item = control._gridItems[0], events = []
+  for (const type of ['Down','Up','BeginDrag','Drag','EndDrag','Click']) {
+    item.AddCursorEventListener('Cursor'+type, () => events.push(type))
+  }
+  item.AddCursorEventListener('CursorExit', () => { control.raycastTarget = false })
+  assert.equal(pointer(session,'down',75,105),item)
+  pointer(session,'move',145,105)
+  control.raycastTarget = true
+  pointer(session,'up',75,105)
+  assert.deepEqual(events,['Down','Up'])
+  assert.equal(item.pressed,false)
+  pointer(session,'click',75,105)
+  assert.deepEqual(events,['Down','Up','Down','Up','Click'])
+})
+
+test('grid refresh during Up cannot deliver the pending Click to the new binding', t => {
+  const { session, control } = gridFixture(t)
+  const item = control._gridItems[0], events = []
+  item.AddCursorEventListener('CursorUp', () => {
+    events.push(`up:${item.name}`)
+    if (item.name==='item-0') control.RefreshItems(10,(row,i) => { row.name=`after-${i}` })
+  })
+  item.AddCursorEventListener('CursorClick', () => events.push(`click:${item.name}`))
+  pointer(session,'click',75,105)
+  pointer(session,'click',75,105)
+  assert.deepEqual(events,['up:item-0','up:after-0','click:after-0'])
 })
 
 test('HIT74: image masks clip child cursor hits by rectangle, independent of inversion and alpha', t => {

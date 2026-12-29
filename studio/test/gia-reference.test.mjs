@@ -12,8 +12,11 @@ test('new saves instantiate all six starter templates by reference after calibra
       local ref = script.object:GetChild(name .. 'Ref')
       local index = ref.referencedPrefabIndex
       assert(type(index) == 'number' and index > 0)
+      local auto = ref:GetChildren()[1]
+      assert(auto and auto.name == name and auto.parent == ref and auto.prefabIndex == index)
+      assert(auto == game.GetClientUIControl(auto.id) and auto == script.object:FindChild(name..'Ref/'..name))
       local instance = game.InstantiateClientUIControl(index, script.object)
-      assert(instance.name == name and instance.prefabIndex == index)
+      assert(instance.name == name and instance.prefabIndex == index and instance.id ~= auto.id)
     end
     print('references-ready')
   end`

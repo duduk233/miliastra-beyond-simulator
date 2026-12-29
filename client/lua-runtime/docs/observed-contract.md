@@ -16,6 +16,7 @@
 - `_VERSION` 为 nil；裁剪 `io/load/loadfile/dofile/package/coroutine/collectgarbage`、`string.dump/pack/unpack`。保留 `utf8`、`os.time/date/clock/difftime`、`debug.traceback` 和字符串方法语法，但全局 `getmetatable` 对字符串隐藏。
 - math 按正式服探针保留 `modf/ult`，提供 `isnan/isinf`；文档异常拼写 `isnaf` 无已知语义，不提供。
 - JOINT73D/E（Windows 7.3）：同一挂载的 `script` 跨帧及 `GetScripts()[1]` 表键互认；脚本表禁止写入自定义字段。静态子项首次销毁后立即失活且按名取不到，Lua 再次销毁报错。GRID73 另确认无脚本图片模板刚创建后同帧可销毁。
+- TIDE73 X（Windows 7.3）：宿主 `OnStart` 时，四个隐藏模板引用各有一个有效的直接子实例。模拟器先注册原树，按可解析绑定展开，再按对象挂载脚本。重挂或销毁后不会因重新启用而补建。递归、深度和数量保护属于模拟器策略，证据范围与示例见[模板引用](../../../studio/docs/control-support.md#模板引用-gia-导入)。
 - `typeof` 区分 Script、控件类、EnumItem、CursorEventData、Tween、TweenSequence、ServerSignal；普通 Lua 表返回 table。Enum 是 userdata，以身份比较，提供 `Name/FullName/EnumType`。
 - Color 为 AARRGGBB 打包整数，提供 `Color()`、`FromRGB`、`ToRGBA`；后者返回整数通道。
 - 本地化策略：`GetText` 原样返回 id；`GetLanguageType` 未注入时默认 `LanguageChs`。DSH/Web/MCP 试玩从本机原神 `output_log.txt` 最近一次 `Request to set language` 读取语言，无法映射时回退默认；这不是千星真机契约。
@@ -46,8 +47,11 @@
 ## 输入与显示层序
 
 - 显式层级数值大的在上；编辑器同级列表先出现的在上；Lua sibling 大索引置顶，First 置底、Last 置顶（官方原始快照 rev223、2026-09-06 真机反馈）。`scene.js` 在 API 边界反向映射内部 children 列表，绘制/命中共享该树。默认新实例位置见[动态层序](#默认动态实例层序)。
-- 光标监听仅限预设按钮/光标检测区；HIT74 确认图片下的子级光标区可接收指针，正反遮罩均按图片矩形裁切命中。`SimulateCursorClick` 触发 Click，坐标不必是中心，`GetUIPos` 可为 `(0,0)`。投影和命中边界见[控件支持](../../../studio/docs/control-support.md)。
+- 光标监听仅限预设按钮/光标检测区；HIT74 确认图片下的子级光标区可接收指针，正反遮罩均按图片矩形裁切命中。真实指针的门槛、光标开关、悬停和结算见[光标捕获与结算](../../../studio/docs/control-support.md#光标捕获与结算)。
+- TIDE73 VI–IX（Windows 7.3）：激活是每次光标事件派发的前提。`emitCursor` 在事件开始时固定可运行的监听列表并保留 Lua 回调引用，本次中途移除监听不影响该快照，下个事件重新检查。此规则仅限光标监听。`SimulateCursorClick()` 同步派发 Down、Up、Click，事件位置可为 `(0,0)`，不改实际光标位置。
+- TIDE73 VII：真实按下后销毁重建同模板按钮或光标区，后续回调可能到达新实例。模拟器给同模板的实例根分配独立输入槽，按释放先后复用空闲槽；原控件、ID、脚本、监听和状态均不复用。`SimulateCursorClick()` 则跟随本次调用内销毁后最先创建的同模板替代实例。此模型解释了有无空闲实例的差别，未确认引擎内部对象池。涉及网格项时另按[列表绑定策略](../../../studio/docs/control-support.md#基础滚动)防止误点，未在真机核实。完整工作区 `probes/tide-input-73-20261227/transfer/reuse/`；回归 `test/runtime.test.mjs`、`studio/test/cursor-capture.test.mjs`。
 - `injectKey/injectCursor` 在 `step()` 外同步派发，回调内写入立即进入场景。KEYRD v1（2026-10-01 PC，按键/点击各一次）观察到两者均在本帧 `OnUpdate` 后、下帧前执行，直接写字段与启动 Tween 均显示；未复现“按键帧外写入不重绘”。证据见完整工作区 `probes/key-render-20261001/`。
+- TIDE73 I `overlap`：当 Studio 请求 `injectKey(typeName, { trackCursorOrder:true })` 时，Runtime 记录该按键派发中刚显示后又降低层序的容器所在父项的旧顺序，只给紧随其后的一次静止悬停使用。真实树与 `GetSiblingIndex()` 立即反映改动。适用画布与限制见[光标捕获与结算](../../../studio/docs/control-support.md#光标捕获与结算)。
 - JOINT73G（Windows 7.3 键鼠）：按显示层序先子后父，上层返回 true 会中断同根后续回调，隐藏仍接收；屏蔽穿透的容器处理完后，下层和父级均未收到。跨根仍为策略。右导航默认 NearestControl，指定目标可读回。键鼠设焦未切换或触发事件，传 nil 报错。手柄焦点事件是模拟策略。
 
 <a id="setvisible-布尔参数校验2026-10-13"></a>

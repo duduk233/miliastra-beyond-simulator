@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { createStudio } from '../index.js'
 import { renderEditorPng, renderScenePng } from '../host-png.js'
-import { CANVAS_PRESETS } from '../constants.js'
+import { resolvePlaySettings } from '../play/session.js'
 import { listWorkspaceArchives, resolveWorkspaceFile, resolveWorkspaceOutput, resolveWorkspaceRoot } from './workspace.js'
 import { readClientLanguageType } from './client-language.js'
 import { ScriptSync, contentHash, discoverScriptDirectories } from './script-sync.js'
@@ -16,6 +16,8 @@ import { ControlGuidSync } from './control-guid-sync.js'
 import { localFont } from './local-font.js'
 import { PlayerSaveStore, readPlayerSaveConfig } from './player-saves.js'
 import { DEFAULT_PLAY_FPS, validatePlayFps } from '../play/frame-rate.js'
+import { observeOptions, startOptions, validatePlayObservation } from '../play/observation.js'
+import { TRACK_BUDGET } from '../play/video-timeline.js'
 
 // Keep the interactive default short, but allow project replay runners to raise
 // it for control-heavy pixel-art scenes and long deterministic golden cases.
@@ -30,6 +32,21 @@ const CANVAS_COORDINATES = Object.freeze({
   y: 'up',
   fromImageTopLeft: 'y = height - imageY',
 })
+
+function screenshotRequest(options, signal) {
+  // Older callers pass only an AbortSignal. Scale affects PNG samples, never
+  // the logical canvas, the Runtime, or the coordinates saved with a review.
+  if (typeof options?.addEventListener === 'function' && 'aborted' in options) {
+    signal = options
+    options = undefined
+  }
+  const scale = options?.scale === undefined ? 1 : options.scale
+  if (!Number.isFinite(scale) || scale < 1 || scale > 2) throw new Error('screenshot scale must be a number from 1 to 2')
+  const coordinates = scale === 1 ? CANVAS_COORDINATES : {
+    ...CANVAS_COORDINATES, scale, fromImageTopLeft: 'x = imageX / scale, y = height - imageY / scale',
+  }
+  return { signal, scale, coordinates }
+}
 
 function abortError() {
   const error = new Error('operation aborted')
@@ -89,8 +106,13 @@ export class SimulatorController {
     }
   }
 
-  get() {
-    return { ...this.studio.get(), storage: this.storageStatus() }
+  get(options) {
+    return this.withStorage(this.studio.get(options), options)
+  }
+
+  withStorage(snapshot, options) {
+    if (!options?.fields || options.fields.has('storage')) snapshot.storage = this.storageStatus()
+    return snapshot
   }
 
   resolveCatalogs({ needs, force }) {
@@ -138,7 +160,8 @@ export class SimulatorController {
     this.scriptSync.plan = null
     this.scriptSync.lastResult = null
     this.controlGuidSync.plan = null
-    return { ...result, snapshot: this.get() }
+    // The prepared Studio already computed and validated this exact view.
+    return { ...result, snapshot: this.withStorage(result.snapshot) }
   }
 
   exportAction(action, args = {}) {
@@ -159,12 +182,12 @@ export class SimulatorController {
     return { ...metadata, path: String(args.path).replaceAll('\\', '/'), bytes: data.length }
   }
 
-  scriptSyncAction(action, args = {}) {
+  scriptSyncAction(action, args = {}, options) {
     if (action === 'discover') return discoverScriptDirectories()
-    if (action === 'status') return { config: this.get().scriptSync, lastResult: this.scriptSync.lastResult }
+    if (action === 'status') return { config: this.studio.get({ fields: new Set(['scriptSync']) }).scriptSync, lastResult: this.scriptSync.lastResult }
     if (action === 'configure') {
       if (!Number.isInteger(args.expectedRevision)) throw new Error('expectedRevision is required')
-      return this.patch({ op: 'setScriptSync', config: args.config, expectedRevision: args.expectedRevision })
+      return this.patch({ op: 'setScriptSync', config: args.config, expectedRevision: args.expectedRevision }, options)
     }
     if (action === 'save') {
       return this.saveArchiveChecked(args.path, args.expectedRevision)
@@ -183,7 +206,7 @@ export class SimulatorController {
   saveArchiveChecked(path = this.archivePath, expectedRevision) {
     if (!Number.isInteger(expectedRevision)) throw new Error('expectedRevision is required')
     if (typeof path !== 'string' || !path.trim()) throw new Error('save requires a workspace-relative path for a new archive')
-    if (expectedRevision !== this.get().version) throw new Error('revision conflict: reload before saving')
+    if (expectedRevision !== this.studio.info().version) throw new Error('revision conflict: reload before saving')
     const absolute = resolveWorkspaceOutput(this.activeWorkspacePath(), path)
     if (existsSync(absolute)) {
       const original = this.archivePath ? resolveWorkspaceOutput(this.activeWorkspacePath(), this.archivePath) : ''
@@ -193,10 +216,10 @@ export class SimulatorController {
     return this.saveArchive(path)
   }
 
-  patch(op) {
-    if (op?.op === 'previewControlGuidSync') return { ...this.get(), controlGuidSyncPreview: this.controlGuidSync.preview() }
-    if (op?.op === 'syncControlGuidReferences') return this.controlGuidSync.apply(op)
-    return { ...this.studio.patch(op), storage: this.storageStatus() }
+  patch(op, options) {
+    if (op?.op === 'previewControlGuidSync') return { ...this.get(options), controlGuidSyncPreview: this.controlGuidSync.preview() }
+    if (op?.op === 'syncControlGuidReferences') return this.controlGuidSync.apply(op, options)
+    return this.withStorage(this.studio.patch(op, options), options)
   }
 
   listArchives() {
@@ -242,16 +265,17 @@ export class SimulatorController {
     this.archiveStamp = contentHash(data)
     this.savedArchive = JSON.stringify(this.studio.archiveData())
     this.savedContentHash = this.studio.contentHash()
+    const { version, name } = this.studio.info()
     return {
       path: this.archivePath,
       bytes: data.length,
-      revision: this.studio.get().version,
-      name: this.studio.get().save?.name || '',
+      revision: version,
+      name,
     }
   }
 
   activeWorkspacePath() {
-    const workspace = this.studio.get().workspace
+    const { workspace } = this.studio.info()
     return workspace?.bound && workspace.path ? String(workspace.path) : this.workspacePath
   }
 
@@ -338,12 +362,13 @@ export class SimulatorController {
     if (worker) await worker.terminate().catch(() => {})
   }
 
-  async request(action, args, signal, timeoutMs = PLAY_TIMEOUT_MS) {
+  async request(action, args, signal, timeoutMs = PLAY_TIMEOUT_MS, { waitForCatalogs = false } = {}) {
     let result = await this.requestWorker(action, args, signal, timeoutMs)
     const catalogs = this.catalogs
     if (!catalogs || !result?.running || !result.audio || action === 'runCase') return result
-    const needs = catalogNeeds(result, args.driverId != null ? this.liveCatalogs : null)
-    if (args.driverId != null) {
+    const live = args.driverId != null && !waitForCatalogs
+    const needs = catalogNeeds(result, live ? this.liveCatalogs : null)
+    if (live) {
       catalogs.discover(needs)
       if (catalogs.revision && args.catalogRevision !== catalogs.revision) {
         result.catalogs = catalogs.since(args.catalogRevision)
@@ -355,8 +380,7 @@ export class SimulatorController {
       // the scene without repeating the input or restarting any scripts.
       await catalogs.resolve({ needs })
       if (worker === this.worker && this.workerCatalogRevision !== catalogs.revision) {
-        const { view, paint, inspect, compact, sceneRev, sceneSessionId } = args
-        result = await this.requestWorker('get', { view, paint, inspect, compact, sceneRev, sceneSessionId, probe: args.probe, outlines: args.outlines, logLimit: args.logLimit }, signal, timeoutMs)
+        result = await this.requestWorker('get', { ...observeOptions(args), driverId: args.driverId }, signal, timeoutMs)
       }
     }
     return result
@@ -403,14 +427,19 @@ export class SimulatorController {
 
   // Start and device both replace the running game. Save the old session before
   // its Worker is terminated, then resume the new one from the same project/slot.
-  async restartPlay(args, signal, { clockMode: fallbackClockMode, fps: fallbackFps, canvasId } = {}) {
+  async restartPlay(args, signal, { clockMode: fallbackClockMode, fps: fallbackFps } = {}) {
     const clockMode = validateClockMode(args.clockMode ?? fallbackClockMode)
     const fps = validatePlayFps(args.fps ?? fallbackFps)
+    // Validate against the archive that the new Worker will actually open,
+    // before exporting saves, interrupting a recording or dropping a drag.
+    const archive = this.studio.archiveData()
+    resolvePlaySettings(startOptions(args), {
+      playerCount: archive.serverLogic?.playerCount, keyHintDevice: archive.assets.server.keyHintDevice,
+    })
     const exportWarning = await this.exportPlaySaves()
     await this.terminateWorker()
     this.playClockMode = clockMode
     this.playFps = fps
-    const archive = this.studio.archiveData()
     this.playArchive = archive
     const { saveWarning: loadWarning, ...saveArgs } = this.startPlaySave(archive?.serverLogic?.variables)
     // Host storage always wins over a caller-supplied seat dictionary.
@@ -422,7 +451,6 @@ export class SimulatorController {
         archive,
         workspacePath: this.activeWorkspacePath(),
         ...saveArgs,
-        ...(canvasId ? { canvasId } : {}),
         clockMode,
         fps,
       }, signal)
@@ -437,7 +465,7 @@ export class SimulatorController {
   // Inspect a fresh round without replacing the play window's Worker or binding
   // a player-save store. The normal Worker timeout also applies to startup Lua.
   async testServerLogic(expectedRevision, signal) {
-    if (expectedRevision !== this.get().version) throw new Error('revision conflict: reload before testing')
+    if (expectedRevision !== this.studio.info().version) throw new Error('revision conflict: reload before testing')
     const workspacePath = this.activeWorkspacePath()
     const probe = new SimulatorController(workspacePath, { imageAssets: this.imageAssets, catalogs: null })
     try {
@@ -449,28 +477,30 @@ export class SimulatorController {
   }
 
   async play(action, args = {}, signal) {
+    if (signal?.aborted) throw abortError()
+    // Once posted, a page disconnect cannot undo these Worker operations. We
+    // still need the response to distinguish a takeover from a rejected call
+    // before changing the recording, FPS or player saves.
+    if (args.driverId != null && ['stop', 'runCase', 'fps'].includes(action)) signal = undefined
     if (action === 'video') return this.videos.request(this, args, signal)
-    if (action === 'runCase') {
-      this.videos.recording = null
-      if (this.videos.job?.status === 'live') this.videos.abortLive()
-    }
     if (this.videos.recording && ['start', 'device', 'stop'].includes(action)) {
       throw new Error('Finish the video recording first (video op:stop or cancel)')
     }
-    if ((action === 'start' || action === 'device') && !args.language) {
-      const language = readClientLanguageType()
-      if (language) args = { ...args, language }
+    if (action === 'start' || action === 'device') {
+      // These actions replace the Worker itself. Reject a bad snapshot request
+      // while the old game and any live recording are still intact.
+      validatePlayObservation(args)
+      if (!args.language) {
+        const language = readClientLanguageType()
+        if (language) args = { ...args, language }
+      }
     }
     if (action === 'start') {
-      if (this.videos.job?.status === 'live') this.videos.abortLive()
       return this.restartPlay(args, signal, { clockMode: this.defaultClockMode, fps: DEFAULT_PLAY_FPS })
     }
     if (action === 'device') {
-      const canvasId = String(args.canvasId || '').trim()
-      if (!CANVAS_PRESETS[canvasId]) {
-        throw new Error(`unknown canvas preset: ${canvasId || '(empty)'} (available: ${Object.keys(CANVAS_PRESETS).join(', ')})`)
-      }
-      return this.restartPlay(args, signal, { clockMode: this.playClockMode, fps: this.playFps, canvasId })
+      if (typeof args.canvasId !== 'string' || !args.canvasId.trim()) throw new Error('unknown canvas preset: (empty or invalid)')
+      return this.restartPlay(args, signal, { clockMode: this.playClockMode, fps: this.playFps })
     }
     if (action === 'stop') {
       if (!this.worker) {
@@ -502,20 +532,29 @@ export class SimulatorController {
     }
     if (action === 'capture') {
       const image = await this.playScreenshot(args, signal)
+      if (image.preempted) return image
       // JSON transports cannot carry a Node Buffer; MCP/DSH keep the Buffer
       // path through playScreenshot directly.
       return { ...image, data: Buffer.isBuffer(image.data) ? image.data.toString('base64') : image.data }
     }
     if (action === 'release' && !this.worker) return { running: false }
     if (!this.worker) throw new Error('play session has not started')
+    if (action === 'runCase') {
+      // A rejected case or a stale page hasn't replaced the running game.
+      const value = await this.request(action, args, signal)
+      if (!value?.preempted) this.videos.abortLive()
+      return value
+    }
     if (action === 'fps') {
       const fps = validatePlayFps(args.fps)
       const value = await this.request(action, { ...args, fps }, signal)
-      this.playFps = fps
+      if (!value?.preempted) this.playFps = fps
       return value
     }
     if (['frame', 'view', 'get'].includes(action) && args.videoId && this.videos.job?.videoId === args.videoId && this.videos.job.status === 'live') {
-      const frame = await this.request(action, { ...args, inspect: true, view: true }, signal)
+      const inspect = args.inspect || this.videos.job.track.size < TRACK_BUDGET
+      const frame = await this.request(action, { ...args, inspect, view: true }, signal)
+      if (frame.preempted) return frame
       const videoRow = this.videos.observe(args, frame)
       return { ...frame, videoId: args.videoId, videoRow, tree: args.inspect ? frame.tree : [] }
     }
@@ -523,20 +562,18 @@ export class SimulatorController {
   }
 
   async playScreenshot(options = {}, signal) {
-    // Backwards-compatible call shape: playScreenshot(signal) from older hosts.
-    if (options && typeof options === 'object' && typeof options.addEventListener === 'function' && 'aborted' in options) {
-      signal = options
-      options = {}
-    }
+    const request = screenshotRequest(options, signal)
     if (!this.worker) throw new Error('play session has not started')
     const inspect = options?.inspect === true
     const includeScene = options?.scene === true
     const snapshot = await this.request('get', {
       view: true,
+      driverId: options?.driverId,
       ...(inspect ? { inspect: true } : {}),
-    }, signal, SCREENSHOT_TIMEOUT_MS)
-    const assets = await this.imageAssets.prepare(snapshot.scene?.nodes, signal)
-    const image = renderScenePng(snapshot.scene, snapshot.canvasWidth, snapshot.canvasHeight, assets)
+    }, request.signal, SCREENSHOT_TIMEOUT_MS, { waitForCatalogs: true })
+    if (snapshot.preempted) return snapshot
+    const assets = await this.imageAssets.prepare(snapshot.scene?.nodes, request.signal)
+    const image = renderScenePng(snapshot.scene, snapshot.canvasWidth, snapshot.canvasHeight, { ...assets, scale: request.scale })
     const result = {
       data: image.data,
       canvasId: String(snapshot.canvasId || ''),
@@ -547,13 +584,14 @@ export class SimulatorController {
       paused: !!snapshot.paused,
       playerCount: snapshot.playerCount || 1,
       viewPlayerIndex: snapshot.viewPlayerIndex || 1,
-      ...(inspect ? { tree: snapshot.tree } : {}),
+      ...(inspect ? { tree: snapshot.tree, cursor: snapshot.cursor } : {}),
+      ...(inspect && snapshot.update !== undefined ? { update: snapshot.update } : {}),
       ...(includeScene ? { scene: snapshot.scene } : {}),
       width: image.width,
       height: image.height,
       pixelWidth: image.pixelWidth,
       pixelHeight: image.pixelHeight,
-      coordinates: CANVAS_COORDINATES,
+      coordinates: request.coordinates,
       assetWarnings: [...assets.warnings, ...(snapshot.effects || []).map(effect => ({ animationId: effect.animationId,
         error: 'UI effect video frames are available in browser playback only; omitted from this PNG' }))],
     }
@@ -561,8 +599,9 @@ export class SimulatorController {
     return result
   }
 
-  async uiScreenshot(signal) {
-    const snapshot = this.studio.get()
+  async uiScreenshot(options = {}, signal) {
+    const request = screenshotRequest(options, signal)
+    const snapshot = this.studio.get({ fields: new Set(['asset', 'canvas', 'boxes', 'selectedId']) })
     if (this.catalogs) {
       const needs = catalogNeeds(snapshot)
       if (needs.images || needs.prefabs) {
@@ -570,8 +609,8 @@ export class SimulatorController {
         snapshot.boxes = resolveImageBoxes(snapshot.boxes)
       }
     }
-    const assets = await this.imageAssets.prepare(snapshot.boxes, signal)
-    const image = renderEditorPng(snapshot, assets)
+    const assets = await this.imageAssets.prepare(snapshot.boxes, request.signal)
+    const image = renderEditorPng(snapshot, { ...assets, scale: request.scale })
     return {
       data: image.data,
       page: image.page,
@@ -579,7 +618,7 @@ export class SimulatorController {
       height: image.height,
       pixelWidth: image.pixelWidth,
       pixelHeight: image.pixelHeight,
-      coordinates: CANVAS_COORDINATES,
+      coordinates: request.coordinates,
       assetWarnings: [...assets.warnings, ...snapshot.boxes.filter(box => ['animation', 'fullscreen'].includes(box.kind) && box.visibleInHierarchy !== false && box.animationId)
         .map(box => ({ animationId: box.animationId, error: 'UI effect video frames are available in browser playback only; omitted from this PNG' }))],
     }

@@ -182,6 +182,39 @@ function drawButtonItem(ctx, item, width, height) {
   }
 }
 
+// Owned by a single export. Bound both pixel memory and the number of tiny
+// canvases, with no references to projects or unprocessed source images.
+export function createVideoTintCache(maxBytes = 64 * 1024 * 1024) {
+  const entries = new Map()
+  const bytes = canvas => canvas.width * canvas.height * 4
+  let used = 0
+  return {
+    get(key) {
+      const value = entries.get(key)
+      if (value) {
+        entries.delete(key)
+        entries.set(key, value)
+      }
+      return value
+    },
+    set(key, canvas) {
+      const size = bytes(canvas)
+      if (size > maxBytes) return
+      if (entries.has(key)) {
+        used -= bytes(entries.get(key))
+        entries.delete(key)
+      }
+      while (used + size > maxBytes || entries.size >= 1024) {
+        const oldest = entries.keys().next().value
+        used -= bytes(entries.get(oldest))
+        entries.delete(oldest)
+      }
+      entries.set(key, canvas)
+      used += size
+    },
+  }
+}
+
 function drawPrimitive(ctx, item, width, height, assets) {
   const color = argb(item.imageColor, 0xffffffff)
   const assetKey = imageAssetKey(item.imageId, item.imageSource)
@@ -192,8 +225,19 @@ function drawPrimitive(ctx, item, width, height, assets) {
     const key = `${assetKey}:${Number(item.imageColor ?? 0xffffffff) & 0xffffff}:${type}:${type === 'Stretch' ? `${width}:${height}` : ''}`
     let tinted = assets.tints.get(key)
     if (!tinted) {
-      const raster = type === 'Stretch' ? rasterizeSlices(image, meta, width, height, loadCanvas().createCanvas) : image
-      tinted = tintedImage(raster, item.imageColor, loadCanvas().createCanvas)
+      // A different process may have refreshed either half of this pair
+      // between frames. Alpha and transforms are applied after this raster.
+      const etag = assets.tintCache && assets.imageEtags?.get(assetKey)
+      const revision = etag && `${key}:${etag}:${type === 'Stretch' ? `${assets.pixelRatio}:${JSON.stringify(meta)}` : ''}`
+      if (revision) tinted = assets.tintCache.get(revision)
+      if (!tinted) {
+        // Keep local border widths independent of the PNG's pixel density. A
+        // logical-size intermediate would discard detail before a 2x capture.
+        const raster = type === 'Stretch'
+          ? rasterizeSlices(image, meta, width, height, loadCanvas().createCanvas, 4096, assets.pixelRatio) : image
+        tinted = tintedImage(raster, item.imageColor, loadCanvas().createCanvas)
+        if (revision && tinted !== image) assets.tintCache.set(revision, tinted)
+      }
       assets.tints.set(key, tinted)
     }
     ctx.globalAlpha *= color.a
@@ -409,9 +453,72 @@ function compositeMaskedGroup(target, layer, mask, inverse, size, assets) {
   target.ctx.restore()
 }
 
+// Two separate antialiased fills let the background through at a shared edge.
+// Combine only touching, opaque rectangles. Never round or enlarge a control.
+function solidRect(item, editor) {
+  const box = editor ? editorBoxStyle(item) : item
+  const m = box.matrix
+  if (m ? m.b || m.c || !(m.a > 0 && m.d > 0) : box.rotationZ) return null
+  const w = (box.sourceWidth ?? box.width) * (m?.a ?? 1), h = (box.sourceHeight ?? box.height) * (m?.d ?? 1)
+  const x = m ? m.tx - w / 2 : box.left, y = m ? m.ty - h / 2 : box.bottom
+  if (!(w > 0 && h > 0) || ![x, y, w, h].every(Number.isFinite)) return null
+  return { x, y, w, h, right: x + w, top: y + h }
+}
+
+function drawJoinedRects(ctx, entries, start, size, assets, drawItem) {
+  const first = entries[start].item
+  const rects = []
+  let last = start, fractional = false
+  // Bound native path work even for large pixel-art scenes. A rounded panel
+  // can interleave its same-color corner circles with its rectangular strips.
+  for (let j = start; j < entries.length && j < start + 64; j++) {
+    const item = entries[j].item
+    if (item?.kind !== 'image' || item.imageColor !== first.imageColor || item.pressed || item.enableMask ||
+        item.depthClip || item.clipPolygons?.length || item.scroll || item.enableFill || (item.fillType && item.fillType !== 'Unused')) break
+    if (item.primitive === 'circle') continue
+    if (item.primitive !== 'rect') break
+    const b = solidRect(item, drawItem === drawEditorItem)
+    if (!b) break
+    let touches = !rects.length
+    for (const a of rects) {
+      if ((a.right === b.x || b.right === a.x) && a.y < b.top && b.y < a.top) {
+        touches = true
+        fractional ||= !Number.isInteger(Math.max(a.x, b.x) * size.pixelRatio)
+      }
+      if ((a.top === b.y || b.top === a.y) && a.x < b.right && b.x < a.right) {
+        touches = true
+        fractional ||= !Number.isInteger((size.height - Math.max(a.y, b.y)) * size.pixelRatio)
+      }
+    }
+    if (!touches) break
+    rects.push(b)
+    last = j
+  }
+  if (fractional) {
+    const { Path2D } = loadCanvas()
+    const path = new Path2D()
+    for (const b of rects) path.rect(b.x, size.height - b.top, b.w, b.h)
+    ctx.save()
+    ctx.fillStyle = cssColor(argb(first.imageColor))
+    ctx.fill(path.simplify())
+    ctx.restore()
+  }
+  for (let j = start; j <= last; j++) {
+    const item = entries[j].item
+    if (!fractional || item.primitive === 'circle') drawItem(ctx, item, size.height, assets)
+  }
+  return last
+}
+
 function drawPaintGroups(target, entries, size, assets, drawItem = drawPaintItem) {
-  for (const entry of entries) {
-    if (entry.item) { drawItem(target.ctx, entry.item, size.height, assets); continue }
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i], item = entry.item
+    if (item) {
+      if (item.primitive === 'rect' && (item.imageColor >>> 24) === 255 && entries[i + 1]?.item?.imageColor === item.imageColor) {
+        i = drawJoinedRects(target.ctx, entries, i, size, assets, drawItem)
+      } else drawItem(target.ctx, item, size.height, assets)
+      continue
+    }
     const { mask } = entry
     if (mask.reverseMaskArea && isHardRectMask(mask)) continue
     const inverse = invertMatrix(mask.matrix)
@@ -434,7 +541,8 @@ export function renderPaintPng(paint, canvasWidth, canvasHeight, options = {}) {
   ctx.scale(size.pixelRatio, size.pixelRatio)
   if (options.background !== 'transparent') drawStageBackground(ctx, size.width, size.height)
   const items = Array.isArray(paint) ? paint : []
-  const assets = { images: options.images, imageMetadata: options.imageMetadata, tints: new Map() }
+  const assets = { images: options.images, imageMetadata: options.imageMetadata, imageEtags: options.imageEtags,
+    tintCache: options.tintCache, tints: new Map(), pixelRatio: size.pixelRatio }
   drawPaintGroups({ canvas, ctx, x: 0, y: 0 }, groupMaskedPaint(items), size, assets)
   if (options.returnCanvas) return canvas
   return {
@@ -546,7 +654,7 @@ export function renderEditorPng(snapshot, options = {}) {
   const boxes = (Array.isArray(snapshot?.boxes) ? snapshot.boxes : [])
     .filter(item => item && item.kind !== 'server-container' && item.visible !== false && item.visibleInHierarchy !== false)
   const selectedId = snapshot?.selectedId
-  const assets = { images: options.images, imageMetadata: options.imageMetadata, tints: new Map() }
+  const assets = { images: options.images, imageMetadata: options.imageMetadata, tints: new Map(), pixelRatio: size.pixelRatio }
   drawPaintGroups({ canvas, ctx, x: 0, y: 0 }, groupMaskedPaint(boxes), size, assets, drawEditorItem)
   const selected = boxes.find(item => item.id === selectedId)
   if (selected && selected.kind !== 'container') {

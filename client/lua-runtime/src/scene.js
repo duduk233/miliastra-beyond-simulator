@@ -200,6 +200,8 @@ export class Control {
       this.runtime.buttonControls ||= new Set()
       this.runtime.buttonControls.add(this)
     }
+    // MASK73: template state only. Neither candidate name is a verified Lua field.
+    if (this.kind === 'image') this.hideImage = spec.hideImage === true
     const extra = DEFAULTS[this.kind] || {}
     for (const [k, v] of Object.entries(extra)) {
       if (this[k] === undefined) this[k] = spec[k] !== undefined ? spec[k] : v
@@ -266,7 +268,12 @@ export class Control {
     }
     if (wasActive !== this.activeInHierarchy) {
       const affected = []
-      walk(this, child => affected.push(...child.scripts))
+      let lostCursor = false
+      walk(this, child => {
+        affected.push(...child.scripts)
+        if (wasActive && this.runtime.cursorContainers.has(child)) lostCursor = true
+      })
+      if (lostCursor) this.runtime.noteCursorLock()
       for (const script of affected) this.runtime.syncScriptActivation(script)
     }
   }
@@ -283,6 +290,17 @@ export class Control {
   get activeInHierarchy() {
     if (!this.active) return false
     return this._parent ? this._parent.activeInHierarchy : true
+  }
+
+  get showCursor() { return this._showCursor }
+
+  set showCursor(value) {
+    if (this._showCursor === value) return
+    this._showCursor = value
+    const rt = this.runtime
+    if (this.kind !== 'container' || rt.controlsById.get(this.Id) !== this) return
+    if (value === true) rt.cursorContainers.add(this)
+    else if (rt.cursorContainers.delete(this) && this.activeInHierarchy) rt.noteCursorLock()
   }
 
   get scrollProgress() { return this.kind === 'grid' ? gridMetrics(this).progress : 0 }
@@ -334,6 +352,7 @@ export class Control {
   }
 
   SetVisible(v) {
+    if (v && !this.visible && this.kind === 'container') this.runtime._keyHover?.shown.add(this)
     this.visible = !!v
     this.markPlayDirty(true)
   }
@@ -356,6 +375,10 @@ export class Control {
     if (!Number.isInteger(index) || index < 0 || index > max) return false
     const target = max - index
     if (target === i) return true
+    const hover = this.runtime._keyHover
+    if (target > i && hover?.shown.has(this) && !hover.order.has(this._parent)) {
+      hover.order.set(this._parent, arr.slice())
+    }
     arr.splice(i, 1)
     arr.splice(target, 0, this)
     // Only the moved sibling and those it crossed have new z positions.
@@ -517,21 +540,24 @@ export class Control {
   }
 
   SimulateCursorClick() {
-    const data = this.runtime.makeCursorEventData({ x: 0, y: 0, pressX: 0, pressY: 0 })
-    this.emitCursor('CursorDown', data)
-    this.emitCursor('CursorUp', data)
-    this.emitCursor('CursorClick', data)
+    this.runtime.simulateCursorClick(this)
   }
 
   emitCursor(typeName, data) {
-    if (!this.alive || !this.runtime.cursorEventsEnabled(this)) return
+    if (!this.alive || !this.activeInHierarchy) return
     if (this.kind === 'button' && typeName === 'CursorClick' && this.interactable && this.clickAudioId > 0) {
       this.runtime.playAudio(this.clickAudioId)
     }
-    const list = this.cursorListeners.get(typeName) || []
-    for (const fn of list.slice()) {
-      if (!this.alive) break
-      if (this.cursorListeners.get(typeName)?.includes(fn) && this.runtime.listenerCanRun(fn)) this.runtime.safeCall(fn, data)
+    // Changes to the listener list or target take effect on the next event.
+    // Pin registry references so a nested dispatch cannot recycle them.
+    const list = this.cursorListeners.get(typeName)
+    if (!list?.length) return
+    const snapshot = list.filter(fn => this.runtime.listenerCanRun(fn))
+    for (const fn of snapshot) this.runtime.retainLuaCallback(fn)
+    try {
+      for (const fn of snapshot) this.runtime.safeCall(fn, data)
+    } finally {
+      for (const fn of snapshot) this.runtime.unrefLuaCallback(fn)
     }
   }
 

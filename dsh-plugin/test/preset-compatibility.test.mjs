@@ -33,13 +33,29 @@ function evaluate(expression, { resolvable = new Set(), baseUrl = undefined, cre
   })
 }
 
-test('preset rows disable missing 0.3 packages instead of enabling them', () => {
+test('preset rows stay disabled when the host resolver fails', () => {
   for (const path of patches) {
     const rows = expressions(path)
     assert.ok(rows.length >= 4, path)
     // A broken resolver must not turn a row on. This was the 0.3.0-rc.2
     // regression: worker-thread was enabled when process.argv[1] was absent.
     assert.ok(rows.every(expression => evaluate(expression, { createRequireThrows: true })), path)
+  }
+})
+
+test('workflow needs both the tool and an engine, and is absent on Harness 0.4', () => {
+  const tool = '@deepseek-ai/dsh-tool-workflow'
+  const ptc = '@deepseek-ai/dsh-workflow-ptc'
+  const worker = '@deepseek-ai/dsh-workflow-worker-thread'
+  for (const path of patches) {
+    const workflow = expressions(path).find(expression => expression.includes(tool))
+    assert.ok(workflow, path)
+    const disabled = (...packages) => evaluate(workflow, { resolvable: new Set(packages) })
+    assert.equal(disabled(), true)
+    assert.equal(disabled(ptc), true)
+    assert.equal(disabled(tool), true)
+    assert.equal(disabled(tool, ptc), false)
+    assert.equal(disabled(tool, worker), false)
   }
 })
 

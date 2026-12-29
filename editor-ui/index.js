@@ -10,9 +10,8 @@ import { createWorkspacePicker } from './workspace-picker.js'
 import { EDITOR_LAYOUT_CSS } from './layout.js'
 import { createControlGuidSyncPanel } from './control-guid-sync.js'
 import { createPlayLauncher } from './play-launcher.js'
-import { createImagePreview, createImageTypeField } from './image-preview.js'
+import { createImagePreview, createImageTypeField, primitiveStyle } from './image-preview.js'
 import { createPlaySurface } from './play-surface.js'
-import { PRIMITIVE_POINTS } from '../studio/assets/primitives.js'
 import { imageFillClip } from '../studio/play/image-fill.js'
 import { createUIVfxComponents } from './ui-vfx-preview.js'
 import { createColorField } from './color-field.js'
@@ -24,7 +23,7 @@ import { invertMatrix } from '../studio/ui/layout.js'
 import { createKeyHintPreview } from './key-hint-preview.js'
 import { createMaskedControls } from './mask-preview.js'
 import { GUID_MIN, GUID_MAX, isValidGuid } from '../studio/gia/guid.js'
-import { isRemoteImage, imageAssetKey } from '../studio/assets/catalog.js'
+import { isRemoteImage, imageAssetKey, imagePlaceholder } from '../studio/assets/catalog.js'
 import { refreshBrowserImage } from '../studio/assets/browser.js'
 import { catalogNeeds, installCatalogs, resolveImageBoxes } from '../studio/assets/catalog-sync.js'
 import { loadBrowserFont } from '../studio/play/browser-font.js'
@@ -152,7 +151,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       cursor: [],
       reference: ['referencedPrefabId'],
       grid: ['itemPrefabId', 'raycastTarget', 'interactable', 'showScrollBar', 'scrollDirection', 'layoutConstraint', 'layoutConstraintFixedCount', 'cellSizeX', 'cellSizeY', 'spacingX', 'spacingY', 'padding1X', 'padding1Y', 'padding2X', 'padding2Y', 'previewCount'],
-      image: ['imageSource', 'imageId', 'imageColor', 'enableMask', 'enableSoftEdge', 'softEdgeMode', 'softEdgeWidthX', 'softEdgeWidthY', 'horizontalSoftRange', 'verticalSoftRange', 'enableFill', 'fillType', 'fillHorizontalType', 'fillVerticalType', 'fillRadial90Type', 'fillRadialType', 'fillAmount', 'reverseMaskArea'],
+      image: ['imageSource', 'imageId', 'imageColor', 'enableMask', 'hideImage', 'enableSoftEdge', 'softEdgeMode', 'softEdgeWidthX', 'softEdgeWidthY', 'horizontalSoftRange', 'verticalSoftRange', 'enableFill', 'fillType', 'fillHorizontalType', 'fillVerticalType', 'fillRadial90Type', 'fillRadialType', 'fillAmount', 'reverseMaskArea'],
       button: ['raycastTarget', 'interactable', 'defaultChildId', 'hoverChildId', 'pressedChildId', 'unavailableChildId', 'clickAudioId'],
       textwindow: ['interactable', 'showScrollBar', 'fontSize', 'adaptiveFontSize', 'minimumFontSize', 'fontColor', 'bgColor', 'enableOutline', 'outlineColor', 'horizontalAlignment', 'verticalAlignment', 'text'],
       keyhint: ['keyboardKeyCode', 'controllerKeyCode'],
@@ -175,15 +174,6 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
     function argb(value, fallback) {
       const v = Number(value == null ? fallback : value) >>> 0
       return `rgba(${(v >>> 16) & 255},${(v >>> 8) & 255},${v & 255},${((v >>> 24) & 255) / 255})`
-    }
-    function shape(primitive, color) {
-      if (primitive === 'sprite') return { background: 'transparent' }
-      if (primitive === 'circle') return { borderRadius: '50%', background: color }
-      if (primitive === 'ring') return { borderRadius: '50%', background: color, maskImage: 'radial-gradient(ellipse closest-side,transparent 80%,#000 80%)' }
-      const points = PRIMITIVE_POINTS[primitive]
-      if (points) return { background: color, clipPath: `polygon(${Array.from({ length: points.length / 2 }, (_, i) => `${(points[2*i]+.5)*100}% ${(points[2*i+1]+.5)*100}%`).join(',')})` }
-      if (primitive === 'missing') return { background: '#4822285c', border: '1px dashed #ff7481' }
-      return { background: color }
     }
     const callApi = api
     function downloadBase64(result) {
@@ -336,7 +326,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
             disabled: field.readonly, onClick: () => { if (value !== field.value) commit(field.key, value) } })
         })), e(DraftField, { field, commit }))
     }
-    function BaseInspector({ inspector, assetType, commit, registerFlush, createStateChild, restoreFields }) {
+    function BaseInspector({ inspector, assetType, onCanvas, commit, registerFlush, createStateChild, restoreFields }) {
       const boundCommit = React.useCallback((key, value) => commit(key, value, inspector.id, assetType), [commit, inspector.id, assetType])
       const f = mapFields(inspector.fields)
       const renderField = (field) => field?.type === 'node'
@@ -350,6 +340,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
             : f.fillType?.value === 'Radial90' ? f.fillRadial90Type : f.fillRadialType
         const maskFields = [
           renderField(f.enableMask),
+          f.enableMask?.value ? renderField(f.hideImage) : null,
           renderField(f.enableSoftEdge),
           f.enableSoftEdge?.value ? e('div', { className: 'qxsim-subfields', key: 'soft-fields' }, renderField(f.softEdgeMode), e(Pair, { label: t('羽化宽度'), x: f.softEdgeWidthX, y: f.softEdgeWidthY, commit: boundCommit, registerFlush }), e(Pair, { label: t('羽化范围'), x: f.horizontalSoftRange, y: f.verticalSoftRange, commit: boundCommit, registerFlush })) : null,
           renderField(f.enableFill),
@@ -358,7 +349,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         ]
         typeSections = e(React.Fragment, null,
           e(Section, { title: t('图片设置') }, renderField(f.imageSource), renderField(f.imageId),
-            e(ImageTypeField, { imageId: f.imageId?.value, imageSource: f.imageSource?.value, value: f.imageType?.value, commit: boundCommit }), renderField(f.imageColor)),
+            e(ImageTypeField, { imageId: f.imageId?.value, imageSource: f.imageSource?.value, value: f.imageType?.value, onCanvas, commit: boundCommit }), renderField(f.imageColor)),
           e(Section, { title: t('遮罩设置') }, maskFields))
       }
       const typeTitle = inspector.kind === 'textbox' ? t('文本框设置') : inspector.kind === 'button' ? t('按钮设置') : t`${t(inspector.label)}设置`
@@ -520,7 +511,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
         ['tl', 'tr', 'bl', 'br'].map(pos => e('i', { key: pos, className: `qxsim-handle ${pos}${kind === 'container' ? ' hollow' : ''}` })))
       if (textKind && fontFamily) style.fontFamily = fontFamily
       const filledPrimitive = kind === 'image' && item.primitive !== 'sprite' && item.enableFill
-      if (kind === 'image' && !filledPrimitive) Object.assign(style, shape(item.primitive, argb(item.imageColor, 0xffffffff)))
+      if (kind === 'image' && !filledPrimitive) Object.assign(style, primitiveStyle(item.primitive, argb(item.imageColor, 0xffffffff)))
       else if (filledPrimitive) {
         // Keep shape clipping on the artwork and progress clipping on its
         // wrapper, so a radial cut also works on triangles, stars and rings.
@@ -545,7 +536,7 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
       else if (kind === 'keyhint') { style.background = 'transparent'; style.border = 'none' }
       const content = kind === 'keyhint' ? e(KeyHintPreview, { item, zoom }) : kind === 'image' && item.primitive === 'sprite' ? e(ImagePreview, { key: imageAssetKey(item.imageId, item.imageSource), item }) : textKind ? e(TextPreview, { item, zoom, fontFamily }) : kind === 'image' && item.primitive === 'missing' ? e('span', { className: 'qxsim-box-label' }, t`缺少图片 ${item.imageId || ''}`) : kind !== 'container' && kind !== 'image' ? e('span', { className: 'qxsim-box-label' }, item.name || t(KIND_META[kind]?.[1]) || kind) : null
       return e('div', { key: item.id, 'data-control-id': item.id, className: `qxsim-box ${kind}${item.instantiated ? ' dynamic' : ''}${item.pressed ? ' pressed' : ''}`, style }, filledPrimitive
-        ? e('div', { style: { position: 'absolute', inset: 0, ...shape(item.primitive, argb(item.imageColor, 0xffffffff)) } }, content) : content)
+        ? e('div', { style: { position: 'absolute', inset: 0, ...primitiveStyle(item.primitive, argb(item.imageColor, 0xffffffff)) } }, content) : content)
     }
 
     // Percentage-sized children need the full canvas aspect ratio inside the frame.
@@ -1517,10 +1508,11 @@ export function createEditor(React, { api, playUrl, readOnly = false, subscribeP
               canInspectorScript ? e('button', { className: inspectorTab === 'script' ? 'active' : '', onClick: () => setInspectorTab('script') }, t('脚本')) : null),
             e('div', { className: 'qxsim-inspector-scroll' }, canInspectorScript && inspectorTab === 'script'
               ? e(ControlScriptTab, { snap, addScriptMounted: (controlId) => void addScript({ controlId, controlAsset: snap.asset?.type }).then(() => leavePage('script')), mountScriptTo, unmountScript, openScript: (id) => { setSelectedScriptId(id); leavePage('script') } })
-               : e(readOnly ? 'div' : React.Fragment, readOnly ? { inert: true } : null, e(BaseInspector, { key: `${snap.asset.type}:${snap.inspector.id}`, inspector: snap.inspector, assetType: snap.asset.type, commit, registerFlush, createStateChild, restoreFields: comparison.fields }),
+               : e(readOnly ? 'div' : React.Fragment, readOnly ? { inert: true } : null, e(BaseInspector, { key: `${snap.asset.type}:${snap.inspector.id}`, inspector: snap.inspector, assetType: snap.asset.type,
+                 onCanvas: snap.inspector.kind === 'image' && renderBoxes.some(box => box.id === snap.inspector.id), commit, registerFlush, createStateChild, restoreFields: comparison.fields }),
                  !readOnly && ['animation', 'fullscreen'].includes(snap.inspector.kind) ? e(UIVfxPicker, { key: snap.selectedId,
                    item: snap.boxes.find(item => item.id === snap.selectedId), commit: (key, value) => patch({ op: 'set', key, value }) }) : null,
-                !readOnly && snap.boxes?.some(item => item.id === snap.selectedId && isRemoteImage(item.imageId, item.imageSource)) ? e('div', { className: 'qxsim-section-body' },
+                !readOnly && snap.boxes?.some(item => item.id === snap.selectedId && isRemoteImage(item.imageId, item.imageSource) && !imagePlaceholder(item.imageId, item.imageSource)) ? e('div', { className: 'qxsim-section-body' },
                   e('button', { className: 'qxsim-action', disabled: refreshingImage, onClick: refreshSelectedImage }, refreshingImage ? t('正在刷新素材…') : t('↻ 重新下载此素材')),
                   e('p', { className: 'qxsim-muted' }, t('白名单图片按需缓存；刷新会重新访问素材源。'))) : null)),
             !readOnly && e('div', { className: 'qxsim-tree-foot' },

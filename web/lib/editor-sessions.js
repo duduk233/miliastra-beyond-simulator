@@ -102,6 +102,11 @@ export class EditorSessions {
   async agent(row, { name, input }, signal) {
     if (name === 'qxqy_studio_get') return this.snapshot(row)
     const value = await runProjectTool(row.controller, name, input, signal, 'web', body => this.reviews.request(body))
+    if (name === 'qxqy_studio_batch' && !value.dryRun) {
+      // The UI needs the updated view at this exact revision. Only the compact
+      // receipt is passed back to the model by the WebMCP adapter.
+      return { receipt: value, snapshot: this.snapshot(row) }
+    }
     if (Buffer.isBuffer(value?.data)) return { ...value, data: value.data.toString('base64'), mimeType: 'image/png', encoding: 'base64' }
     if (name === 'qxqy_project_open' || name === 'qxqy_studio_import' || (name === 'qxqy_studio_load' && input.path)) {
       row.migrationWarnings = null

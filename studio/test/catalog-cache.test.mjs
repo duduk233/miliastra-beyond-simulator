@@ -50,6 +50,24 @@ test('stale hits stay local, misses revalidate by ETag, and 304 renews the windo
   assert.deepEqual(checks, ['"v1"'])
 })
 
+test('a catalog refresh that times out while reading disk never starts a late fetch or replaces the verified copy', async t => {
+  const store = await fixture(t)
+  await store(() => reply(1)).resolve()
+  const fetch = t.mock.fn(() => reply(2))
+  const slow = store(fetch, { timeout: 50 })
+  const read = slow.cached.bind(slow)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(slow, 'cached', async (...args) => {
+    const entry = await read(...args)
+    t.mock.timers.tick(51)
+    return entry
+  })
+  await assert.rejects(slow.resolve({ force: true }), /abort/i)
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.deepEqual(await store(fetch).resolve(), [{ id: 1 }])
+  assert.deepEqual(await store(fetch).resolve({ force: true }), [{ id: 2 }])
+})
+
 test('offline, invalid, redirected and oversized updates leave the last verified copy usable', async t => {
   const store = await fixture(t)
   let requests = 0

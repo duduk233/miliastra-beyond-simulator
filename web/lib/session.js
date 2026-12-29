@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs'
 import manifest from '../package.json' with { type: 'json' }
-import { CANVAS_PRESETS } from 'qxqy-studio/constants'
+import { CANVAS_PRESETS, VIDEO_LAYOUT_VERSION } from 'qxqy-studio/constants'
 import { SimulatorController } from 'qxqy-studio/host/controller'
 import {
   listWorkspaceArchives,
@@ -23,18 +23,11 @@ function fileStamp(workspace, path) {
   return `${stat.size}:${stat.mtimeMs}`
 }
 
-function compactSnapshot(snapshot) {
-  return {
-    version: snapshot.version,
-    selectedId: snapshot.selectedId,
-    save: snapshot.save,
-    asset: snapshot.asset,
-    canvas: snapshot.canvas,
-    tree: snapshot.tree,
-    workspace: snapshot.workspace,
-    scriptCount: Array.isArray(snapshot.scripts) ? snapshot.scripts.length : 0,
-  }
+const stateOptions = {
+  fields: new Set(['version', 'selectedId', 'save', 'asset', 'canvas', 'tree', 'workspace']),
+  includeScriptSource: false,
 }
+const revisionOnly = { fields: new Set(['version']) }
 
 function playSummary(previous, value, action) {
   const stopped = action === 'stop' || value?.running === false
@@ -101,26 +94,28 @@ export class WebSession {
   }
 
   previewStatus() {
-    const snapshot = this.controller.get()
+    const { version, name } = this.controller.studio.info()
     return {
       service: 'beyond-simulator-web',
       version: manifest.version,
+      videoLayoutVersion: VIDEO_LAYOUT_VERSION,
       workspace: this.workspace,
       activePath: this.activePath,
       lastLoadedAt: this.lastLoadedAt,
       lastError: this.lastError,
-      revision: this.activePath ? snapshot.version : null,
-      name: this.activePath ? snapshot.save?.name || '' : '',
+      revision: this.activePath ? version : null,
+      name: this.activePath ? name : '',
     }
   }
 
   state() {
     const listing = this.archives()
+    const snapshot = this.controller.get(stateOptions)
     return {
       ...this.previewStatus(),
       archives: listing.archives,
       discovery: listing.discovery,
-      snapshot: compactSnapshot(this.controller.get()),
+      snapshot: { ...snapshot, scriptCount: snapshot.save.assets.scripts.length },
       play: this.playState,
     }
   }
@@ -150,7 +145,7 @@ export class WebSession {
         this.lastLoadedAt = new Date().toISOString()
         this.lastError = ''
         this.archiveCache = null
-        this.emit({ type: 'archive', reason, path: requestedPath, revision: value.version, generation: this.openGeneration })
+        this.emit({ type: 'archive', reason, path: requestedPath, revision: value.snapshot.version, generation: this.openGeneration })
         return this.state()
       } catch (error) {
         this.recordError(error)
@@ -189,10 +184,10 @@ export class WebSession {
     if (assetType && !ASSET_TYPES.has(assetType)) throw new Error(`unknown asset type: ${assetType}`)
     if (canvasId && !CANVAS_PRESETS[canvasId]) throw new Error(`unknown canvas preset: ${canvasId}`)
     await this.controller.exclusive(async () => {
-      if (assetType) this.controller.patch({ op: 'selectAsset', assetType })
+      if (assetType) this.controller.patch({ op: 'selectAsset', assetType }, revisionOnly)
       if (canvasId) {
-        const revision = this.controller.get().version
-        this.controller.patch({ op: 'setCanvas', canvasId, expectedRevision: revision })
+        const revision = this.controller.studio.info().version
+        this.controller.patch({ op: 'setCanvas', canvasId, expectedRevision: revision }, revisionOnly)
       }
     })
     this.emit({ type: 'view' })
@@ -212,12 +207,14 @@ export class WebSession {
     }
     return this.controller.exclusive(() => {
       this.checkGeneration(body.generation)
+      let snapshot
       if (action === 'patch') {
         const op = body.op
         if (!['select', 'pick', 'selectAsset', 'setCanvas', 'setKeyHintDevice'].includes(op?.op)) throw new Error('只读预览')
-        this.controller.patch(op)
-      } else if (action !== 'get') throw new Error('只读预览')
-      return { ...this.controller.get(), previewError: this.lastError, previewRunning: this.playState.running }
+        snapshot = this.controller.patch(op)
+      } else if (action === 'get') snapshot = this.controller.get()
+      else throw new Error('只读预览')
+      return { ...snapshot, previewError: this.lastError, previewRunning: this.playState.running }
     })
   }
 
@@ -229,9 +226,12 @@ export class WebSession {
       this.checkGeneration(generation)
       return this.controller.play(action, args, signal)
     })
-    // A preempted page's request changed nothing; keep the owner's state.
-    if (value?.preempted || action === 'video') return value
-    this.playState = playSummary(this.playState, value, action)
+    // A replay reports the last executed snapshot, including early failures.
+    // History, exported cases and variable reads have no playback clock.
+    const snapshot = action === 'runCase' ? value?.snapshot : value
+    if (value?.preempted || action === 'video' ||
+        (typeof snapshot?.running !== 'boolean' && !Number.isFinite(snapshot?.frame))) return value
+    this.playState = playSummary(this.playState, snapshot, action)
     this.emit({ type: 'play', action, frame: this.playState.frame })
     // Match the DSH standalone play page: return only the worker snapshot.
     // Editor tree / archive listing stay on /api/state, not the frame polling path.

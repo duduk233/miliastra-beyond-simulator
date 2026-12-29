@@ -11,9 +11,11 @@
 
 ## 检查更新
 
-由用户点击触发，宿主读取公开[GitHub Release API](https://docs.github.com/en/rest/releases/releases#list-releases)，浏览器只访问自身宿主。当前版本来自对应产品的package.json；`studio/host/updates.js`在最近100条Release附件中按包名匹配最高正式版本，忽略草稿、预发布和其他产品；tag不参与版本排序。
+用户点击后，Web 或 Harness 宿主从对应产品的 `package.json` 读取包名和当前版本。`studio/host/updates.js` 请求 `https://registry.npmjs.org/<包名>/latest`，按 npm 的 `latest` 标签比较版本。找不到包或标签指向预发布版时提示未找到正式版。浏览器只向自身宿主发起检查请求。
 
-结果区分有更新、相同、本地较新、未找到与失败，提供对应Release/安装包链接；不自动下载安装。成功缓存5分钟、合并并发查询，失败可重试，离线或限流不能显示“已是最新”。链接仅接受本仓库的HTTPS Release地址。
+结果区分有更新、相同、本地较新、未找到与失败。有更新时提供 npm 官方 registry 上对应包名和版本的 `.tgz` 链接，用户自行下载安装。更新说明仍链接到 GitHub Releases，发布公告或上传附件不影响检查结果。
+
+宿主合并并发查询，成功结果缓存 5 分钟，单次请求超时为 8 秒。离线、限流、包名或下载地址不匹配时提示失败，可立即重试。
 
 ### 构建后后台仍为旧进程
 

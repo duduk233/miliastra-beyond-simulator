@@ -1,6 +1,6 @@
 import { agentTools } from '../../studio/agent-tools.js'
 
-const readOnly = new Set(['qxqy_studio_get', 'qxqy_server_logic_get', 'qxqy_preview_status',
+const readOnly = new Set(['qxqy_studio_get', 'qxqy_studio_query', 'qxqy_server_logic_get', 'qxqy_preview_status',
   'qxqy_studio_ui_screenshot', 'qxqy_studio_play_screenshot'])
 const draftSafeVideoOps = new Set(['status', 'get', 'frame', 'show', 'annotate', 'save', 'cancel', 'pause', 'stop', 'diff'])
 
@@ -46,6 +46,10 @@ async function execute({ request, accept, hasDraft }, name, input) {
     throw new Error('当前有未保存的草稿。请在编辑器检查 Lua、服务端逻辑和实机脚本同步设置，保存后再重新读取。')
   }
   const value = await request('agent', { name, input })
+  if (name === 'qxqy_studio_batch' && value.snapshot) {
+    accept(value.snapshot)
+    return value.receipt
+  }
   if (name === 'qxqy_studio_play' && input.action === 'video' && input.args?.op === 'show') {
     value.url = `${location.origin}/editor/play?video=1#${value.videoId}`
     value.opened = openModalDialog('video', value.videoId, value.url, 'AI · 视频批注', 'closedVideo')
@@ -63,7 +67,7 @@ async function execute({ request, accept, hasDraft }, name, input) {
   } else if (name === 'qxqy_server_logic_patch' || name === 'qxqy_project_save' || (name === 'qxqy_script_sync' && input.action === 'save')) {
     accept(await request('get'))
   }
-  if (name === 'qxqy_studio_get' || name === 'qxqy_server_logic_get') return { ...value, hasDraft }
+  if (name === 'qxqy_studio_get' || name === 'qxqy_studio_query' || name === 'qxqy_server_logic_get') return { ...value, hasDraft }
   return value
 }
 

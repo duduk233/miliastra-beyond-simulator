@@ -106,7 +106,9 @@ renderer.ready.then(() => window.ready = true);
     ['circle', [[156, 116], [170, 80], [70, 30]], [255, 96, 0]],
     ['triangle', [[95, 80], [120, 130], [70, 30]], [255, 96, 0]],
     ['fourstar', [[130, 90], [170, 80], [70, 30]], [255, 96, 0]],
-    ['fivestar', [[120, 52], [170, 64], [70, 30]], [255, 96, 0]],
+    // FEATHER-02 E1/E5: y=64 falls on the upper edge of the arm. Keep
+    // the same horizontal feather distance, checking both sides of it.
+    ['fivestar', [[120, 52], [170, 66], [170, 63], [70, 30]], [255, 96, 0, 0]],
     ['ring', [[155, 115], [170, 80], [120, 80]], [255, 96, 0]],
   ]) {
     const scene = contourScene(primitive, { sourceWidth: 112, sourceHeight: 112,
@@ -195,6 +197,15 @@ renderer.ready.then(() => window.ready = true);
     })
   }
   const tilted = imageTiltFixture(t)
+  const hidden = contourScene('circle', { imageColor: 0xffff5026, hideImage: true })
+  hidden.nodes[2].matrix.tx = 80
+  const spots = [[88, 80], [120, 80], [180, 80]]
+  for (const flat of [true, false]) await check(hidden, [0, 255, 0], flat, spots)
+  for (const [enableMask, hideImage, alpha] of [[false, true, [255, 255, 255]], [true, false, [255, 255, 0]], [true, true, [0, 255, 0]]]) {
+    const delta = { format: 'tree-v1', reset: false, changed: [{ ...hidden.nodes[1], enableMask, hideImage }] }
+    const pixels = await browser.evaluate(`window.sample(${JSON.stringify(delta)},false,${JSON.stringify(spots)})`)
+    assert.deepEqual(pixels.map(p => p[3]), alpha)
+  }
   const tiltSamples = [[58, 80], [81, 80], [120, 80], [159, 80], [182, 80]]
   const [clear, cyan, red, yellow] = [[0, 0, 0, 0], [55, 203, 231, 255], [255, 0, 0, 255], [255, 255, 0, 255]]
   const original = [clear, red, cyan, yellow, clear]
@@ -433,8 +444,12 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
     await evaluate(`document.activeElement.blur()`)
   }
   await select('mask')
+  await toggle('隐藏图片')
+  await wait(`!document.querySelector('[data-control-id="mask"]') && !!document.querySelector('[data-mask-id="mask"] [data-control-id="red"]')`)
+  assert.equal(await evaluate(`!!document.querySelector('[data-selection-id="mask"]')`), true)
   await toggle('开启遮罩')
   await wait(`!document.querySelector('[data-mask-id="mask"]')`)
+  assert.equal(await evaluate(`!!document.querySelector('[data-control-id="mask"]') && !Array.from(document.querySelectorAll('.qxsim-switch-row')).some(row=>row.textContent==='隐藏图片')`), true)
   await select('inner')
   await toggle('边缘羽化')
   await wait(`!Array.from(document.querySelectorAll('.qxsim-switch-row')).find(row=>row.textContent==='边缘羽化').querySelector('input').checked`)
@@ -468,12 +483,15 @@ test('editor DOM applies grouped feathering, updates mask settings and leaves se
   await wait(`document.querySelector('[data-mask-id="inner"]').style.maskImage.includes('image')`)
   pixel = await sample()
   assert.deepEqual(pixel(800, 450), [0, 0, 0, 255], 'remote alpha hole reaches DOM')
-  assert.deepEqual(pixel(762, 450), [0, 0, 0, 255], 'default Stretch retains a two-unit border')
+  assert.deepEqual(pixel(762, 450), [255, 0, 0, 255], 'the default Basic scales the whole image')
   const typeSelect = 'document.querySelector(\'[aria-label="图片类型"]\')'
-  await wait(`${typeSelect}?.selectedOptions[0]?.textContent === '自动（拉伸）'`)
+  await wait(`${typeSelect}?.selectedOptions[0]?.textContent === '默认（基础）'`)
   const chooseType = value => evaluate(`(()=>{const select=${typeSelect};select.value=${JSON.stringify(value)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`)
   await chooseType('Stretch')
   await wait(`${typeSelect}?.selectedOptions[0]?.textContent === '拉伸'`)
+  await wait(`document.querySelector('[data-control-id="inner"] canvas').dataset.imageType === 'Stretch'`)
+  pixel = await sample()
+  assert.deepEqual(pixel(762, 450), [0, 0, 0, 255], 'explicit Stretch keeps the border narrow')
 
   await chooseType('Basic')
   await wait(`document.querySelector('[data-control-id="inner"] canvas').dataset.imageType === 'Basic'`)

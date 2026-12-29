@@ -231,6 +231,9 @@
 
               - id: tool-workflow
                 name: '@deepseek-ai/dsh-tool-workflow'
+                # Harness 0.4 removed workflow. An orphaned tool without either legacy
+                # engine would also leave the preset waiting for workflowEngine.
+                disabled: !!js "(()=>{try{const m=process.getBuiltinModule('node:module'),a=typeof baseUrl!=='undefined'?baseUrl:(process.argv[1]||process.cwd()+'/package.json'),r=m.createRequire(a);r.resolve('@deepseek-ai/dsh-tool-workflow');try{r.resolve('@deepseek-ai/dsh-workflow-ptc')}catch{r.resolve('@deepseek-ai/dsh-workflow-worker-thread')}return false}catch{return true}})()"
 
               - id: tool-ralph
                 name: '@deepseek-ai/dsh-tool-ralph'

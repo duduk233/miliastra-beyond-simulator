@@ -360,7 +360,9 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
   }
 
   function playbackArgs(args = {}) {
-    args = { ...args, fps: args.fps ?? fps }
+    // A display driver sends measured frame times and can change FPS in place.
+    // The last FPS setting cannot reconstruct the earlier input batches.
+    args = { ...args, fps: args.fps ?? fps, recordUpdates: args.recordUpdates ?? true }
     if (!audio || args.muteAudio != null) return args
     if (audio.audioChoice === 'on') return { ...args, muteAudio: false }
     if (audio.audioChoice === 'off' || audio.muted) return { ...args, muteAudio: true }
@@ -419,25 +421,39 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
     return next
   }
 
-  async function view(args = {}) {
+  // Both a seat change and a replay replace the displayed scene. Block input
+  // and display ticks until the new view is ready; an old frame can arrive
+  // later, even after a replay has stopped at the very same frame number.
+  async function switchScene(action, args) {
+    if (preempted) return null
+    const replay = action === 'runCase'
     switchingView = true
     const seq = ++viewSeq
     let current = generation
+    const stale = () => current !== generation || seq !== viewSeq
     try {
       await input.releaseInputs()
-      if (current !== generation || seq !== viewSeq) return null
+      if (stale()) return null
       current = ++generation
       frameInFlight = false
+      const reply = await api(action, withDriver(replay
+        ? { ...args, recordUpdates: true }
+        : { view: true, compact: true, ...args }))
+      if (stale()) return null
+      if (reply?.preempted) { handlePreempted(); return null }
       audio?.reset()
       renderer.resetEffects?.()
       sceneRev = 0
-      const next = await api('view', withDriver({ view: true, compact: true, ...args }))
-      if (current !== generation) return next
-      if (next?.preempted) { handlePreempted(); return next }
+      // runCase returns a report, not the scene. Read it without advancing
+      // the clock before showing success or enabling inspection of the stop.
+      if (replay) { lastFrameAt = null; nextFrameAt = 0 }
+      const next = replay ? await api('get', sceneArgs()) : reply
+      if (stale()) return null
+      if (next?.preempted) { handlePreempted(); return null }
       await applyScene({ ...next, running: true })
-      return next
+      return stale() ? null : reply
     } finally {
-      if (current === generation && seq === viewSeq) switchingView = false
+      if (!stale()) switchingView = false
     }
   }
 
@@ -498,7 +514,8 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
     start,
     attach,
     device,
-    view,
+    view: args => switchScene('view', args),
+    runCase: args => switchScene('runCase', args),
     stop,
     bindInput: input.bindInput,
     destroy,

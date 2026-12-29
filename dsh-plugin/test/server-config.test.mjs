@@ -73,7 +73,8 @@ test('registered DSH tools round-trip server configuration through patch, export
   const play = (action, args) => call('qxqy_studio_play', args === undefined ? { action } : { action, args: JSON.stringify(args) })
 
   let snapshot = await call('qxqy_studio_get')
-  assert.deepEqual(snapshot.serverLogic, { version: 1, rules: [] })
+  assert.deepEqual(snapshot.serverLogic.rules, [])
+  assert.deepEqual(snapshot.serverLogic.variables.defs.map(def => def.name), ['玩家昵称', '玩家凭证', '玩家序号', '玩家实体'])
 
   snapshot = await call('qxqy_studio_patch', {
     op: JSON.stringify({ op: 'setServerLogic', expectedRevision: snapshot.version, logic: serverLogic() }),

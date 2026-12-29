@@ -46,10 +46,10 @@ export function apply(ctx, config) {
       assert.deepEqual(await editorCall('locale', {}, { 'x-forwarded-for': '192.0.2.1' }), { language: '', source: 'browser' })
       const require = createRequire(import.meta.url)
       const manifest = JSON.parse(await readFile(require.resolve('dsh-plugin-beyond-simulator/package.json'), 'utf8'))
-      for (const version of ['0.1.0-rc.6', '0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.2-rc.1', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0']) {
+      for (const version of ['0.1.0-rc.6', '0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.2-rc.1', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0', '0.4.0-rc.1', '0.4.0']) {
         assert.equal(evaluatePluginCompatibility(manifest, {}, version), undefined, version)
       }
-      assert.ok(evaluatePluginCompatibility(manifest, {}, '0.4.0-rc.1'), 'Do not silently admit a future minor API')
+      assert.ok(evaluatePluginCompatibility(manifest, {}, '0.5.0-rc.1'), 'Do not silently admit a future minor API')
       const preset = await ctx.agentPresets.resolve(presetId)
       assert.equal(preset.broken, undefined, JSON.stringify(preset))
       const lease = await ctx.agentPresets.acquireScope(preset.id)
@@ -71,6 +71,11 @@ export function apply(ctx, config) {
         const schemas = toolSchemas(ctx.tools, lease.key)
         for (const name of ['list_agents', 'send_message', 'subagent', 'qxqy_studio_get']) {
           assert.equal(schemas.filter(tool => tool.name === name).length, 1, `${name} is available exactly once in the preset`)
+        }
+        if (config.harnessVersion === '0.3.0-rc.1') {
+          assert.equal(schemas.filter(tool => tool.name === 'workflow').length, 1)
+        } else if (config.harnessVersion.startsWith('0.4.')) {
+          assert.deepEqual(schemas.filter(tool => ['workflow', 'ralph'].includes(tool.name)), [])
         }
       } finally { await lease[Symbol.asyncDispose]() }
       let modelSelection = false

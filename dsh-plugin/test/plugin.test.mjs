@@ -21,9 +21,19 @@ test('a PTC-style eval host can start and stop play through the bundled DSH tool
     const tools = new Map(), effects = [];
     apply({ tools: { register(tool) { tools.set(tool.name, tool) } }, webServer: { register() {} },
       effect(factory) { effects.push(factory()) } });
-    const play = action => tools.get('qxqy_studio_play').execute({ action }, { agent: { id: 'ptc-test' } });
+    const play = (action, args = {}) => tools.get('qxqy_studio_play').execute({ action, args }, { agent: { id: 'ptc-test' } });
     try {
       assert.equal((await play('start')).running, true);
+      const report = await play('runCase', { stopAtUpdate: 0, case: { updateDts: [0], events: [
+        { kind: 'pointer', type: 'down', x: 800, y: 450, update: 0 },
+        { kind: 'pointer', type: 'up', x: 800, y: 450, update: 1 },
+      ] } });
+      assert.deepEqual([report.passed, report.stoppedAtUpdate, report.lastUpdate], [null, 0, 1]);
+      const state = await play('get', { inspect: true });
+      assert.equal(state.paused, true);
+      assert.equal(state.update, 0);
+      assert.equal(state.cursor.capture.id, state.cursor.downId);
+      assert.equal((await play('saveCase')).events.length, 1);
       assert.equal((await play('stop')).running, false);
     } finally { await Promise.all(effects.map(dispose => dispose?.())); }
   `
@@ -88,6 +98,7 @@ test('plugin registers tools and serves its play page and renderer', t => {
   t.after(() => Promise.all(effects.map(dispose => dispose?.())))
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
     'qxqy_project_open', 'qxqy_project_save', 'qxqy_studio_import',
+    'qxqy_studio_query', 'qxqy_studio_batch',
     'qxqy_server_logic_get', 'qxqy_server_logic_patch', 'qxqy_server_logic_test',
     'qxqy_script_sync', 'qxqy_studio_get', 'qxqy_studio_play_screenshot', 'qxqy_studio_ui_screenshot',
     'qxqy_studio_patch', 'qxqy_studio_export', 'qxqy_studio_play', 'qxqy_studio_play_annotate', 'qxqy_studio_load',
@@ -106,6 +117,26 @@ test('plugin registers tools and serves its play page and renderer', t => {
   }
 })
 
+test('DSH control tools accept native arrays and JSON strings and stay scoped to the active session', async t => {
+  const tools = new Map(), effects = []
+  apply({ tools: { register(tool) { tools.set(tool.name, tool) } }, webServer: { register() {} },
+    effect(factory) { effects.push(factory()) } })
+  t.after(() => Promise.all(effects.map(dispose => dispose?.())))
+  const call = (name, args, id = 'draft') => tools.get(`qxqy_studio_${name}`).execute(args, { agent: { id } })
+  const { assetType, version, rows } = await call('query', { kind: 'container' })
+  const ops = [{ op: 'add', kind: 'textbox', as: 'title', parentId: rows[0].id },
+    { op: 'set', id: '$title', key: 'text', value: 'DSH example' }]
+  const input = { assetType, expectedRevision: version, ops }
+  const preview = await call('batch', { ...input, dryRun: true })
+  await assert.rejects(call('batch', { ...input, query: '{' }), /query/)
+  const saved = await call('batch', { ...input, ops: JSON.stringify(ops), query: JSON.stringify({ id: '$title' }) })
+  assert.equal(saved.query.rows[0].text, 'DSH example')
+  assert.deepEqual(saved.created, preview.created)
+  assert.equal(saved.version, version + 1)
+  assert.equal((await call('query', { text: 'DSH example' })).rows[0].id, saved.created[0].id)
+  assert.equal((await call('query', { text: 'DSH example' }, 'unrelated')).total, 0)
+})
+
 test('DSH inspected attachments create session-bound native reviews', async t => {
   const tools = new Map(), effects = []
   apply({ tools: { register(tool) { tools.set(tool.name, tool) } }, webServer: { register() {} },
@@ -114,7 +145,10 @@ test('DSH inspected attachments create session-bound native reviews', async t =>
   t.after(() => Promise.all(effects.map(dispose => dispose?.())))
   const call = (suffix, input, id = 'annotation') => tools.get(`qxqy_studio_play${suffix}`).execute(input, { agent: { id } })
   await call('', { action: 'start' })
-  const { captureId } = await call('_screenshot', { inspect: true })
+  const { captureId, pixelWidth, width } = await call('_screenshot', { inspect: true, scale: 1.6 })
+  assert.equal(pixelWidth, Math.round(width * 1.6))
+  const ui = await tools.get('qxqy_studio_ui_screenshot').execute({ scale: 2 }, { agent: { id:'annotation' } })
+  assert.equal(ui.pixelHeight, 2 * ui.height)
   await call('', { action: 'stop' })
   const show = { action: 'show', captureId, annotations: JSON.stringify([{ type: 'point', targetId: 2, text: 'Test' }]) }
   await assert.rejects(call('_annotate', show, 'other'), /captureId/)

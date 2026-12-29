@@ -4,7 +4,13 @@ import { BufferTarget, CanvasSource, MediaStreamAudioTrackSource, Output, WebMOu
 import { openPlayAnnotation } from './annotation.js'
 import { browserAudioMutedByDefault } from './audio-policy.js'
 import { drawClick } from './video-timeline.js'
+import { failureText } from './case-controls.js'
 import { subscribeLocale, t } from '../i18n.js'
+
+function failureLabel(fail, at) {
+  const update = Number.isSafeInteger(fail?.update) ? `  ${t('更新 {0}', fail.update)}` : ''
+  return `⚠ ${at.toFixed(3)} s${update}  ${failureText(fail || {})}`
+}
 
 // The stage consists of an isolated Pixi surface and pairs of multiply/add
 // effect planes. Composite only these game layers; never request screen access.
@@ -338,7 +344,7 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
     if (totalFrames > 1) {
       const index = frameIndex()
       frameAt = framesAt[index]
-      position.textContent += ` · ${index + 1} / ${totalFrames}`
+      position.textContent += ` (${index + 1} / ${totalFrames})`
       prev.disabled = preview.readyState < 2 || preview.seeking || index === 0
       next.disabled = preview.readyState < 2 || preview.seeking || index >= totalFrames - 1
     }
@@ -470,7 +476,7 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
       b.type = 'button'
       const at = Number(state.videoTime || 0)
       b._at = Math.round(at * 1000) / 1000
-      b.textContent = `${at.toFixed(3)} s · ${annotations.map(a => a.text || a.target?.name || a.type).join(' / ')}`
+      b.textContent = `${at.toFixed(3)} s  ${annotations.map(a => a.text || a.target?.name || a.type).join(' / ')}`
       b.onclick = () => seek(at)
       return b
     }))
@@ -484,19 +490,18 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
         pin._at = Math.round(at * 1000) / 1000
         pin._isNote = true
         pin.style.left = `${dur > 0 ? Math.min(100, Math.max(0, at / dur * 100)) : 0}%`
-        pin.title = `${at.toFixed(3)} s · ${annotations.map(a => a.text || a.target?.name || a.type).join(' / ')}`
+        pin.title = `${at.toFixed(3)} s  ${annotations.map(a => a.text || a.target?.name || a.type).join(' / ')}`
         pin.onclick = e => { e.stopPropagation(); seek(at) }
         trackPins.append(pin)
       }
       for (const fail of data.assertFailures || []) {
         const at = Number(fail?.at ?? fail?.failedAt ?? 0)
-        const msg = fail?.message || fail?.kind || t('断言失败')
         const pin = document.createElement('button')
         pin.type = 'button'
         pin.className = 'video-pin assert-fail'
         pin._at = Math.round(at * 1000) / 1000
         pin.style.left = `${dur > 0 ? Math.min(100, Math.max(0, at / dur * 100)) : 0}%`
-        pin.title = `⚠ ${at.toFixed(3)} s · ${msg}`
+        pin.title = failureLabel(fail, at)
         pin.onclick = e => { e.stopPropagation(); seek(at) }
         trackPins.append(pin)
       }
@@ -506,17 +511,16 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
       assertsHost.hidden = !failures.length
       assertsHost.replaceChildren(...failures.map(fail => {
         const at = Number(fail?.at ?? fail?.failedAt ?? 0)
-        const msg = fail?.message || fail?.kind || t('断言失败')
         const b = document.createElement('button')
         b.type = 'button'
         b.className = 'video-assert-btn'
-        b.textContent = `⚠ ${at.toFixed(3)} s · ${msg}`
+        b.title = b.textContent = failureLabel(fail, at)
         b.onclick = () => seek(at)
         return b
       }))
     }
     const warnings = data.warnings?.length ? ' ' + data.warnings.map(w => t(w)).join(' ') : ''
-    $('videoInfo').textContent = `videoId: ${data.videoId} · ${Number(data.duration || 0).toFixed(2)} s · ${data.fps} FPS${warnings}`
+    $('videoInfo').textContent = `videoId: ${data.videoId}  ${Number(data.duration || 0).toFixed(2)} s  ${data.fps} FPS${warnings}`
     renderHistoryClips()
     updatePosition()
   }
@@ -582,7 +586,7 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
       encodingId = status.videoId
       lock(true); $('videoCancel').hidden = false
       const pct = status.total > 0 ? Math.min(99, Math.floor(status.frames * 100 / status.total)) : 0
-      $('videoProgress').textContent = `${t('导出回放视频')} · ${status.frames} / ${status.total} (${pct}%)`
+      $('videoProgress').textContent = `${t('导出回放视频')}  ${status.frames} / ${status.total} (${pct}%)`
       if (!panel.open) {
         toggle.dataset.progress = '1'
         delete toggle._label.dataset.i18n
@@ -698,7 +702,7 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
     panelDismissedDuringExport = false
     lock(true)
     try {
-      const saved = getCase?.()
+      const saved = getCase?.({ exporting: true })
       const spec = saved || await api('saveCase', { driverId: play.driverId })
       if (spec.preempted) throw new Error(t('AI或其他进程开启了试玩，本试玩自动退出'))
       const status = await call('export', { ...options(), case: spec, fromPlay: !!play?.running })

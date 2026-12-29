@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createWebServer } from '../server.js'
+import { createUpdateChecker } from 'qxqy-studio/host/updates'
 import { startTestBrowser } from './browser-helper.mjs'
 
 test('English defaults, language persistence, contacts and update retry preserve project data', {
@@ -22,14 +23,14 @@ test('English defaults, language persistence, contacts and update retry preserve
   process.env.QXQY_FONT_CONFIG_PATH = join(directory, 'font.json')
   await writeFile(process.env.QXQY_FONT_CONFIG_PATH, JSON.stringify({ mode: 'system' }))
   let calls = 0
-  const app = await createWebServer({ workspace: directory, port: 0,
-    systemLanguage: async () => ({ language: 'de-DE', source: 'test-host' }), checkUpdates: async () => {
+  const tarball = 'https://registry.npmjs.org/beyond-simulator-web/-/beyond-simulator-web-0.5.0.tgz'
+  const checkUpdates = createUpdateChecker({ packageName: 'beyond-simulator-web', currentVersion: '0.4.1', fetch: async () => {
     if (++calls === 1) throw new Error('Unknown editor action')
     if (calls === 2) throw new Error('simulated offline')
-    return { currentVersion: '0.4.1', latestVersion: '0.5.0', status: 'available',
-      url: 'https://github.com/duduk233/miliastra-beyond-simulator/releases/tag/test',
-      downloadUrl: 'https://github.com/duduk233/miliastra-beyond-simulator/releases/download/test/beyond-simulator-web-0.5.0.tgz' }
+    return Response.json({ name: 'beyond-simulator-web', version: '0.5.0', dist: { tarball } })
   } })
+  const app = await createWebServer({ workspace: directory, port: 0, checkUpdates,
+    systemLanguage: async () => ({ language: 'de-DE', source: 'test-host' }) })
   const browser = await startTestBrowser(directory, [], { language: 'de-DE', preference: 'auto' })
   t.after(async () => { await browser.close(); await app.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
   const { evaluate, wait } = browser
@@ -63,6 +64,8 @@ test('English defaults, language persistence, contacts and update retry preserve
   await click('Retry')
   await wait("document.querySelector('dialog')?.textContent.includes('0.5.0')")
   assert.ok(await evaluate("document.querySelector('dialog').textContent.includes('A new version is available')"))
+  assert.ok(await evaluate("document.querySelector('dialog').textContent.includes('Latest on npm: 0.5.0')"))
+  assert.equal(await evaluate("document.querySelector('dialog a[href$=\".tgz\"]').href"), tarball)
   await click('Close')
   assert.equal(await saveData(), before)
   await click('Lua Scripts')

@@ -8,6 +8,11 @@ test('Lua entity aliases remain relative with up to 16 simulator seats', () => {
   assert.equal(PLAYER_SLOTS.length, 16)
   assert.throws(() => createServer({ playerCount: 17 }), /playerCount/)
   assert.throws(() => server.setViewPlayerIndex(16), /playerIndex/)
+  for (const bad of [true, [1]]) {
+    assert.throws(() => createServer({ playerCount: bad }), /playerCount/)
+    assert.throws(() => server.setViewPlayerIndex(bad), /playerIndex/)
+  }
+  assert.doesNotThrow(() => server.setViewPlayerIndex('1'))
   assert.throws(() => server.getVar('Player17', 'Hp'), /unknown CustomVariableEntityType/)
   assert.throws(() => server.sendToClient('BadTarget', [], { target: 'Player01' }), /unsupported client signal target/)
   assert.throws(() => server.sendToClient('BadTarget', [], { target: 'AvatarSelf' }), /PlayerSelf, AllPlayers, or Player1-16/)

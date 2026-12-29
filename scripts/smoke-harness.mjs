@@ -1,7 +1,7 @@
 // Boot the current CLI with a release tarball in a disposable profile.
 // An optional CLI path reuses an existing installation; DSH_HOME stays isolated.
 import assert from 'node:assert/strict'
-import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync, spawn } from 'node:child_process'
@@ -34,13 +34,13 @@ try {
   await writeFile(join(temporary, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
   let cli = process.argv[2] && resolve(process.argv[2])
   if (!cli) {
-    npm(['install', '--no-audit', '--no-fund', '--no-package-lock', '@deepseek-ai/dsh@0.3.0-rc.1'], {
+    npm(['install', '--no-audit', '--no-fund', '--no-package-lock', '@deepseek-ai/dsh@0.4.0-rc.1'], {
       cwd: temporary, stdio: 'inherit', timeout: 300_000,
     })
     cli = join(temporary, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
   }
   const harness = JSON.parse(await readFile(join(dirname(cli), '../package.json'), 'utf8'))
-  assert.match(harness.version, /^0\.[23]\./, 'test:harness expects a 0.2 or 0.3 CLI')
+  assert.match(harness.version, /^0\.[234]\./, 'test:harness expects a 0.2, 0.3 or 0.4 CLI')
   const [, minor, patch] = harness.version.split('-')[0].split('.').map(Number)
   const modelSelection = minor >= 3 || patch >= 2
   const { artifacts } = JSON.parse(await readFile(join(root, 'release/manifest.json'), 'utf8'))
@@ -51,11 +51,13 @@ try {
   await copyFile(join(root, 'scripts/smoke-harness-probe.mjs'), join(profile, 'smoke-probe.mjs'))
   await copyFile(join(root, 'scripts/smoke-harness-models.mjs'), join(profile, 'smoke-models.mjs'))
   await copyFile(join(root, 'scripts/smoke-tool-api.mjs'), join(profile, 'smoke-tool-api.mjs'))
-  await mkdir(join(temporary, 'game'))
+  const game = join(temporary, 'game')
+  await mkdir(game)
   await writeFile(join(profile, 'smoke.patch.yml'), [
     '- id: workspace-controller', '  config:', `    documentsDirectory: ${JSON.stringify(join(temporary, 'documents'))}`,
     '- insert:', '    - id: simulator-smoke-probe', '      name: ./smoke-probe.mjs',
-    '      config:', `        workspace: ${JSON.stringify(join(temporary, 'game'))}`,
+    '      config:', `        workspace: ${JSON.stringify(await realpath(game))}`,
+    `        harnessVersion: ${JSON.stringify(harness.version)}`,
     `        modelSelection: ${modelSelection}`,
     `        languageBrowser: ${!!process.env.QXQY_BROWSER}`, '',
   ].join('\n'))
@@ -101,7 +103,7 @@ try {
   const report = await response.json()
   assert.equal(report.ok, true, JSON.stringify(report))
   assert.equal(report.modelSelection, modelSelection, '#24 smoke runs on supported hosts')
-  if (minor >= 3) assert.equal(report.ptc, true, 'Harness 0.3 must exercise its PTC registry')
+  if (minor >= 3) assert.equal(report.ptc, true, 'Harness 0.3+ must exercise its PTC registry')
   assert.deepEqual(report.language, await systemLanguage(), 'installed DSH reads the actual host UI language')
   console.log(`PASS Harness ${harness.version}: CLI tarball admission, full Web boot, preset/Skill discovery, persisted preset session recovery, real tool calls, attachments, HTTP play, native locale ${JSON.stringify(report.language)} and plugin restart lifecycle`)
   if (modelSelection) console.log('PASS #24: preset route fields, model discovery and Host allowlist/effort enforcement after preset switch')

@@ -21,14 +21,14 @@ function control(name, kind, x, y, w, h, extra = {}) {
   }
 }
 
-function fixture(t) {
+function fixture(t, maskOptions = {}) {
   const runtime = createRuntime({ canvasWidth: 240, canvasHeight: 160 })
   t.after(() => runtime.destroy())
   const root = runtime.addRoot(control('Root', 'container', 0, 0, 240, 160, {
     children: [
       control('Sibling', 'image', 90, 0, 24, 24, { imageId: 100001, imageColor: 0xff0000ff }),
       control('Mask', 'image', 0, 0, 100, 60, {
-        imageId: 100001, imageColor: 0x00ffffff, enableMask: true,
+        imageId: 100001, imageColor: 0x00ffffff, enableMask: true, ...maskOptions,
         children: [
           control('Red', 'image', 0, 12, 180, 24, { imageId: 100001, imageColor: 0xffff0000 }),
           control('Group', 'container', 0, 0, 100, 60, {
@@ -61,6 +61,30 @@ test('hard rectangle mask clips descendants but not siblings, independent of ima
   assert.equal(await alphaPixel(png, 40, 92), 0, 'grandchild outside the rectangle is clipped')
   assert.equal(await alphaPixel(png, 210, 80), 255, 'sibling outside the mask is not clipped')
   assert.equal(await alphaPixel(png, 120, 108), 0, 'transparent mask image does not paint its own pixels')
+})
+
+test('MASK73: template hides only the parent face while Lua enables masking', async t => {
+  const f = fixture(t, { hideImage: true, imageColor: 0xffff5026 })
+  const script = f.runtime.mountScript({ path: 'mask73', control: f.root, source: `
+function Toggle(enabled)
+  local mask = script.object:GetChild('Mask')
+  assert(mask.hideImage == nil and mask.hideMaskImage == nil and mask.visible)
+  mask.enableMask = enabled
+end` })
+  const options = { background: 'transparent' }
+  for (const enabled of [true, false, true]) {
+    f.runtime.invokeOn(script.env, 'Toggle', [enabled])
+    const scene = f.scene()
+    const mask = scene.nodes.find(item => item.name === 'Mask')
+    assert.equal(mask.hideImage, true)
+    assert.equal(mask.imageColor, 0xffff5026)
+    const png = renderScenePng(scene, 240, 160, options)
+    assert.deepEqual(png.data, renderPaintPng(paintList(f.session), 240, 160, options).data)
+    assert.equal(await alphaPixel(png, 120, 108), enabled ? 0 : 255)
+    assert.equal(await alphaPixel(png, 40, 68), enabled ? 0 : 255)
+    assert.equal(await alphaPixel(png, 120, 68), 255)
+  }
+  assert.equal(f.runtime.logs.some(n => n.level === 'lua-error'), false)
 })
 
 test('Lua feather changes reach scene deltas and independent pixels; width zero stays hard', async (t) => {
@@ -393,8 +417,8 @@ test('texture alpha and slice borders determine masks independently of image tin
   const mask = scene.nodes.find(n => n.id === 'mask')
   mask.imageType = 'Stretch'
   png = renderScenePng(scene, 240, 160, options)
-  assert.equal(await alphaPixel(png, 85, 80), 0, 'two-unit border is not stretched to twenty')
-  assert.equal(await alphaPixel(png, 169, 80), 255, 'right border remains two units wide')
+  assert.equal(await alphaPixel(png, 85, 80), 0, 'two-texel border is not stretched to twenty')
+  assert.equal(await alphaPixel(png, 169, 80), 255, 'the right border includes the outer pixel')
   mask.reverseMaskArea = true
   png = renderScenePng(scene, 240, 160, options)
   assert.equal(await alphaPixel(png, 120, 80), 255)

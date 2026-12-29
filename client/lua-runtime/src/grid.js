@@ -4,6 +4,26 @@ const number = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fal
 const name = (v) => v?.Name || v
 export const clampProgress = (v) => Math.max(0, Math.min(1, number(v)))
 
+// A nested button can keep its nearest row while an outer list changes data.
+// Track binding tokens, not moving cell rectangles. Detached rows lose _gridCell.
+export function gridBindings(control) {
+  const bindings = []
+  for (let current = control; current; current = current.parent) {
+    if (current._gridCell) bindings.push(current._gridBinding)
+  }
+  return bindings
+}
+
+export function sameGridBindings(control, bindings, original = control) {
+  // Template replacement may transfer clicks between ordinary controls only.
+  if (bindings.length && control !== original) return false
+  let depth = 0
+  for (let current = control; current; current = current.parent) {
+    if (current._gridCell && current._gridBinding !== bindings[depth++]) return false
+  }
+  return depth === bindings.length
+}
+
 export function controlSize(control) {
   const cell = control._gridCell
   const parent = cell ? [cell.width, cell.height] : control.parent ? controlSize(control.parent) : [control.runtime.canvasWidth, control.runtime.canvasHeight]

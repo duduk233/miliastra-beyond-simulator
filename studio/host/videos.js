@@ -3,16 +3,17 @@ import { Worker } from 'node:worker_threads'
 import { closeSync, mkdirSync, openSync, readSync, statSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createStudio } from '../index.js'
+import { validateVideoLayouts } from '../play/video-layout.js'
 import { catalogNeeds } from '../assets/catalog-sync.js'
 import { resolveWorkspaceFile, resolveWorkspaceOutput } from './workspace.js'
 import { localFont } from './local-font.js'
 import { normalizeCase } from '../autotest/format.js'
+import { replaySchedule } from '../autotest/clock.js'
 import { validatePlayFps } from '../play/frame-rate.js'
-import { markVideo, videoFrame, addVideoFrame, newTimeline, videoFrameCount, finalizeTimeline } from '../play/video-timeline.js'
+import { markVideo, validateVideoMarks, videoFrame, addVideoFrame, newTimeline, videoFrameCount, finalizeTimeline, TRACK_BUDGET } from '../play/video-timeline.js'
 
 const MAX_TIME = 300
 const MAX_SEGMENTS = 1000
-const TRACK_BUDGET = 24 * 1024 * 1024
 const MAX_ARCHIVED_JOBS = 3
 const MAX_ARCHIVED_BYTES = 192 * 1024 * 1024
 
@@ -20,17 +21,26 @@ function checkStart(time) {
   if (time >= MAX_TIME - 1e-9) throw new Error('Recording is limited to the first 300 seconds of play. Restart play to record again.')
 }
 
-function exportDuration(spec, fps) {
-  let end = 0
-  for (const e of spec.events) end = Math.max(end, e.t)
-  for (const a of spec.asserts) end = Math.max(end, a.at || 0)
-  if (spec.duration == null) return end + 1
+function exportDuration(spec, fps, warnings) {
+  if (spec.duration == null && !spec.updateDts) {
+    let end = 0
+    for (const e of spec.events) end = Math.max(end, e.t)
+    for (const a of spec.asserts) end = Math.max(end, a.at || 0)
+    return end + 1
+  }
   if (spec.duration < 0) throw new Error('Expected a non-negative case.duration')
-  // Include the last input even when saving immediately after it, or when
-  // replay ticks and encoded samples land on different frame boundaries.
-  const tick = Math.ceil((end - 1e-9) / spec.dt) * spec.dt
+  // A recorded update can change the scene even after the last input. Include
+  // its result on the next available frame, including a zero-dt final step.
+  const clock = replaySchedule(spec)
+  const tick = clock.timeAt(clock.lastUpdate)
   const lastFrame = Math.ceil((tick - 1e-9) * fps)
-  return Math.max(spec.duration, (lastFrame + 1) / fps)
+  // The last update can still be checked at the endpoint even when its
+  // picture would need an extra frame beyond the export limit.
+  if (lastFrame >= MAX_TIME * fps && Math.max(spec.duration ?? 0, tick) <= MAX_TIME + 1e-9) {
+    warnings.push('The final update falls after the last picture at the 300 second limit.')
+    return MAX_TIME
+  }
+  return Math.max(spec.duration ?? 0, (lastFrame + 1) / fps)
 }
 
 function mergeNeeds(target, source) {
@@ -89,54 +99,79 @@ function normalizeBox(box) {
 
 function indexFrameControls(tree) {
   const rows = []
-  const pathCounts = new Map()
-  function visit(nodes, parentPath) {
+  const root = { children: [], path: [] }
+  const authored = new Map()
+  function visit(nodes, parent) {
     for (const node of nodes || []) {
       if (!node || node.id == null) continue
       const label = node.name || node.kind || String(node.id)
-      const path = [...parentPath, label]
-      const basePathKey = `${node.kind || ''}:${path.join('/')}`
-      const occ = pathCounts.get(basePathKey) || 0
-      pathCounts.set(basePathKey, occ + 1)
-      rows.push({
-        node,
-        path,
-        authKey: !node.instantiated && node.authoringId ? `auth:${node.authoringId}` : null,
-        idKey: `id:${node.id}:${node.kind || ''}`,
-        pathKey: `path:${basePathKey}#${occ}`,
-      })
-      if (node.children?.length) visit(node.children, path)
+      const row = { node, parent, children: [], path: [...parent.path, label], key: `${node.kind || ''}:${label}` }
+      if (!node.instantiated && node.authoringId) {
+        // Repeated template IDs cannot establish an instance's identity.
+        authored.set(node.authoringId, authored.has(node.authoringId) ? null : row)
+      }
+      parent.children.push(row)
+      rows.push(row)
+      if (node.children?.length) visit(node.children, row)
     }
   }
-  visit(tree, [])
-  return rows
+  visit(tree, root)
+  return { root, rows, authored }
+}
+
+function pairFrameControls(base, target) {
+  function pair(left, right) {
+    left.match = right
+    right.match = left
+  }
+  pair(base.root, target.root)
+  // Reserve strong matches across the whole tree first. A deleted Pic must
+  // never claim the first surviving Pic merely because it was next in line.
+  for (const [id, left] of base.authored) {
+    const right = target.authored.get(id)
+    if (left && right) pair(left, right)
+  }
+  const byId = new Map(target.rows.map(row => [row.node.id, row]))
+  for (const left of base.rows) {
+    const right = byId.get(left.node.id)
+    if (!left.match && right && !right.match && left.key === right.key) pair(left, right)
+  }
+  // Across separate runs IDs can shift. Fall back to kind/name in traversal
+  // order under the corresponding parent, even when layers share a name.
+  for (const parent of [base.root, ...base.rows]) {
+    if (!parent.match || !parent.children.some(row => !row.match)) continue
+    const remaining = new Map()
+    for (const row of parent.match.children) {
+      if (row.match) continue
+      if (!remaining.has(row.key)) remaining.set(row.key, [])
+      remaining.get(row.key).push(row)
+    }
+    for (const group of remaining.values()) group.reverse()
+    for (const row of parent.children) {
+      if (row.match) continue
+      const other = remaining.get(row.key)?.pop()
+      if (other) pair(row, other)
+    }
+  }
+  // Rank only the siblings that stayed together. Inserting, removing or
+  // reparenting one control should not report a reorder on all its neighbours.
+  for (const frame of [base, target]) {
+    for (const row of frame.rows) {
+      if (!row.match || row.parent.match !== row.match.parent) continue
+      row.rank = row.parent.nextRank ?? 0
+      row.parent.nextRank = row.rank + 1
+    }
+  }
 }
 
 export function diffControlTrees(baseTree, targetTree) {
-  const baseRows = indexFrameControls(baseTree)
-  const targetRows = indexFrameControls(targetTree)
-  const matchedTarget = new Set()
-  const targetByAuth = new Map()
-  const targetById = new Map()
-  const targetByPath = new Map()
-  for (const row of targetRows) {
-    if (row.authKey && !targetByAuth.has(row.authKey)) targetByAuth.set(row.authKey, row)
-    if (!targetById.has(row.idKey)) targetById.set(row.idKey, row)
-    if (!targetByPath.has(row.pathKey)) targetByPath.set(row.pathKey, row)
-  }
-
+  const base = indexFrameControls(baseTree)
+  const target = indexFrameControls(targetTree)
+  pairFrameControls(base, target)
   const changes = []
-  for (const bRow of baseRows) {
-    let tRow = (bRow.authKey && targetByAuth.get(bRow.authKey)) || null
-    if (!tRow || matchedTarget.has(tRow)) {
-      const byId = targetById.get(bRow.idKey)
-      if (byId && !matchedTarget.has(byId) && (byId.node.name || '') === (bRow.node.name || '')) tRow = byId
-    }
-    if (!tRow || matchedTarget.has(tRow)) {
-      const byPath = targetByPath.get(bRow.pathKey)
-      if (byPath && !matchedTarget.has(byPath)) tRow = byPath
-    }
-    if (!tRow || matchedTarget.has(tRow)) {
+  for (const bRow of base.rows) {
+    const tRow = bRow.match
+    if (!tRow) {
       changes.push({
         change: 'removed',
         runtimeId: bRow.node.id,
@@ -147,10 +182,14 @@ export function diffControlTrees(baseTree, targetTree) {
       })
       continue
     }
-    matchedTarget.add(tRow)
     const a = bRow.node
     const b = tRow.node
     const fields = {}
+    if (bRow.parent.match !== tRow.parent) {
+      fields.parentId = { before: bRow.parent.node?.id ?? null, after: tRow.parent.node?.id ?? null }
+    } else if (bRow.rank !== tRow.rank) {
+      fields.siblingOrder = { before: bRow.rank, after: tRow.rank }
+    }
     const boxA = normalizeBox(a.box)
     const boxB = normalizeBox(b.box)
     if (JSON.stringify(boxA) !== JSON.stringify(boxB)) fields.box = { before: a.box ?? null, after: b.box ?? null }
@@ -158,6 +197,12 @@ export function diffControlTrees(baseTree, targetTree) {
     if ((a.visible !== false) !== (b.visible !== false)) fields.visible = { before: a.visible !== false, after: b.visible !== false }
     if (Boolean(a.active) !== Boolean(b.active)) fields.active = { before: Boolean(a.active), after: Boolean(b.active) }
     if ((a.imageId ?? null) !== (b.imageId ?? null)) fields.imageId = { before: a.imageId ?? null, after: b.imageId ?? null }
+    // Compare only fields recorded on both sides. Report a hidden parent
+    // once; its descendants' derived visibility is available on frame reads.
+    for (const key of ['imageSource', 'imageType', 'imageTypeAccess', 'luaImageType', 'imageIssue', 'primitive',
+      'pressed', 'interactable', 'raycastTarget', 'acceptsPointer', 'showCursor', 'disableCursorEventPassthrough']) {
+      if (key in a && key in b && a[key] !== b[key]) fields[key] = { before: a[key], after: b[key] }
+    }
     if (Object.keys(fields).length) {
       changes.push({
         change: 'modified',
@@ -172,8 +217,8 @@ export function diffControlTrees(baseTree, targetTree) {
     }
   }
 
-  for (const tRow of targetRows) {
-    if (matchedTarget.has(tRow)) continue
+  for (const tRow of target.rows) {
+    if (tRow.match) continue
     changes.push({
       change: 'added',
       runtimeId: tRow.node.id,
@@ -186,45 +231,58 @@ export function diffControlTrees(baseTree, targetTree) {
   return changes
 }
 
-export function diffVideoTracks(baseJob, targetJob, { at, markers } = {}) {
-  const baseTrack = baseJob.track
-  const targetTrack = targetJob.track
+// A comparison can span two hosts. Feed each pair as it arrives so comparing
+// many markers never needs to retain all the decoded trees at once.
+export function createVideoComparison(base, target, at) {
   const times = at != null
     ? [Number(at)]
-    : (Array.isArray(markers) && markers.length
-        ? markers
-        : (baseTrack.marks.length
-            ? baseTrack.marks.map(m => m.at)
-            : [Math.min(baseTrack.duration, targetTrack.duration)]))
+    : (base.markers?.length ? base.markers : [Math.min(base.duration, target.duration)])
+  const samples = times.map(t => at != null ? [t, t] : [Math.min(t, base.duration), Math.min(t, target.duration)])
   const frames = []
   const allChanges = []
-  for (const requestedAt of times) {
-    const baseAt = at != null ? requestedAt : Math.min(requestedAt, baseTrack.duration)
-    const targetAt = at != null ? requestedAt : Math.min(requestedAt, targetTrack.duration)
-    const baseFrame = videoFrame(baseTrack, baseAt)
-    const targetFrame = videoFrame(targetTrack, targetAt)
-    const changes = diffControlTrees(baseFrame.tree, targetFrame.tree)
+  let totalChanges = 0, skippedFrames = 0
+  // Older Web hosts did not distinguish a missing layout from an empty tree.
+  const available = frame => frame.state.controlsAvailable ?? (frame.tree.length > 0)
+  function add(baseFrame, targetFrame) {
+    const baseControlsAvailable = available(baseFrame)
+    const targetControlsAvailable = available(targetFrame)
+    const comparable = baseControlsAvailable && targetControlsAvailable
+    if (!comparable) skippedFrames++
+    const changes = comparable ? diffControlTrees(baseFrame.tree, targetFrame.tree) : []
+    totalChanges += changes.length
     const canonicalAt = baseFrame.state.videoTime
     frames.push({
       at: canonicalAt,
       baseTime: baseFrame.state.time,
       targetTime: targetFrame.state.time,
+      baseControlsAvailable,
+      targetControlsAvailable,
       changes: changes.slice(0, 200),
       truncated: changes.length > 200,
     })
-    for (const item of changes) {
-      if (allChanges.length < 500) allChanges.push({ at: canonicalAt, ...item })
-    }
+    for (const item of changes.slice(0, 500 - allChanges.length)) allChanges.push({ at: canonicalAt, ...item })
   }
-  const totalChanges = frames.reduce((sum, f) => sum + f.changes.length, 0)
-  return {
-    baseVideoId: baseJob.videoId,
-    videoId: targetJob.videoId,
-    changed: totalChanges > 0,
+  const result = () => ({
+    baseVideoId: base.videoId,
+    videoId: target.videoId,
+    changed: totalChanges > 0 ? true : skippedFrames ? null : false,
+    skippedFrames,
     totalChanges,
     frames,
     changes: allChanges,
+  })
+  return { samples, add, result }
+}
+
+export function diffVideoTracks(baseJob, targetJob, { at, markers } = {}) {
+  const comparison = createVideoComparison({
+    videoId: baseJob.videoId, duration: baseJob.track.duration,
+    markers: Array.isArray(markers) ? markers : baseJob.track.marks.map(m => m.at),
+  }, { videoId: targetJob.videoId, duration: targetJob.track.duration }, at)
+  for (const [baseAt, targetAt] of comparison.samples) {
+    comparison.add(videoFrame(baseJob.track, baseAt), videoFrame(targetJob.track, targetAt))
   }
+  return comparison.result()
 }
 
 // A job owns a separate Worker, never the play lease or its player-save binding.
@@ -271,9 +329,12 @@ export class PlayVideos {
   importReview(workspace, { videoId, track, fps, warnings, bytes }) {
     if (typeof videoId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(videoId) ||
         !Array.isArray(track?.frames) || !track.frames.length || track.frames.length > 20000 ||
-        !Array.isArray(track.records) || !Array.isArray(track.layouts) || !Array.isArray(track.marks) || !Number.isFinite(track.duration) ||
+        !Array.isArray(track.records) || !Array.isArray(track.layouts) || !Number.isFinite(track.duration) || track.duration <= 0 ||
         !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 132 * 1024 * 1024) throw new Error('Invalid video review')
+    validateVideoMarks(track)
+    validateVideoLayouts(track)
     if (this.job?.videoId === videoId) return this.status()
+    const outputFps = validatePlayFps(fps)
     const path = `recordings/${videoId}.webm`
     const file = resolveWorkspaceFile(workspace, path)
     const stat = statSync(file)
@@ -295,9 +356,9 @@ export class PlayVideos {
       filePath: file,
       bytes: stat.size,
       path,
-      fps: validatePlayFps(fps),
+      fps: outputFps,
       warnings,
-      frames: Math.round(track.duration * fps),
+      frames: Math.round(track.duration * outputFps),
     }
     return this.status()
   }
@@ -432,10 +493,11 @@ export class PlayVideos {
       const spec = normalizeCase(args.case)
       const { audio, clicks, markAsserts } = args
       const fps = validatePlayFps(args.fps ?? 30)
-      const duration = args.duration ?? exportDuration(spec, fps)
+      const warnings = []
+      const duration = args.duration ?? exportDuration(spec, fps, warnings)
       const archive = args.fromPlay && host.playArchive ? host.playArchive : host.studio.archiveData()
       await preResolveExportCatalogs(host, archive, spec)
-      this.encode(host, { fps, audio, clicks, markAsserts, archive }, spec, [[0, duration]])
+      this.encode(host, { fps, audio, clicks, markAsserts, archive, warnings }, spec, [[0, duration]])
       return this.waitForEncoding(args, signal)
     }
     if (['start', 'pause', 'resume', 'stop'].includes(op)) {
@@ -462,13 +524,16 @@ export class PlayVideos {
             throw new Error('No play time recorded. Resume recording and advance play before stopping.')
           }
           if (hasNewSegment) {
-            rec.segments.push([rec.from, Math.min(state.time, MAX_TIME)])
+            const time = Math.min(state.time, MAX_TIME)
+            rec.segments.push([rec.from, time])
+            rec.through = { sessionId:rec.session, time, frame:state.frame, historyCount:state.historyCount, fps:state.fps }
             if (state.time > MAX_TIME + 1e-9) rec.options.warnings.push('Recording trimmed at 300 seconds of play.')
           }
           rec.from = null
           if (op === 'stop') {
-            const { case: spec } = await host.request('history', {}, signal)
-            this.encode(host, rec.options, normalizeCase(spec), rec.segments)
+            const { case: spec } = await host.request('history', { through:rec.through }, signal)
+            if (this.recording !== rec) throw new Error('Recording changed before export')
+            this.encode(host, rec.options, spec, rec.segments)
             this.recording = null
             return this.waitForEncoding(args, signal)
           }
@@ -527,6 +592,7 @@ export class PlayVideos {
     const end = segments.at(-1)?.[1]
     if (!Number.isFinite(end) || end <= 0 || end > MAX_TIME + 1e-9 || !Number.isFinite(spec.dt) || spec.dt < 1/240 || spec.dt > 1 ||
         segments.length > MAX_SEGMENTS || spec.events.length > 50000) throw new Error('Expected 0–300 seconds of play, dt 1/240–1, up to 50000 events')
+    if (spec.updateDts?.length > MAX_TIME * 240) throw new Error('Video export supports at most 72000 recorded updates')
     this.archiveCurrentJob()
     const workspacePath = host.activeWorkspacePath()
     const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module', execArgv: [], workerData: { localFont: localFont()?.data ?? null } })
@@ -542,10 +608,16 @@ export class PlayVideos {
       total: videoFrameCount(segments.reduce((sum, [a, b]) => sum + (b-a), 0), fps),
       done,
     }
-    const timer = setTimeout(() => finish('Video export timed out'), 600_000)
+    // Dense 60 Hz scenes can take over ten minutes with a healthy encoder.
+    // A stalled job still expires, and progress cannot extend the hard limit.
+    const expire = () => finish('Video export timed out')
+    const idleMs = 600_000
+    let idle = setTimeout(expire, idleMs)
+    const deadline = setTimeout(expire, 3_600_000)
     function finish(error, result) {
       if (job.status !== 'encoding') return
-      clearTimeout(timer)
+      clearTimeout(idle)
+      clearTimeout(deadline)
       delete job.cancel
       delete job.done
       if (error) Object.assign(job, { status: 'failed', error })
@@ -559,8 +631,13 @@ export class PlayVideos {
     }
     job.cancel = () => finish('Cancelled')
     worker.on('message', msg => {
-      if (msg.progress) job.frames = msg.progress
-      else finish(msg.error, msg.value)
+      if (job.status !== 'encoding') return
+      if (msg.progress === undefined) return finish(msg.error, msg.value)
+      if (msg.progress > job.frames && msg.progress <= job.total) {
+        job.frames = msg.progress
+        clearTimeout(idle)
+        idle = setTimeout(expire, idleMs)
+      }
     })
     worker.on('error', err => finish(err.message))
     worker.on('exit', code => finish(`Video worker exited (${code})`))

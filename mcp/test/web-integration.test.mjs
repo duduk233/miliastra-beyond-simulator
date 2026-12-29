@@ -331,15 +331,14 @@ test('an MCP save larger than 8 MiB is discovered by an initially empty Web proc
   let mcp
   try {
     web = await startWeb(workspace)
-    // Full snapshots carry the 8 MiB source in both text and structuredContent.
-    // Allow CI time for this deliberate large stdio round trip; ordinary calls
-    // keep the 15-second bound, and all discovery assertions remain unchanged.
+    // Allow CI time for the large request and disk write. The receipt itself
+    // must stay small even though the entire source is saved.
     mcp = startMcp(workspace, web.url, 60_000)
     await initialize(mcp)
     assert.equal((await preview(web)).activePath, '')
     const opened = await callTool(mcp, 'qxqy_project_open')
     const renamed = await rename(mcp, opened.handle, 'Large MCP save')
-    await callTool(mcp, 'qxqy_studio_patch', {
+    const receipt = await callTool(mcp, 'qxqy_studio_patch', {
       handle: opened.handle,
       op: {
         op: 'addScript',
@@ -348,6 +347,7 @@ test('an MCP save larger than 8 MiB is discovered by an initially empty Web proc
         expectedRevision: renamed.version,
       },
     })
+    assert.ok(Buffer.byteLength(JSON.stringify(receipt)) < 1024)
     const saved = await callTool(mcp, 'qxqy_project_save', { handle: opened.handle, path: 'large.save.json' })
     assert.ok(saved.bytes > 8 * 1024 * 1024)
     const listed = await callTool(mcp, 'qxqy_studio_load')

@@ -278,8 +278,9 @@ export function createArrowPicker(scene, treeIndex, width, height) {
   }
 }
 
-function jsonTarget(ref) {
-  return ref ? {
+function jsonTarget(ref, node) {
+  if (!ref) return null
+  const target = {
     runtimeId: ref.runtimeId,
     authoringId: ref.authoringId,
     prefabId: ref.prefabId,
@@ -290,7 +291,17 @@ function jsonTarget(ref) {
     box: ref.box,
     anchoredPosition: ref.anchoredPosition,
     sizeDelta: ref.sizeDelta,
-  } : null
+  }
+  // Copy only recorded fields, and only for the selected control. A nearby
+  // painted candidate is not necessarily the active pointer target.
+  if (node) {
+    for (const key of ['activeInHierarchy', 'visibleInHierarchy', 'pressed', 'interactable', 'raycastTarget',
+      'acceptsPointer', 'showCursor', 'disableCursorEventPassthrough', 'imageSource', 'imageId', 'imageType',
+      'imageTypeAccess', 'luaImageType', 'imageIssue']) {
+      if (Object.hasOwn(node, key)) target[key] = node[key]
+    }
+  }
+  return target
 }
 
 /** Build a Markdown prompt plus a machine-readable annotation block. */
@@ -301,7 +312,7 @@ export function buildAnnotationPrompt({ annotations = [], tree, scene, state = {
     '',
   ]
   const rows = []
-  if (state.videoTime != null) lines.push(`视频 ${state.videoTime.toFixed(3)} s · 试玩 ${Number(state.time).toFixed(3)} s · P${state.viewPlayerIndex}`, '')
+  if (state.videoTime != null) lines.push(`视频 ${state.videoTime.toFixed(3)} s，试玩 ${Number(state.time).toFixed(3)} s，P${state.viewPlayerIndex}`, '')
   annotations.forEach((annotation, i) => {
     const n = i + 1
     const target = controlRef(index, annotation.targetId)
@@ -332,10 +343,10 @@ export function buildAnnotationPrompt({ annotations = [], tree, scene, state = {
       id: annotation.id,
       type: annotation.type,
       ...(annotation.at ? { at: annotation.at } : {}),
-      ...(annotation.rect ? { rect: annotation.rect, candidates: candidates.map(jsonTarget) } : {}),
+      ...(annotation.rect ? { rect: annotation.rect, candidates: candidates.map(row => jsonTarget(row)) } : {}),
       ...arrow,
       text: annotation.text || '',
-      target: jsonTarget(target),
+      target: jsonTarget(target, treeNode(index, annotation.targetId)),
     })
   })
   const summary = lines.join('\n').trim()
@@ -349,6 +360,9 @@ export function buildAnnotationPrompt({ annotations = [], tree, scene, state = {
     state: {
       frame: state.frame ?? 0,
       time: state.time ?? 0,
+      ...(state.update !== undefined ? { update: state.update } : {}),
+      ...(state.cursor ? { cursor: state.cursor } : {}),
+      ...(state.controlsAvailable !== undefined ? { controlsAvailable: state.controlsAvailable } : {}),
       ...(state.videoTime != null ? { videoTime: state.videoTime, recent: state.recent } : {}),
       paused: state.paused !== false,
       canvasId: state.canvasId || '',
@@ -424,11 +438,12 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   const copyError = el('span', 'anno-state')
   copyError.setAttribute('role', 'alert')
   copyError.hidden = true
-  const heading = onVideoSave ? `${t('视频批注')} · ${state.videoTime.toFixed(3)} s · P${state.viewPlayerIndex ?? 1}`
-    : onSubmit ? `AI · ${t('截图批注')} · P${state.viewPlayerIndex ?? 1}` : t('截图批注')
+  const heading = onVideoSave ? `${t('视频批注')}  ${state.videoTime.toFixed(3)} s  P${state.viewPlayerIndex ?? 1}`
+    : onSubmit ? `AI ${t('截图批注')}  P${state.viewPlayerIndex ?? 1}` : t('截图批注')
   title.append(el('strong', null, heading))
   const status = onSubmit ? `${Number(state.time ?? 0).toFixed(2)} s` : state.paused === false ? t('运行中') : t('已暂停')
-  title.append(el('span', 'anno-state', `${W}×${H} · Frame ${state.frame ?? 0} · ${status}`))
+  const update = Number.isSafeInteger(state.update) ? `  ${t('更新 {0}', state.update)}` : ''
+  title.append(el('span', 'anno-state', `${W}×${H}  Frame ${state.frame ?? 0}${update}  ${status}`))
   const actions = el('div', 'anno-actions')
   const copyButton = el('button', 'anno-primary', t('复制提示词'))
   const copyPngButton = el('button', null, t('复制原图'))
@@ -1387,7 +1402,7 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
   }
 
   function renderList() {
-    editTab.textContent = `${t('批注')} · ${annotations.length}`
+    editTab.textContent = `${t('批注')} (${annotations.length})`
     empty.hidden = !!annotations.length
     list.hidden = !annotations.length
     list.replaceChildren()
@@ -1399,7 +1414,7 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
       item.type = 'button'
       item.addEventListener('click', () => selectAnnotation(annotation.id))
       const badge = el('b', null, String(i + 1))
-      const labelText = `${type} · ${annotation.text?.trim() || target?.name || t('未绑定控件')}`
+      const labelText = `${type}  ${annotation.text?.trim() || target?.name || t('未绑定控件')}`
       item.append(badge, el('span', null, labelText))
       list.append(item)
     })
@@ -1418,7 +1433,7 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
     if (target) {
       const info = el('details', 'anno-meta')
       info.append(el('summary', null, t('控件详情')), el('span', null, target.path.join(' / ')),
-        el('span', null, `runtimeId=${target.runtimeId}${target.prefabId ? ` · prefabId=${target.prefabId}` : ''}`))
+        el('span', null, `runtimeId=${target.runtimeId}${target.prefabId ? `  prefabId=${target.prefabId}` : ''}`))
       if (target.authoringId) info.append(el('span', null, `authoringId=${target.authoringId}`))
       if (target.instantiated) info.append(el('span', 'anno-warn', t('运行期实例：请改模板或 Lua，不要直接 patch 此 Id')))
       card.append(info)
@@ -1507,7 +1522,7 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
           undoButton.disabled = false
           redoButton.disabled = true
         }
-        label.append(checkbox, `${t('提示词中注明参照')} · ${ref.name}`)
+        label.append(checkbox, `${t('提示词中注明参照')}  ${ref.name}`)
         detail.append(label)
       }
       const remove = el('button', 'anno-tool', t('移除箭头'))
@@ -1614,7 +1629,7 @@ export function openPlayAnnotation({ data, tree, scene, state = {}, canvasWidth,
       button.textContent = t('已复制 PNG')
       button.title = ''
     } catch (error) {
-      reportCopyError(button, `${error} · ${withAnnotations ? t('下载批注 PNG') : t('下载原图')}`)
+      reportCopyError(button, `${error}  ${withAnnotations ? t('下载批注 PNG') : t('下载原图')}`)
     }
     setTimeout(() => { button.textContent = withAnnotations ? t('复制批注 PNG') : t('复制原图') }, 1800)
   }

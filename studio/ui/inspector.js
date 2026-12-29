@@ -43,6 +43,7 @@ export function layoutTree(root, canvasId, platform = platformOfPreset(canvasId)
         imageId: node.imageId,
         imageColor: node.imageColor,
         enableMask: node.enableMask === true,
+        hideImage: node.hideImage === true,
         enableSoftEdge: node.enableSoftEdge === true,
         softEdgeMode: node.softEdgeMode,
         softEdgeWidthX: node.softEdgeWidthX,
@@ -197,6 +198,7 @@ export function inspectorDto(node, canvasId, box, guidById) {
       ] }),
       field('imageColor', '填充色', 'color', node.imageColor),
       field('enableMask', '开启遮罩', 'bool', node.enableMask === true),
+      field('hideImage', '隐藏图片', 'bool', node.hideImage === true, { gia: 'W' }),
       field('enableSoftEdge', '边缘羽化', 'bool', node.enableSoftEdge === true, { gia: 'W' }),
       field('softEdgeMode', '羽化模式', 'enum', node.softEdgeMode, { options: [
         { value: 'Percentage', label: '百分比' },

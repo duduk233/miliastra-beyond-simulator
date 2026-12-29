@@ -77,11 +77,18 @@ test('circle sprites share textures and removing one does not invalidate another
 
 test('filled circles and rings stretch across both axes while retaining distinct interiors', t => {
   const { renderer, root, item } = harness(t)
-  for (const primitive of ['circle', 'ring']) {
-    renderer.updateNode(root, { ...item, primitive,
+  for (const [primitive,imageId] of [['circle',100002], ['ring',100006]]) {
+    renderer.updateNode(root, { ...item, primitive, imageId,
       sourceWidth: 340, sourceHeight: 60, fillType: 'Horizontal', fillAmount: 1 })
     const graphic = root.__visual.children.at(-1)
-    for (const [x, y, expected] of [[0, 0, primitive === 'circle'], [168, 0, true], [0, 28, true], [171, 0, false], [0, 31, false], [150, 25, false]]) {
+    // TIDE73 VI: the observed ring spans radii ~.3953 to .4875 of each
+    // dimension, about 134–166 by 24–29 here. Only the disk reaches 168.
+    const disk = primitive === 'circle'
+    for (const [x, y, expected] of [
+      [0, 0, disk], [132, 0, disk], [135, 0, true], [164, 0, true], [168, 0, disk],
+      [0, 22, disk], [0, 25, true], [0, 28, true], [0, 29.7, disk],
+      [171, 0, false], [0, 31, false], [150, 25, false],
+    ]) {
       assert.equal(graphic.containsPoint(new Point(x, y)), expected, `${primitive} at ${x},${y}`)
     }
   }

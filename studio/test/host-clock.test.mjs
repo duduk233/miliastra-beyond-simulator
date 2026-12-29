@@ -3,6 +3,86 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { SimulatorController } from '../host/controller.js'
 
+test('physical primary action and cursor edge share position, clock and history without a prior Move', async t => {
+  const c = new SimulatorController('', { clockMode:'manual' })
+  t.after(() => c.dispose())
+  c.studio.patch({ op:'addScript', path:'primary.lua', controlId:'n1', controlAsset:'server-control-template', source:`
+    local tick=0
+    function OnStart()
+      script.object.showCursor=true
+      script:EnableUpdate(true)
+      local button=script.object:FindChild('预设按钮')
+      for _,side in ipairs({'Down','Up'}) do
+        script.object:AddKeyEventListener(Enum.KeyEventType['KeyboardNormalAttackKey'..side],function()
+          print(tick,'M'..side,game.GetCursorUIPos())
+        end)
+      end
+      for _,kind in ipairs({'Enter','Down','Exit','BeginDrag','Up','Click'}) do
+        button:AddCursorEventListener(Enum.CursorEventType['Cursor'..kind],function(e)
+          local x,y=e:GetUIPos(); local dx,dy=e:GetUIPosDelta()
+          print(tick,kind,x,y,dx,dy)
+        end)
+      end
+    end
+    function OnUpdate() tick=tick+1 end` })
+  await c.play('start',{ recordUpdates:true, canvasId:'pc-16-9' })
+  await c.play('pointer',{ type:'move',x:20,y:20 })
+  await c.play('pointer',{ type:'down', x:800, y:450, primaryAction:true })
+  await c.play('step',{ dt:.021 })
+  // Non-finite browser samples become null in JSON. Do not flip a null Y
+  // into a real top edge, consume the press or record an invalid release.
+  for (const bad of [{x:null},{y:null,origin:'top-left'}]) {
+    await assert.rejects(c.play('pointer',{ type:'up',x:800,y:450,primaryAction:true,...bad }),/pointer\.[xy]/)
+  }
+  await c.play('pointer',{ type:'up', x:1040, y:490, primaryAction:true })
+  const expected = ['0\tMDown\t800\t450','0\tDown\t800\t450\t0\t0','0\tEnter\t800\t450\t0\t0',
+    '1\tMUp\t1040\t490','1\tUp\t1040\t490\t240\t40','1\tExit\t1040\t490\t240\t40']
+  assert.deepEqual((await c.play('get')).logs.map(r=>r.text),expected)
+  const saved=await c.play('saveCase')
+  assert.deepEqual(saved.updateDts,[.021])
+  assert.deepEqual(saved.events.map(r=>[r.update,r.kind,r.payload.primaryAction]),
+    [[0,'pointer',undefined],[0,'pointer',true],[1,'pointer',true]])
+  assert.deepEqual((await c.play('runCase',{case:saved})).snapshot.logs.map(r=>r.text),expected)
+  const plain = {dt:.02, events:[{kind:'pointer',type:'click',x:800,y:450,t:.02}]}
+  const result=await c.play('runCase',{ case:plain,recordUpdates:true })
+  assert.deepEqual(result.snapshot.logs.map(r=>r.text.split('\t')[1]),['Down','Enter','Up','Click'])
+  assert.deepEqual((await c.play('history')).case.updateDts,[.02])
+})
+
+test('recorded cursor centers stay with their player through locked actions and replay', async t => {
+  const c = new SimulatorController('',{ clockMode:'manual' })
+  t.after(() => c.dispose())
+  c.studio.patch({ op:'addScript', path:'warp.lua', controlId:'n1', controlAsset:'server-control-template', source:`
+    function OnStart()
+      local function lock(o)
+        if typeof(o)=='ClientUIContainerControl' then o.showCursor=false end
+        for _,c in ipairs(o:GetChildren()) do lock(c) end
+      end
+      lock(script.object)
+      for _,side in ipairs({'Down','Up'}) do
+        script.object:AddKeyEventListener(Enum.KeyEventType['KeyboardNormalAttackKey'..side],function()
+          local x,y=game.GetCursorUIPos()
+          print(string.format('%s %.3f %.3f',side,x,y))
+        end)
+      end
+    end` })
+  await c.play('start',{ canvasId:'pc-16-9',playerCount:2,recordUpdates:true })
+  await c.play('pointer',{type:'recenter',origin:'top-left',x:800,y:450.625})
+  await c.play('view',{playerIndex:2})
+  const click=()=>c.play('pointer',{type:'click',x:21,y:33,primaryAction:true})
+  await click()
+  assert.deepEqual((await c.play('get')).logs.map(l=>l.text),['Down 800.000 450.000','Up 800.000 450.000'])
+  await c.play('step',{dt:0})
+  await c.play('view',{playerIndex:1})
+  await click()
+  const want=['Down 800.000 449.375','Up 800.000 449.375']
+  assert.deepEqual((await c.play('get')).logs.map(l=>l.text),want)
+  const saved=await c.play('saveCase')
+  assert.deepEqual(saved.updateDts,[0])
+  assert.deepEqual(saved.events[0].payload,{type:'recenter',x:800,y:449.375})
+  assert.deepEqual((await c.play('runCase',{case:saved})).snapshot.logs.map(l=>l.text),want)
+})
+
 test('manual Worker stays on the requested frame during asynchronous screenshot preparation (#5)', { timeout: 10000 }, async t => {
   let release, prepared
   const gate = new Promise(resolve => { release = resolve })

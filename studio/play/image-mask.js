@@ -28,6 +28,11 @@ const nonnegative = value => Number.isFinite(Number(value)) ? Math.max(0, Number
 const maskAxisScale = matrix => ({ x: Math.max(1e-8, Math.hypot(matrix.a, matrix.b)),
   y: Math.max(1e-8, Math.hypot(matrix.c, matrix.d)) })
 
+// MASK73: suppress only the face. Descendants still use the full mask chain.
+export function hidesMaskImage(item) {
+  return item.kind === 'image' && item.enableMask === true && item.hideImage === true
+}
+
 export function imageMaskSpec(item, matrix) {
   if (!item || item.kind !== 'image' || item.enableMask !== true || !matrix) return null
   const width = nonnegative(item.sourceWidth ?? item.width)
@@ -88,7 +93,7 @@ export function groupMaskedPaint(items) {
   const stack = [root]
   let keys = []
   for (const item of items || []) {
-    if (!item || item.id == null) continue
+    if (!item || item.id == null || hidesMaskImage(item)) continue
     const masks = item.masks || []
     const nextKeys = masks.map(mask => JSON.stringify(mask))
     let common = 0

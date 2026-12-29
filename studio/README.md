@@ -10,6 +10,7 @@ Authoring JSON、GIA、四平台布局、试玩编排、日志、回放与断言
   - [控件支持矩阵](docs/control-support.md)：11 类控件、文字、旋转、遮罩、滚动及保真边界。
   - [Lua 图片进度填充](#图片填充渲染边界)：试玩和截图的显示规则。
   - [截图批注](docs/play-annotation.md)：同帧截图、点选/框选/箭头标注与 AI 提示词。
+  - [按更新复演](#按更新复演)与[命中诊断](#命中与捕获诊断)：保存实际回调批次、逐次更新时长，区分命中、光标开关和捕获对象。
   - [试玩视频](docs/play-video.md)：录制游戏画面和声音、按用例导出视频、时间点批注与 AI 回读。
   - [浏览器输入](docs/browser-input.md)：键鼠映射、输入队列与焦点释放。
   - 素材：[图片](docs/image-assets.md) · [音频](docs/audio-assets.md) · [界面／全屏动效](docs/ui-vfx-playback.md)。
@@ -32,6 +33,7 @@ Authoring JSON、GIA、四平台布局、试玩编排、日志、回放与断言
 | `play/session.js`、`play/compile.js` | Authoring → Runtime、输入及运行快照 |
 | `play/pixi-renderer.js`、`play/browser-session.js`、`play/browser-input.js` | Web/DSH 共用增量渲染、浏览器帧循环与输入绑定 |
 | `play/annotation.js` | 截图批注：场景命中、位移反算、提示词生成与批注层 |
+| `play/video-timeline.js`、`play/video-layout.js`、`host/videos.js` | 录制、按采样还原控件与捕获、时间点批注和跨录像对比 |
 | `host-png.js` | 无浏览器的编辑器/试玩 PNG |
 | `log/`、`autotest/` | 日志、录制回放与断言 |
 
@@ -142,19 +144,31 @@ TORDER-01 同日六行原生端回传补充了 Radial180 Top 25%、Radial360 Top
 
 **驱动权**（`host/worker.js` 中的租约）：同一试玩同时只有一个页面驱动。
 - 页面带自己的 `driverId` 调用 `start`、`device` 或 `attach` 即可接管。不带 `driverId` 的工具调用 `start`、`device`、`step` 或 `runCase` 也会接管。
-- 失去驱动权的页面，此后任何请求都只得到 `{ preempted: true }`，既不能推进、输入，也不能停止新所有者的试玩。页面提示「AI或其他进程开启了试玩，本试玩自动退出」，只能通过重新开始再次接管。
+- 失去驱动权的页面，后续发往原 Worker 的输入、帧、观察、回放和停止请求返回 `{ preempted: true }`。页面提示「AI或其他进程开启了试玩，本试玩自动退出」。旧页面断开连接不会把被拒绝的停止请求变成强制退出。
+- 新页面 `attach` 或工具 `step` 接管时，Worker 在原视角释放旧页面未结清的输入，顺序和范围见[浏览器策略](docs/browser-input.md#浏览器策略)。若工具在页面仍有按住的键或指针时换到另一位玩家，先释放旧玩家的输入并撤销页面驱动权，防止迟到的松手影响新玩家。网页自身换人会先排空队列并继续驱动。
 - 工具的观察与输入（`get`、截图、`key`、`pointer`、`click`）不改变驱动权。
 - 嵌入式试玩的父页面停止时也带上 iframe 的 `driverId`。
 
 **后台**：页面隐藏或离开试玩视图时发送 `release`，Lua 改由 Worker 定时器继续推进；页面超过 1 秒没有发帧（崩溃或冻结）时同样交回 Worker。这与 PC 客户端在后台照常运行一致，依据见完整工作区 `knowledge/fact.md` 的 BGTICK 条。隐藏期间页面每分钟发一次 `release` 心跳，避免 Web 编辑器把无请求超过 15 分钟的 Worker 当作闲置清理；心跳同时让被抢占的隐藏页面得知已被接管。页面回到前台后，首帧 dt 为一个目标帧间隔，Worker 已经推进的时间不会重复计入。没有页面驱动时，工具调用 `get` 会先把 Worker 时钟追到当前时间。
 
-**回放边界**：用例保存初始视角 `initialViewPlayerIndex`、人数、画布、按键图标设备、语言、初始玩家存档及供视频导出使用的时长 `duration`。旧用例缺视角时从玩家 1 开始。`runCase` 后继续试玩，历史保留已执行的事件和回放步长，断言中止后的事件不计入。按帧号乘固定 `dt` 重放，避免每帧取整产生累计偏移。页面录制的输入会落到固定步长网格上，重放的 Lua 逐帧状态不保证与录制时一致。
+1 秒从 Worker 发出页面开局、接管、显示帧、切换视角或回放的成功响应后算起。创建控件、执行 Lua、复演和复制场景的耗时不应让正在等待响应的页面提前交出时钟。`get`、截图和历史查询不续期。工具在实时模式下替换一局时，后台计时也从返回的终点重新开始，清掉上一局不足一帧的余量。见[受控时钟测试](test/play-driver.test.mjs)。
+
+**回放上下文**：用例保存初始视角 `initialViewPlayerIndex`、人数、画布、按键图标设备、语言、初始玩家存档及供视频导出使用的时长 `duration`。旧用例缺视角时从玩家 1 开始。时间与回调批次见[按更新复演](#按更新复演)。
 
 `play/session.js` 的 `tree-v1` revision 只随场景实际变化推进；每个查看端传自己的 `sceneRev`，静止场景返回同版本空增量。缓存只存当前节点及有界变更 ID 历史（最多120次变更、累计10,000个ID），跨版本合并为当前 `changed` / `removed`。首次、过旧/未来版本或切换玩家返回完整 `reset`。浏览器同时传 `sceneSessionId`（快照中的 `audio.sessionId` 标识整局试玩），Worker 重建后标识不匹配即重置，避免跨局同号；只传 revision 的调用者须在新局主动读取完整场景。响应与缓存隔离，多个查看端互不消耗增量。
 
-`compact` 默认截取客户端日志、操作历史和服务端信号/日志尾部各 100 条，可用 `logLimit` 单独调整日志返回条数。每个客户端日志、服务端日志、收发信号记录和异步结果各保留最新 1000 条。待投递消息与录制的回放输入独立保存。服务端 `snapshot({ historyLimit })` 默认读取保留的记录，0 返回空历史。
+`compact` 默认截取客户端日志、操作历史和服务端信号/日志尾部各 100 条，可用 `logLimit` 单独调整日志返回条数。`historyCount` 给出从开局到当前的输入事件总数，完整输入由 `history` 或 `saveCase` 读取。每个客户端日志、服务端日志、收发信号记录和异步结果各保留最新 1000 条。待投递消息与录制的回放输入独立保存。服务端 `snapshot({ historyLimit })` 默认读取保留的记录，0 返回空历史。
 
-`playGet({ inspect: true, outlines: true, probe: { x: 800, y: 450 } })` 返回带投影边界的控件树和该位置的输入命中栈。`probe.target` 为首个命中项，`targetName` 和 `targetId` 指向按钮状态图归一化后的输入接收者。`probe.stack` 记录矩形覆盖该点的控件及输入判定原因。遮挡依据输入规则，与像素透明度无关。回放可用 `{"kind":"hit","at":0,"x":800,"y":450,"equals":"预设按钮"}` 检查命中，失败时报告候选顺序。
+`playGet(options)` 和 Worker 的 `get` 支持按需读取：
+
+- `{ logsOnly: true }` 只返回 `running`、`paused`、`frame`、`time`、`mountError`、`logs`、`serverLogs`，支持 `compact: true, logLimit: 20`。不与 `inspect`、`view`、`paint`、`probe` 或控件筛选同时使用。
+- `{ controlIds: [12], controlNames: ['开始'], outlines: true }` 返回扁平 `controls`。两个数组可单独使用。先按树顺序收集全部精确同名控件，再按请求顺序追加运行时数字 ID，去重并跳过未命中项。名称查询遍历当前树；ID 查询直接定位。仅计算匹配控件和祖先的布局，每项 `children: []`，不展开后代。`inspect: true` 会额外返回完整 `tree`。
+- `{ controlNames: ['开始', '返回'], firstPerName: true }` 对每个名称只取树顺序中的首个匹配项，全部找到后停止遍历。显式指定的 ID 仍会返回。回放器按此规则合并同帧的普通控件断言，仅在 Lua 动态查询或比较子树等场景读取整树。
+- `visible` 只看控件自身，`activeInHierarchy` 检查自身与祖先是否都激活，`visibleInHierarchy` 再检查这条路径是否都可见。后者不包含遮挡、裁切、透明度和射线判定。例如隐藏 `PicRef` 后，子项 `Pic` 可以同时为 `visible: true`、`activeInHierarchy: true`、`visibleInHierarchy: false`。扁平 `controls` 和完整 `tree` 使用相同判定。
+- `raycastTarget` 记录控件的射线开关，没有该字段时为 `null`。`acceptsPointer` 只按控件类型和自身开关判断是否接收指针。容器另查 `disableCursorEventPassthrough` 和 `showCursor`。要判断指定位置实际选中了谁、谁仍在按住或拖动，请看下方的 `probe`。
+- JSON 的 `control` 断言和 Lua 断言里的 `query.control('图片')` 都能查询上述状态、`pressed` 和[图片诊断字段](docs/image-assets.md#缺图诊断)。Lua 查询取首个同名项，JSON 的 `null` 对应 Lua `nil`。有多个同名实例时，先查 `controlNames`，再用 `controlIds` 逐个追踪，JSON 断言用 `id` 指定实例。诊断字段仅供模拟器检查，不能直接写进游戏脚本。
+
+`playGet` 还可附 `probe`，详见[命中与捕获诊断](#命中与捕获诊断)。把快照请求附在输入、接管、单步或开局上时，会先校验 `probe` 的两个有限数值、控件筛选和 `logsOnly` 组合。校验失败保留原局、按下状态和历史。仅返回状态的 `light` 路径和 Studio 的 `observe: false` 不读取这些字段。
 
 `play/pixi-renderer.js` 的视窗裁剪按变动节点及其裁剪依赖更新，不逐帧扫描整棵美术树；父尺寸变化、换父、删除、取消裁剪和扁平回退同步维护依赖。Web预览仅在画布尺寸或容器尺寸变化时重新计算CSS视口，避免每帧读取布局。
 
@@ -178,6 +192,82 @@ TORDER-01 同日六行原生端回传补充了 Radial180 Top 25%、Radial360 Top
 无填充圆形使用分辨率分档共享纹理/Sprite；删除实例不销毁共享纹理，Graphics 形状与遮罩释放自有 context。圆形/圆环按控件宽高分别生成椭圆，而非 `min(宽,高)` 正圆；填充圆形及圆环使用 ellipse。这是代理图元策略，不推定官方素材拉伸语义；历史黑三角的底层 GPU 触发条件未唯一定位。
 
 回归：`test/pixi-circle.test.mjs`、`test/pixi-cache.test.mjs`、`test/primitive-stretch.test.mjs`，覆盖资源释放、非正方形双轴尺寸及旋转。浏览器渲染检查为 `observed / simulator / not_required`；更新后须重建实际使用的 Web/DSH 宿主、重启并刷新页面，重开 Lua 游戏不会替换渲染代码。
+
+## 按更新复演
+
+`history.case` 和 `saveCase` 可保存每次更新的 `updateDts` 和每条输入的 `update`。先确认由谁开局：
+
+- **Web 和 DSH 试玩页**通过 `createPlaySession.start()` 或 `device()` 开局时默认记录。切换 FPS 保留已有记录；页面重新连接的 `attach` 沿用原局设置。自定义页面可在开局时传 `recordUpdates:false`。
+- **Studio 或工具**直接启动时默认只记事件时间，复演按固定步长推进。需要逐次记录时给 `playStart` 或工具 `start`、`device` 传 `recordUpdates:true`。切设备会重开一局。工具直接启动的游戏由网页接管后，不能补回开局以来未记录的步长。
+- **开局参数**：共享宿主按即将载入的工程校验 `canvasId`、`playerCount`、`viewPlayerIndex`、`keyHintDevice` 和 `recordUpdates`，并检查时钟和帧率。参数被拒绝时，原玩家进度不提前写盘，原局的拖动、录制和历史保留。`device` 沿用宿主时钟与帧率；要沿用人数等临时设置请重新传入。直接调用 Studio 重开时保留画布、人数覆盖及有效的视角，直至 `playStop()`。
+
+有真机记录时，把脚本实际收到的按放和 `OnUpdate(dt)` 整理成如下 `case`，交给 `runCase` 或[视频导出](docs/play-video.md)。
+
+```json
+{
+  "canvasId": "pc-16-9",
+  "updateDts": [0.016, 0.017, 0, 0.018],
+  "events": [
+    { "kind": "key", "update": 0, "key": "KeyboardJumpKeyDown" },
+    { "kind": "key", "update": 2, "key": "KeyboardJumpKeyUp" },
+    { "kind": "pointer", "update": 3, "type": "click", "x": 800, "y": 450, "primaryAction": true }
+  ],
+  "asserts": [{ "kind": "hit", "update": 4, "x": 800, "y": 450, "equals": "预设按钮", "cursorEnabled": true }]
+}
+```
+
+- `update:N` 表示已经完成 N 次更新，尚未执行第 N+1 次。0 为启动后第一次更新前。相同序号的事件依原顺序执行，随后检查该批断言。例中 `update:2` 和 `3` 同为 0.033 秒，中间仍执行一次 `dt=0` 的更新。
+- `updateDts` 是非负有限秒数数组，给出时完整执行到数组尾部，包含最后一次操作之后的空闲更新。超出采样范围或同时指定的 `t`／`at` 与 `update` 冲突会报错。省略数组则按 `update × dt`，默认 `dt=1/30`。需要序号时请用 `events`、`asserts`，不使用 `queue` 简写。
+- 只给 `t`（事件）或 `at`（断言）时，落在首个达到该时间的更新。旧用例默认保留原时间；`runCase` 传 `recordUpdates:true` 或用例含 `update`、`updateDts` 时，保存实际投递批次与运行时逐次累加的时间。长局重新保存时用同一累加值，避免 `update × dt` 的浮点误差积累。外部用例同时指定时间与序号时容差仍为 `1e-9` 秒。遇首个失败断言中止，继续操作时历史只接续已经执行的部分。
+- `runCase` 的 `snapshot` 返回实际结束时的 `time`、`frame`、`paused`、画布编号和尺寸，以及客户端日志与服务端状态。只读 Web 预览据此更新试玩摘要；读取 `history`、`saveCase` 或 `serverGet` 不会重置摘要。
+- **停在指定更新**：`studio.playRunCase(spec, { stopAtUpdate: 2 })` 或工具 `runCase { case: spec, stopAtUpdate: 2 }`。上例会在抬起跳跃键、尚未执行零时长更新时暂停。可选 0 至 `lastUpdate` 的整数。上限是 `updateDts.length`，没有该数组时取最后一条输入或断言的更新序号，空用例为 0。检查完目标批次才停，若更早出现失败则停在失败处。报告返回 `stoppedAtUpdate` 和 `lastUpdate`；`passed:null` 表示只跑了前段，`false` 表示遇到失败，`true` 表示整段通过。指定停点时自动记录实际更新，暂停不写入输入序列。原用例保持完整；本局历史只有已执行部分。继续或单步会走当前局，要检查原用例的后续动作，请从头回放到下一个停点。
+- 旧式步骤数组与 `{queue:[...]}` 未指定人数时都从单人局开始。多人用例用 `playerCount` 和 `initialViewPlayerIndex` 指定起点；工具调用层可用 `args.viewPlayerIndex` 覆盖初始视角。人数和视角接受整数或对应的数字字符串，范围分别为 1–16 和 1–玩家人数。不能用布尔值或数组代替。
+- `runCase` 在独立的一局中处理事件，拿到报告后切到对应的结束状态，包括 `passed:false` 的首个失败断言。若参数无效或执行抛错，例如单人局中途切到玩家 2，则保留原局、按住的输入和录制。执行期间两局可同时占用内存。Worker 超时或进程终止无法恢复内存状态。
+- [共享宿主](host/controller.js)默认给一次 `runCase` 请求 8 秒墙钟时间，包括完整复演与断言。出现 `play worker timed out` 时，先保存工程和用例，在单独进程中复核。耗时较长的离线复核可在启动宿主前为该进程设置 `QXQY_PLAY_TIMEOUT_MS`，例如 `30000`。这个值也会影响普通试玩请求，截图和存档导出另有限时。
+- 逐次记录随更新次数增长，普通快照不携带整个 `updateDts` 数组。长局建议只填写 `update`，由用例时钟补出 `at`。例如 60 Hz 运行 108,000 次更新，定步用例的时间是 1800 秒，运行时逐次累加得到 1799.9999999986917 秒。在固定步长回放的停点从检查面板向原用例追加断言，使用前者；用 `playSaveCase({asserts:spec.asserts})` 把原断言和本局更新历史一起保存，已复演部分的精确定步时间会转为后者。显式提供 `updateDts` 时始终按所给数组校验。大用例还受宿主请求大小、超时与[视频导出限制](docs/play-video.md#精度和限制)约束。
+- 浏览器的实际输入记录描述到达模拟器的事件。未记录真机回调时，不能用操作系统发送次数反推游戏实收次数。完整工作区 `probes/tide-input-73-20261227/transfer/callbacks.mjs` 给出键鼠探针和游戏复演示例。实现入口为 `autotest/clock.js`、`autotest/runner.js` 与 `index.js`。
+
+### 在试玩页交换回放用例
+
+打开对应工程，进入「试玩 → 日志 → 自动测用例」。Web 和 DSH 使用同一个[用例面板](play/case-controls.js)。
+
+- **录本局**：编辑框留空或填断言 JSON 数组，再点「保存用例」。当前窗口会保留这次保存时的输入和更新。点「下载 JSON」把用例写成 `play.case.json`，关窗前记得下载。文件可能含初始玩家进度，分享前检查 `initialPlayerSaves`。游戏工程另存。
+- **复演文件**：点「导入 JSON」选文件，或把上例这样的对象粘贴进编辑框。导入要求 `events` 数组，可为空；可带 `asserts`、`updateDts` 等字段。若指定格式与版本，应为 `qxqy-autotest` 和 `1`。文件上限 48 MiB，实际请求还受宿主限制。若导入时 JSON、事件或时钟校验失败，保留原用例及本局。项目内的控件、玩家和脚本仍在运行时检验。只运行来源可信的用例，Lua 断言会在回放及视频导出时执行。
+- **修改**：完整对象使用自己的输入，点「加入回放断言」会追加到其 `asserts`，不会改写文件。编辑后重新保存或直接回放；导出视频前请先保存。清空编辑框再点「保存用例」可改用本局历史。旧式 `queue` 和步骤数组可先通过工具复演，再用 `saveCase` 提取事件形式。
+- **定位一次操作**：在「停在更新」填要查看的序号，再点「回放用例」。报告出现后，从日志页直接点底部「检查控件」，可看到当时的指针和捕获对象。也可以[搜索图片并追加字段断言](docs/image-assets.md#试玩时检查换图)。改填另一序号再回放即可对照。清空序号回放整段。下载与导出视频均沿用已选完整用例。
+- **检查失败点**：若断言失败，页面暂停在首次失败的更新，显示期望值和实际值。`hit.cursor` 会定位到首个不符的字段，例如 `hit.cursor.dragging`。`control` 失败时结果附带 `control:{id,name,field}`，控件不存在或字段缺失分别标记 `missing:"control"`、`missing:"field"`，与正常的 `null` 值区分。日志和视频使用同样的定位方式。已保存用例保留完整操作序列；本局历史截至失败点。工具回放未指定停点时沿用工具自己的时钟。
+
+## 命中与捕获诊断
+
+`playGet({ inspect:true, outlines:true, probe:{ x:800, y:450 } })` 返回投影边界和输入命中栈。`probe` 以画布左下角为原点，查询本身不会移动或点击。
+
+- `probe.target` 是该点按布局和射线规则选出的首项，`targetName/targetId` 指向按钮状态图归一化后的接收者。`stack` 给出覆盖该点的控件与原因，遮挡与像素透明度无关。
+- `probe.cursor` 是当前玩家的指针状态。`enabledBy` 给出一个开启常驻光标的激活容器及其父项，`enabled=false` 时为空。`x/y` 为当前光标，`hover` 为悬停对象，`press` 为正在按住的起点，`downId` 是最初目标 ID，`capture` 为现在会接续该次操作的对象，`dragging`、`scroll` 表示拖动状态和滚动视窗。三者 `target`、`hover`、`capture` 可以不同。
+- 开启逐次记录时，`probe.update` 给出检查时已完成的更新次数。`inspect:true` 在 `tree` 同级直接给出 `cursor` 和可用的 `update`，不需要指定探测点。试玩页进入检查模式时先释放本页的输入，再暂停。面板显示常驻光标来源、指针位置和按下点；点「悬停」「捕获」「滚动视窗」可定位相应控件。工具或回放保留的按下仍能检查。查本页刚才的拖动可看[录制帧](docs/play-video.md#帧状态与对比)。
+- 「加入回放断言」默认记录目标名、坐标、时刻、光标开关及可用的更新序号。若检查树中还有同名控件，即使它在别处或已隐藏，标题也会显示接收者编号并把 `targetId` 记入 `hit.id`。实例创建顺序改变时请复核编号；只核对名称可删除 `id`。勾选「同时检查指针状态」会保存该次 `probe.cursor`。断言检查同一更新的全部输入执行后的状态；要单独检查拖出和松手，需在两次操作之间推进一次更新。
+- `hit` 的 `equals` 传目标名或 `null`，可用 `id` 消除重名。只传这些字段时结果保持名称或 `null`。传 `cursorEnabled` 或 `cursor` 时，`actual` / `expected` 返回带 `target` 和所选检查项的对象。光标关闭时仍可查到几何目标；已有捕获仍可能完成松手。见[光标捕获与结算](docs/control-support.md#光标捕获与结算)。
+- `cursor` 可只写关心的字段。`hover`、`capture`、`scroll`、`enabledBy` 可检查 `id`（正整数）、`name`、`activeInHierarchy`，`enabledBy.parent` 也可检查这三项。`press` 可检查 `x/y`。期望没有对象或没有 `downId` 时明确写 `null`。省略的字段不检查，空对象、未知字段、类型不对或 `cursor.enabled` 与 `cursorEnabled` 冲突会报错。跨版本运行时若 ID 可能变化，可只保留名称和操作状态。
+- `pointer` 事件与 `hit` 断言的 `x/y` 需要有限数值，允许画布外的真实位置。`null`、空字符串、布尔值和数组会报错，避免把无效输入解释成原点或顶边的点击。浏览器在[布局切换时](docs/browser-input.md)无法换算抬起点，会用上次有效位置取消操作。
+
+下面的用例在默认 PC 模板上从按钮拖到检测区。第 1 次更新后悬停已换，捕获仍在按钮；第 2 次更新后松手，捕获清空。`dt=0` 让两次检查处在同一时刻的不同更新。
+
+```json
+{
+  "canvasId": "pc-16-9",
+  "updateDts": [0.016, 0],
+  "events": [
+    { "kind": "pointer", "update": 0, "type": "down", "x": 800, "y": 450 },
+    { "kind": "pointer", "update": 1, "type": "move", "x": 500, "y": 590 },
+    { "kind": "pointer", "update": 2, "type": "up", "x": 500, "y": 590 }
+  ],
+  "asserts": [
+    { "kind": "hit", "update": 1, "x": 500, "y": 590, "equals": "光标检测区域",
+      "cursor": { "hover": { "name": "光标检测区域" }, "capture": { "name": "预设按钮" }, "dragging": true, "press": { "x": 800, "y": 450 } } },
+    { "kind": "hit", "update": 2, "x": 500, "y": 590, "equals": "光标检测区域",
+      "cursor": { "capture": null, "dragging": false, "press": null } }
+  ]
+}
+```
 
 <a id="2026-10-11-客户端资产编号修复"></a>
 ## 客户端资产编号

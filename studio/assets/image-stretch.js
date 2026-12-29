@@ -1,34 +1,47 @@
-// Preview policy aligned with Miliastra-image-editor-webui 20659b3:
-// raw m_Border units, independent axis fitting, including zero-span center UVs.
+// TIDE73 V/VI/VIII: three source border texels span two local UI units.
+// Keep the source UVs (including zero-span centers) independent of target fit.
 export function supportsImageStretch(meta) {
   return !!meta?.border && Object.values(meta.border).some(value => Number.isFinite(value) && value > 0)
 }
 
 export function resolveImageType(meta, requested) {
   const name = typeof requested === 'object' ? requested?.Name : requested
-  return supportsImageStretch(meta) && name !== 'Basic' ? 'Stretch' : 'Basic'
+  return name === 'Stretch' && supportsImageStretch(meta) ? 'Stretch' : 'Basic'
+}
+
+// The PNG and border can outlive each other in legacy disk and HTTP caches.
+// restoreSprite rounds the logical canvas to the nearest whole pixel.
+export function matchesSpriteSize(image, meta) {
+  return !meta || (image.width === Math.round(meta.width) && image.height === Math.round(meta.height))
 }
 
 export function normalizeImageMeta(raw) {
   if (!raw) return null
-  const width = Number(raw.m_Rect?.width), height = Number(raw.m_Rect?.height)
+  const width = raw.m_Rect?.width, height = raw.m_Rect?.height
   if (![width, height].every(n => Number.isFinite(n) && n > 0 && n <= 8192) || width * height > 16_777_216) throw new Error('Invalid image metadata dimensions')
+  const { m_Border: edges = {} } = raw
+  if (!edges || typeof edges !== 'object' || Array.isArray(edges)) throw new Error('Invalid image border')
   const border = {}
-  for (const [name, key] of [['left', 'X'], ['bottom', 'Y'], ['right', 'Z'], ['top', 'W']]) {
-    const value = Number(raw.m_Border?.[key] ?? 0)
-    if (!Number.isFinite(value)) throw new Error('Invalid image border')
-    border[name] = Math.max(0, value)
+  for (const [name, key, size] of [['left', 'X', width], ['bottom', 'Y', height], ['right', 'Z', width], ['top', 'W', height]]) {
+    // Each edge must fit the source. Opposing edges may still overlap.
+    const value = edges[key] === undefined ? 0 : edges[key]
+    if (!Number.isFinite(value) || value < 0 || value > size) throw new Error('Invalid image border')
+    border[name] = value
   }
   return { width, height, border }
 }
 
 function axis(size, before, after, target) {
-  before = Number.isFinite(before) ? Math.max(0, before) : 0
-  after = Number.isFinite(after) ? Math.max(0, after) : 0
-  const sourceScale = Math.min(1, size / (before + after || 1))
-  before *= sourceScale; after *= sourceScale
-  const targetScale = Math.min(1, target / (before + after || 1))
-  return { source: [0, before, size - after, size], target: [0, before * targetScale, target - after * targetScale, target] }
+  before = Number.isFinite(before) ? Math.min(size, Math.max(0, before)) : 0
+  after = Number.isFinite(after) ? Math.min(size, Math.max(0, after)) : 0
+  // Some real sprites have overlapping source borders (e.g. 64 + 64 on
+  // 108 texels). The center then runs backwards in UV space. Only shrink
+  // the destination borders, and use one shared seam in a small box.
+  const total = before + after
+  const compressed = total * (2 / 3) >= target
+  const start = compressed ? target * (before / total) : before * (2 / 3)
+  const end = compressed ? start : target - after * (2 / 3)
+  return { source: [0, before, size - after, size], target: [0, start, end, target] }
 }
 
 export function sliceRegions(meta, width, height) {

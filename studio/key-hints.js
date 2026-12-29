@@ -1,4 +1,4 @@
-// Keycap labels use the API snapshot and the PC key-hint probe (control-support.md).
+// Keycap labels use the API snapshot and PC key-hint samples (control-support.md).
 const key = label => ({ type: 'key', label })
 const pad = direction => ({ type: 'dpad', direction })
 const shoulder = label => ({ type: 'shoulder', label })
@@ -22,6 +22,7 @@ for (const [name, label, physical] of [
   ['InteractKey', '拾取/交互', 'F'], ['NormalAttackKey', '普通攻击', '鼠标左键'],
   ['CharacterSkill1Key', '角色技能1', 'E'], ['CharacterSkill2Key', '角色技能2', 'Q'],
   ['CharacterSkill3Key', '角色技能3', 'R'], ['CharacterSkill4Key', '角色技能4', 'Z'],
+  ['InventoryKey', '背包', 'B'], ['EquipmentKey', '装备', 'C'], ['MapKey', '地图', 'M'],
 ]) keyboard.push(row(name, label, [physical.startsWith('鼠标') ? mouse(physical === '鼠标左键' ? 'left' : 'right') : key(physical)], physical))
 const controller = [pad('left'), pad('down'), shoulder('LT'),
   combo(face('Y')), combo(face('X')), combo(face('A')),
@@ -41,6 +42,8 @@ for (const entries of [keyboard, controller]) entries.unshift(row('None', '无',
 export const KEY_HINT_KEYS = { keyboard, controller }
 export const KEY_HINT_DEVICES = ['auto', 'keyboard', 'controller']
 const wireInteger = value => Number.isInteger(value) && value >= -2147483648 && value <= 2147483647
+// Keyboard field 501 from the native 7.3.0 bcm.gia templates.
+const keyboard73 = { InventoryKey: 63, EquipmentKey: 64, MapKey: 65 }
 const wireCodes = {
   keyboard: {
     None: 0,
@@ -60,6 +63,7 @@ const wireCodes = {
     CharacterSkill2Key: 28,
     CharacterSkill3Key: 29,
     CharacterSkill4Key: 30,
+    ...keyboard73,
   },
   controller: {
     SprintKey: 16,
@@ -93,6 +97,10 @@ export function keyHintCode(value, device) {
     if (wireCode === code) return name
   }
   return value?.Name ?? value
+}
+
+export function isKeyboardHint73(value) {
+  return Object.hasOwn(keyboard73, keyHintCode(value, 'keyboard'))
 }
 
 export function normalizeKeyHintCode(value, device, { preserveInvalidKeyHint = false } = {}) {
@@ -133,7 +141,7 @@ export function resolveKeyHint(control, device = 'KeyboardAndMouse', override = 
   // These raw slots had no icon in the PC sweep. Preserve their identity for export.
   const code = Number(name)
   const blank = mode === 'keyboard'
-    ? code === 31 || (code >= 59 && code <= 61) || (code >= 63 && code <= 99)
+    ? code === 31 || (code >= 59 && code <= 61) || (code >= 66 && code <= 99)
     : code === 0 || (code >= 27 && code <= 49)
   if (blank) {
     return { device: mode, name, label: `无图标（${code}）`, tokens: [] }

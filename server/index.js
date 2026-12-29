@@ -181,23 +181,23 @@ export function playerIndexOf(name) {
   return PLAYER_SLOTS.indexOf(name) + 1 || AVATAR_SLOTS.indexOf(name) + 1
 }
 
-export function normalizePlayerCount(raw) {
+function playerNumber(raw, label, limit) {
   if (raw === undefined || raw === null || raw === '') return 1
-  const value = Number(raw)
-  if (!Number.isInteger(value) || value < 1 || value > MAX_PLAYERS) {
-    throw new Error(`playerCount must be an integer 1-${MAX_PLAYERS}`)
+  // Forms send numeric strings. Coercing JSON booleans or arrays can silently
+  // change the active seat and release a different player's input.
+  const value = typeof raw === 'string' ? Number(raw) : raw
+  if (!Number.isInteger(value) || value < 1 || value > limit) {
+    throw new Error(`${label} must be an integer 1-${limit}`)
   }
   return value
 }
 
+export function normalizePlayerCount(raw) {
+  return playerNumber(raw, 'playerCount', MAX_PLAYERS)
+}
+
 export function normalizePlayerIndex(raw, playerCount = MAX_PLAYERS) {
-  const count = normalizePlayerCount(playerCount)
-  if (raw === undefined || raw === null || raw === '') return 1
-  const value = Number(raw)
-  if (!Number.isInteger(value) || value < 1 || value > count) {
-    throw new Error(`playerIndex must be an integer 1-${count}`)
-  }
-  return value
+  return playerNumber(raw, 'playerIndex', normalizePlayerCount(playerCount))
 }
 
 function emptyBags() {
@@ -963,6 +963,8 @@ export function createServer(options = {}) {
   const pendingClient = []
   const pendingLogic = []
   const logs = []
+  const snapshotLogs = (limit = Infinity) => logs.slice(Math.max(0, logs.length - limit))
+    .map(({ level, text, time }) => ({ source: 'server', level, text, time }))
   const runtimes = Array.from({ length: MAX_PLAYERS + 1 }, () => null)
   let seq = 1
   let clock = 0
@@ -1752,6 +1754,7 @@ export function createServer(options = {}) {
       }
     },
 
+    snapshotLogs,
     snapshot({ historyLimit = Infinity, logLimit = historyLimit } = {}) {
       if (historyLimit !== Infinity && (!Number.isSafeInteger(historyLimit) || historyLimit < 0)) throw new Error('historyLimit must be a non-negative integer')
       const recent = rows => historyLimit === Infinity ? rows : rows.slice(Math.max(0, rows.length - historyLimit))
@@ -1810,12 +1813,7 @@ export function createServer(options = {}) {
           deliverAt: row.deliverAt,
           delivered: !!row.delivered,
         })),
-        logs: logs.slice(Math.max(0, logs.length - logLimit)).map((row) => ({
-          source: 'server',
-          level: row.level,
-          text: row.text,
-          time: row.time,
-        })),
+        logs: snapshotLogs(logLimit),
       }
       if (center !== undefined) {
         snapshot.mirrorCenter = structuredClone(center)

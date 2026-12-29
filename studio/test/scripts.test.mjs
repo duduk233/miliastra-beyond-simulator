@@ -219,7 +219,7 @@ end
   assert.match(logs, /drag\ttrue\t10\t10/)
   assert.match(logs, /end\ttrue\t0\t0/)
   assert.match(logs, /exit\tfalse/)
-  assert.doesNotMatch(logs, /click/)
+  assert.match(logs, /click\ttrue\t0\t0\nend\ttrue/)
   studio.playStop()
 })
 

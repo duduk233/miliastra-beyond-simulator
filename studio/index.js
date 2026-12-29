@@ -7,9 +7,11 @@ import { exportServerLogic, logicChoices } from './gia/server-logic.js'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { applyPatch, createProject, snapshotProject } from './ui/project.js'
+import { prepareControlBatch, queryControls } from './ui/control-tools.js'
 import { assertSaveVersion } from './ui/migrate-layout.js'
 import { createDefaultClientTemplateProject, createDefaultProject, createStarterProjects, findNode, sanitizeNode, walk } from './ui/authoring.js'
 import {
+  resolvePlaySettings,
   startPlay,
   stepPlay,
   playSnapshot,
@@ -23,13 +25,14 @@ import {
   setPlayView,
   playAdapter,
 } from './play/session.js'
+import { validatePlayObservation } from './play/observation.js'
 import { caseFromHistory, normalizeCase } from './autotest/format.js'
-import { replayCase } from './autotest/runner.js'
+import { prepareReplay, runPreparedReplay } from './autotest/runner.js'
 import { compileProject } from './play/compile.js'
 import { toJson, assertNoUndefined } from './json.js'
 import { filterLogs } from './log/collect.js'
 import { CANVAS_PRESETS } from './constants.js'
-import { MAX_PLAYERS, PLAYER_SLOTS, normalizePlayerCount, normalizePlayerIndex, normalizeServerLogic } from 'qxqy-server'
+import { MAX_PLAYERS, PLAYER_SLOTS, normalizeServerLogic } from 'qxqy-server'
 import { exportGia, exportCombinedGia, importGia, inspectGia, validateGiaCompatibility, validateServerGiaCompatibility, exportScriptGia, importScriptGia, isScriptGia } from './gia/codec.js'
 import { GUID_MAX, GUID_MIN, collectUsedGuids, isStoredGuid, isValidGuid, nextFreeGuid } from './gia/guid.js'
 import { collectClientNodes } from './gia/client-order.js'
@@ -185,6 +188,16 @@ function defaultProject(assetType) {
 }
 
 const starter = createStarterProjects()
+const starterLogic = {
+  variables: {
+    defs: [
+      { entityType: 'PlayerSelf', name: '玩家昵称', type: 'String', default: '旅行者' },
+      { entityType: 'PlayerSelf', name: '玩家凭证', type: 'PlayerCredential' },
+      { entityType: 'PlayerSelf', name: '玩家序号', type: 'Int', default: -1 },
+      { entityType: 'PlayerSelf', name: '玩家实体', type: 'Entity' },
+    ],
+  },
+}
 const factoryRoots = {
   client: [starter.client.root, createDefaultClientTemplateProject().root].map(sanitizeNode),
   server: [starter.server.root, createDefaultProject().root].map(sanitizeNode),
@@ -314,8 +327,9 @@ export function createStudio(seed, options = {}) {
     return { ...entry, guid, id: String(guid) }
   }
   absorbScripts(seedScriptList(seed))
+  const initialLogic = seed == null ? starterLogic : seed.serverLogic
   let serverLogic = projectLogic(isSave && seed.version < 4
-    ? migrateLegacySignalRules(seed.serverLogic, migrationWarnings) : seed?.serverLogic)
+    ? migrateLegacySignalRules(initialLogic, migrationWarnings) : initialLogic)
   let play = null
   const localSaves = new Map()
   // 试玩侧设备画布：显式指定后粘性生效（隐式重启沿用），playStop 后回到跟随编辑器画布。
@@ -323,15 +337,6 @@ export function createStudio(seed, options = {}) {
   // 试玩人数同理：试玩页临时改人数或回放显式指定后粘性生效，否则跟随工程设定。
   let playPlayerCount = null
   let playViewPlayerIndex = 1
-
-  function normalizePlayCanvasId(raw) {
-    const key = String(raw || '').trim()
-    if (!key) return ''
-    if (!CANVAS_PRESETS[key]) {
-      throw new Error(`unknown canvas preset: ${key} (available: ${Object.keys(CANVAS_PRESETS).join(', ')})`)
-    }
-    return key
-  }
 
   const currentProject = () => projects[assetKey(activeAssetType)]
 
@@ -386,15 +391,16 @@ export function createStudio(seed, options = {}) {
   }
   reconcileScriptMounts()
 
-  function describeScripts() {
-    return scripts.map((script) => {
+  function describeScripts(includeSource, scriptIds) {
+    const rows = scriptIds ? scripts.filter(script => scriptIds.has(script.id)) : scripts
+    return rows.map((script) => {
       const target = resolveScriptTarget(script)
       const assetType = target ? (target.key === 'client' ? CLIENT_ASSET : SERVER_ASSET) : ''
       return toJson({
         id: script.id,
         guid: script.guid || 0,
         path: script.path || '',
-        source: script.source || '',
+        ...(includeSource ? { source: script.source || '' } : { sourceLength: script.source?.length || 0 }),
         controlId: script.controlId || '',
         controlAsset: script.controlAsset || assetType,
         controlName: target?.node.name || '',
@@ -439,7 +445,7 @@ export function createStudio(seed, options = {}) {
     })
   }
 
-  function saveDescriptor() {
+  function saveDescriptor(scriptRows) {
     const describe = (project) => ({
       type: project.meta.assetType,
       name: project.meta.name,
@@ -452,7 +458,7 @@ export function createStudio(seed, options = {}) {
       assets: {
         server: describe(projects.server),
         client: describe(projects.client),
-        scripts: describeScripts(),
+        scripts: scriptRows,
       },
     }
   }
@@ -505,26 +511,42 @@ export function createStudio(seed, options = {}) {
   function checkpoint() {
     return structuredClone({ projects, scripts, serverLogic, activeAssetType, explicitSaveName, scriptSync, controlGuidChanges })
   }
-  function get() {
+  function recordEdit(before, hash) {
+    if (hash === contentHash()) return false
+    undo.push(before)
+    if (undo.length > 50) undo.shift()
+    redo.length = 0
+    return true
+  }
+  function info() {
+    return { version: currentProject().version, name: currentSaveName(), activeAssetType, workspace: describeWorkspace(workspacePath) }
+  }
+
+  function get({ fields, includeScriptSource = true, scriptIds, controlIds } = {}) {
+    const wants = key => !fields || fields.has(key)
     const project = currentProject()
-    const snap = snapshotProject(project)
-    snap.editHistory = historyStatus()
-    snap.workspace = describeWorkspace(workspacePath)
-    snap.save = saveDescriptor()
-    snap.scripts = describeScripts()
-    snap.mountTargets = mountTargetRows()
-    snap.serverLogic = toJson(serverLogic)
-    snap.migrationWarnings = [...migrationWarnings]
-    snap.controlGuidChanges = toJson(controlGuidChanges)
-    if (activeAssetType === CLIENT_ASSET) {
+    const snap = snapshotProject(project, fields, controlIds)
+    if (fields?.has('name')) snap.name = currentSaveName()
+    if (wants('editHistory')) snap.editHistory = historyStatus()
+    if (wants('workspace')) snap.workspace = describeWorkspace(workspacePath)
+    if (wants('save') || wants('scripts')) {
+      const rows = describeScripts(includeScriptSource, scriptIds)
+      if (wants('save')) snap.save = saveDescriptor(rows)
+      if (wants('scripts')) snap.scripts = snap.save ? rows.map(row => ({ ...row })) : rows
+    }
+    if (wants('mountTargets')) snap.mountTargets = mountTargetRows()
+    if (wants('serverLogic')) snap.serverLogic = toJson(serverLogic)
+    if (wants('migrationWarnings')) snap.migrationWarnings = [...migrationWarnings]
+    if (wants('controlGuidChanges')) snap.controlGuidChanges = toJson(controlGuidChanges)
+    if (wants('clientGuidAutofill') && activeAssetType === CLIENT_ASSET) {
       const ordered = collectClientNodes(project, true)
       snap.clientGuidAutofill = {
         count: ordered.length,
         templateCount: ordered.filter(({ parent }) => parent?.kind === 'server-container').length,
-        selectedOffset: ordered.findIndex(({ node }) => node.id === snap.selectedId),
+        selectedOffset: ordered.findIndex(({ node }) => node.id === project.selectedId),
       }
     }
-    snap.scriptSync = toJson(scriptSync)
+    if (wants('scriptSync')) snap.scriptSync = toJson(scriptSync)
     assertNoUndefined(snap)
     return snap
   }
@@ -568,7 +590,6 @@ export function createStudio(seed, options = {}) {
       if (scripts.length === before) throw new Error(`脚本不存在: ${op.id}`)
     }
     project.version += 1
-    return get()
   }
 
   function setControlGuid(op) {
@@ -595,7 +616,7 @@ export function createStudio(seed, options = {}) {
       node: target, oldGuid: legacyControlGuid(target.guid), newGuid: controlGuid(base + offset),
     }))
     const changes = mappings.filter(({ oldGuid, newGuid }) => oldGuid !== newGuid)
-    if (!changes.length) return get()
+    if (!changes.length) return
     const remap = new Map(mappings.map(({ oldGuid, newGuid }) => [oldGuid, newGuid]))
     if (remap.size !== mappings.length) throw new Error('客户端模板存在重复旧索引，无法自动填充；请先消除歧义')
     const targetSet = new Set(targets)
@@ -650,7 +671,6 @@ export function createStudio(seed, options = {}) {
       changedProjects.add(referencedProject)
     }
     for (const changed of changedProjects) changed.version += 1
-    return get()
   }
 
   function acknowledgeControlGuidChanges(op) {
@@ -662,16 +682,56 @@ export function createStudio(seed, options = {}) {
     const acknowledged = new Set(op.changeIds)
     controlGuidChanges = controlGuidChanges.filter((change) => !acknowledged.has(change.id))
     project.version += 1
-    return get()
   }
 
-  function patch(op) {
+  function query(input = {}) {
+    const { assetType = activeAssetType } = input
+    if (![SERVER_ASSET, CLIENT_ASSET].includes(assetType)) throw new Error(`unknown asset type: ${assetType}`)
+    return { activeAssetType, activeVersion: currentProject().version, ...queryControls(projects[assetKey(assetType)], input) }
+  }
+
+  function batch({ assetType, expectedRevision, ops, dryRun = false, query }) {
+    if (assetType !== activeAssetType) throw new Error(`asset conflict: active asset is ${activeAssetType}; select the target asset first`)
+    if (!Number.isSafeInteger(expectedRevision)) throw new Error('expectedRevision is required')
+    if (typeof dryRun !== 'boolean') throw new Error('dryRun must be a boolean')
+    const project = checkRevision({ expectedRevision })
+    refreshUsedGuids()
+    // A legacy mount with no asset qualifier resolves by control ID alone.
+    // New controls must not steal it from the other tree or reuse a pending ID.
+    const reserved = new Set(controlGuidChanges.map(change => change.controlId))
+    for (const asset of Object.values(projects)) walk(asset.root, node => reserved.add(node.id))
+    const { draft, created, removed, view } = prepareControlBatch(project, {
+      ops, usedGuids: new Set(usedScriptGuids), reserved, query, dryRun,
+    })
+    assertNoUndefined(draft)
+    const key = assetKey(assetType)
+    const detached = scripts.filter(script => removed.has(script.controlId) && resolveScriptTarget(script)?.key === key)
+    const result = { dryRun, assetType, version: draft.version,
+      selectedId: dryRun ? project.selectedId : draft.selectedId, operations: ops.length,
+      created, removedCount: removed.size, detachedScriptIds: detached.map(script => script.id), ...(view && { query: view }) }
+    if (dryRun) return result
+
+    const before = checkpoint(), hash = contentHash()
+    projects[key] = draft
+    for (const script of detached) {
+      script.controlId = ''
+      script.controlAsset = ''
+    }
+    authoringHash = undefined
+    result.changed = recordEdit(before, hash)
+    return result
+  }
+
+  function patch(op, options) {
     if (!op || typeof op !== 'object') throw new Error('patch requires op')
-    if (['select', 'pick', 'selectAsset', 'setCanvas', 'setKeyHintDevice'].includes(op.op)) return applyEdit(op)
+    if (['select', 'pick', 'selectAsset', 'setCanvas', 'setKeyHintDevice'].includes(op.op)) {
+      applyEdit(op)
+      return get(options)
+    }
     checkRevision(op)
     if (op.op === 'undo' || op.op === 'redo') {
       const [from, to] = op.op === 'undo' ? [undo, redo] : [redo, undo]
-      if (!from.length) return get()
+      if (!from.length) return get(options)
       to.push(checkpoint())
       const saved = from.pop()
       for (const key of ['server', 'client']) {
@@ -680,18 +740,15 @@ export function createStudio(seed, options = {}) {
       }
       ;({ scripts, serverLogic, activeAssetType, explicitSaveName, scriptSync, controlGuidChanges } = saved)
       authoringHash = undefined
-      return get()
+      return get(options)
     }
     const before = checkpoint()
     const hash = contentHash()
     authoringHash = undefined
-    const next = applyEdit(op)
-    if (hash !== contentHash()) {
-      undo.push(before)
-      if (undo.length > 50) undo.shift()
-      redo.length = 0
-    }
-    next.editHistory = historyStatus()
+    applyEdit(op)
+    recordEdit(before, hash)
+    const next = get(options)
+    if (op.op === 'addScript' && options?.fields?.has('scriptId')) next.scriptId = scripts.at(-1).id
     return next
   }
 
@@ -700,7 +757,7 @@ export function createStudio(seed, options = {}) {
       const project = checkRevision(op)
       scriptSync = normalizeScriptSync(op.config)
       project.version += 1
-      return get()
+      return
     }
     if (op.op === 'setControlGuid') return setControlGuid(op)
     if (op.op === 'acknowledgeControlGuidChanges') return acknowledgeControlGuidChanges(op)
@@ -710,20 +767,20 @@ export function createStudio(seed, options = {}) {
       const project = checkRevision(op)
       serverLogic = projectLogic(partial ? mergeLogicChanges(serverLogic, op.changes) : op.logic, serverLogic)
       project.version += 1
-      return get()
+      return
     }
     if (op.op === 'addScript' || op.op === 'updateScript' || op.op === 'removeScript') {
       return applyScriptOp(op)
     }
     if (op.op === 'selectAsset') {
       activeAssetType = op.assetType === CLIENT_ASSET ? CLIENT_ASSET : SERVER_ASSET
-      return get()
+      return
     }
     if (op.op === 'renameSave') {
       const name = String(op.name || '').trim()
       if (!name) throw new Error('存档名称不能为空')
       explicitSaveName = name
-      return get()
+      return
     }
     if (op.op === 'newAsset') {
       const project = checkRevision(op)
@@ -733,11 +790,10 @@ export function createStudio(seed, options = {}) {
       projects[assetKey(activeAssetType)] = next
       controlGuidChanges = controlGuidChanges.filter((change) => change.controlAsset !== activeAssetType)
       reconcileScriptMounts()
-      return get()
+      return
     }
     applyPatch(currentProject(), op)
     reconcileScriptMounts()
-    return get()
   }
 
   function scriptsInProject(assetType) {
@@ -968,9 +1024,10 @@ export function createStudio(seed, options = {}) {
 
   function importData(format, base64, filename = '') {
     const result = loadImport(format, base64, filename)
+    const snapshot = get()
     undo.length = redo.length = 0
-    result.snapshot.editHistory = historyStatus()
-    return result
+    snapshot.editHistory = historyStatus()
+    return { snapshot, ...result }
   }
 
   function loadImport(format, base64, filename) {
@@ -994,7 +1051,7 @@ export function createStudio(seed, options = {}) {
         // Prepare the complete archive (including scripts and the GUID-change
         // ledger) before committing; no validation failure may partially import.
         const preparedStudio = createStudio(next)
-        warnings.push(...preparedStudio.get().migrationWarnings)
+        warnings.push(...preparedStudio.get({ fields: new Set(['migrationWarnings']) }).migrationWarnings)
         const prepared = preparedStudio.archiveData()
         projects.server = prepared.assets.server
         projects.client = prepared.assets.client
@@ -1006,7 +1063,7 @@ export function createStudio(seed, options = {}) {
         controlGuidChanges = prepared.controlGuidChanges
         scriptSync = prepared.scriptSync
         usedScriptGuids.clear()
-        return toJson({ snapshot: get(), warnings, metadata: { format: SAVE_FORMAT } })
+        return toJson({ warnings, metadata: { format: SAVE_FORMAT } })
       }
       // Only a complete save may become the destination for later workspace writes.
       if (normalized === 'archive') throw new Error('请选择完整的模拟器存档 JSON。单项资产请用顶栏「导入」。')
@@ -1016,12 +1073,12 @@ export function createStudio(seed, options = {}) {
         source: bytes.toString('utf8'),
         controlId: '',
       }))
-      return toJson({ snapshot: get(), warnings, metadata: { assetType: 'lua-script' } })
+      return toJson({ warnings, metadata: { assetType: 'lua-script' } })
     } else if (normalized === 'gia') {
       if (isScriptGia(bytes)) {
         const imported = importScriptGia(bytes)
         absorbScripts(imported.scripts)
-        return toJson({ snapshot: get(), warnings: imported.warnings, metadata: imported.metadata })
+        return toJson({ warnings: imported.warnings, metadata: imported.metadata })
       }
       const imported = importGia(bytes)
       next = imported.project
@@ -1083,7 +1140,7 @@ export function createStudio(seed, options = {}) {
     if (next?.script && (next.script.path || next.script.source)) {
       absorbScripts([next.script])
     }
-    return toJson({ snapshot: get(), warnings, metadata })
+    return toJson({ warnings, metadata })
   }
 
   function pick(x, y) {
@@ -1122,19 +1179,14 @@ export function createStudio(seed, options = {}) {
     play = null
   }
 
-  function playStart(options = {}) {
-    const requested = normalizePlayCanvasId(options.canvasId)
-    if (requested) playCanvasId = requested
-    if (options.playerCount !== undefined && options.playerCount !== null && options.playerCount !== '') {
-      playPlayerCount = normalizePlayerCount(options.playerCount)
-    }
-    // 无显式人数（试玩页临时改人数/回放）时用工程设定；未配置仍按 1 人兼容。
-    const playerCount = playPlayerCount ?? normalizePlayerCount(serverLogic.playerCount)
-    if (playViewPlayerIndex > playerCount) playViewPlayerIndex = 1
-    if (options.viewPlayerIndex !== undefined && options.viewPlayerIndex !== null && options.viewPlayerIndex !== '') {
-      playViewPlayerIndex = normalizePlayerIndex(options.viewPlayerIndex, playerCount)
-    }
-    finishPlay()
+  function playSettings(options) {
+    return resolvePlaySettings(options, {
+      canvasId: playCanvasId, override: playPlayerCount, viewPlayerIndex: playViewPlayerIndex,
+      playerCount: serverLogic.playerCount, keyHintDevice: projects.server.keyHintDevice,
+    })
+  }
+
+  function buildPlay(options, { canvasId, playerCount, viewPlayerIndex, keyHintDevice }) {
     const vars = serverLogic.variables
     const saveKey = !options.replay && vars?.activeTemplateIndex ? `${vars.projectId}:${vars.saveSlot}` : ''
     const playerSaves = options.playerSaves ?? localSaves.get(saveKey)
@@ -1157,33 +1209,51 @@ export function createStudio(seed, options = {}) {
       const target = script.controlId ? resolveScriptTarget(probe) : null
       return Boolean(target && target.key === assetKey)
     })
-    play = startPlay(projects.server, {
+    const session = startPlay(projects.server, {
       templatesProject: projects.client,
       scripts: resolvedScripts,
       sceneScripts: byAsset('server'),
       templateScripts: byAsset('client'),
       serverConfig: { logic: serverLogic, playerSaves },
-      canvasId: playCanvasId,
+      canvasId,
       playerCount,
-      viewPlayerIndex: playViewPlayerIndex,
+      viewPlayerIndex,
       language: options.language || '',
-      keyHintDevice: options.keyHintDevice ?? projects.server.keyHintDevice ?? 'auto',
+      keyHintDevice,
     })
-    play.saveKey = saveKey
+    session.saveKey = saveKey
+    if (options.recordUpdates === true) session.history.updateDts = []
+    return session
+  }
+
+  function adoptPlay(session, settings) {
+    play = session
+    playCanvasId = settings.canvasId
+    playPlayerCount = settings.override
+    playViewPlayerIndex = settings.viewPlayerIndex
+  }
+
+  function playStart(options = {}) {
+    validatePlayObservation(options)
+    const settings = playSettings(options)
+    // A normal restart first collects the outgoing player's local saves.
+    finishPlay()
+    adoptPlay(buildPlay(options, settings), settings)
     return playGet(options)
   }
 
   // 多设备试玩：切换设备 = 以该设备画布重建运行时（新生命周期，与真机换设备一致）。
   function playSetCanvas(rawCanvasId, options = {}) {
-    const canvasId = normalizePlayCanvasId(rawCanvasId)
-    if (!canvasId) throw new Error('playSetCanvas requires canvasId')
-    return playStart({ ...options, canvasId })
+    if (typeof rawCanvasId !== 'string' || !rawCanvasId.trim()) throw new Error('playSetCanvas requires canvasId')
+    return playStart({ ...options, canvasId: rawCanvasId })
   }
 
   function playGet(options = {}) {
-    if (!play) return toJson({ running: false, tree: [], logs: [], serverLogs: [], serverVars: [] })
+    if (!play) return toJson({ running: false, tree: [], logs: [], serverLogs: [], serverVars: [],
+      ...(options.controlIds !== undefined || options.controlNames !== undefined ? { controls: [] } : {}) })
     const snap = playSnapshot(play, options)
     snap.running = true
+    if (options.logsOnly) return snap
     snap.logs = filterLogs(snap.logs)
     snap.serverLogs = filterLogs(snap.server?.logs || [])
     snap.serverVars = listServerVars(snap.server, snap.playerCount || 1)
@@ -1197,6 +1267,7 @@ export function createStudio(seed, options = {}) {
   }
 
   function playStep(dt, options = {}) {
+    if (options.observe !== false) validatePlayObservation(options)
     if (!play) playStart()
     stepPlay(play, dt)
     if (options.observe === false) {
@@ -1228,40 +1299,36 @@ export function createStudio(seed, options = {}) {
     return toJson({ running: false, tree: [], logs: [], serverLogs: [], serverVars: [] })
   }
 
-  function playSetView(playerIndex, options = {}) {
-    const session = requirePlay()
-    playViewPlayerIndex = setPlayView(session, playerIndex)
+  function playAction(options, apply) {
+    if (options.observe !== false) validatePlayObservation(options)
+    apply(requirePlay())
     return options.observe === false ? null : playGet(options)
+  }
+
+  function playSetView(playerIndex, options = {}) {
+    return playAction(options, session => { playViewPlayerIndex = setPlayView(session, playerIndex) })
   }
 
   function playKey(typeName, options = {}) {
-    if (!play) throw new Error('play session has not started')
-    injectPlayKey(play, typeName)
-    return options.observe === false ? null : playGet(options)
+    return playAction(options, session => injectPlayKey(session, typeName))
   }
 
   function playClick(name, options = {}) {
-    if (!play) throw new Error('play session has not started')
-    injectPlayClick(play, name)
-    return options.observe === false ? null : playGet(options)
+    return playAction(options, session => injectPlayClick(session, name))
   }
 
   function playPointer(type, x, y, options = {}) {
-    if (!play) throw new Error('play session has not started')
-    injectPlayPointer(play, type, x, y, options)
-    return options.observe === false ? null : playGet(options)
+    return playAction(options, session => injectPlayPointer(session, type, x, y, options))
   }
 
   function playPause(options = {}) {
     if (!play) return options.observe === false ? null : playGet(options)
-    playAdapter(play).pause()
-    return options.observe === false ? null : playGet(options)
+    return playAction(options, session => playAdapter(session).pause())
   }
 
   function playResume(options = {}) {
     if (!play) return options.observe === false ? null : playGet(options)
-    playAdapter(play).resume()
-    return options.observe === false ? null : playGet(options)
+    return playAction(options, session => playAdapter(session).resume())
   }
 
   function requirePlay() {
@@ -1294,11 +1361,31 @@ export function createStudio(seed, options = {}) {
     return playGet()
   }
 
-  function playHistory(defaultDt) {
-    const snap = playGet()
+  function playHistory(defaultDt, through) {
+    const snap = playGet({ compact:true })
+    let { events = [], updateDts } = play?.history ?? {}
+    let duration = snap.time
+    if (through) {
+      // Offline recording may stop long after the last segment was paused.
+      // Bound the copy here, before normalizing and sending it out of the Worker.
+      const { sessionId, frame, historyCount, time } = through
+      if (!play || sessionId !== snap.audio.sessionId || !Number.isSafeInteger(frame) || frame < 0 || frame > snap.frame ||
+          !Number.isSafeInteger(historyCount) || historyCount < 0 || historyCount > events.length ||
+          !Number.isFinite(time) || time < 0 || time > snap.time) throw new Error('Invalid playback history endpoint')
+      duration = time
+      // The last step can cross the recording limit. Do not shorten its dt
+      // or include later inputs/zero-dt updates at the same timestamp.
+      if (updateDts) {
+        let n = 0, elapsed = 0
+        while (n < frame && elapsed + updateDts[n] <= time + 1e-9) elapsed += updateDts[n++]
+        updateDts = updateDts.slice(0,n)
+      }
+      events = events.slice(0,historyCount).filter(row => row.t <= time + 1e-9)
+    }
     return toJson({
-      events: snap.history || [],
-      case: caseFromHistory(snap.history || [], { dt: play?.replayDt ?? defaultDt, duration: snap.time, keyHintDevice: snap.keyHintDevice,
+      events,
+      case: caseFromHistory(events, { dt: play?.replayDt ?? defaultDt, duration, keyHintDevice: snap.keyHintDevice,
+        updateDts,
         playerCount: snap.playerCount || 1, initialPlayerSaves: play?.initialPlayerSaves,
         initialViewPlayerIndex: play?.initialViewPlayerIndex, canvasId: snap.canvasId, language: play?.runtime.language }),
     })
@@ -1306,28 +1393,46 @@ export function createStudio(seed, options = {}) {
 
   function playSaveCase(raw = {}, defaultDt) {
     const snap = playGet()
+    let asserts = raw.asserts || []
+    // When saving live history, a fixed-step case may supply its original
+    // normalized checks. Move only exact nominal timestamps in the replayed
+    // prefix onto the accumulated clock. Explicit traces validate as supplied.
+    if (play?.fixedReplayEnd && !raw.events && raw.updateDts === undefined &&
+        (raw.dt == null || Number(raw.dt) === play.replayDt)) {
+      asserts = asserts.map(row => Number.isSafeInteger(row?.update) && row.update <= play.fixedReplayEnd &&
+        row.at === row.update * play.replayDt ? { ...row, at: undefined } : row)
+    }
     const spec = normalizeCase({
       name: raw.name || '',
-      canvasId: raw.canvasId || snap.canvasId,
+      canvasId: raw.canvasId ?? snap.canvasId,
       dt: raw.dt ?? play?.replayDt ?? defaultDt,
-      duration: raw.duration ?? snap.time,
+      updateDts: raw.updateDts !== undefined ? raw.updateDts : raw.events ? undefined : play?.history.updateDts,
+      duration: raw.duration ?? (raw.updateDts !== undefined ? undefined : snap.time),
       keyHintDevice: raw.keyHintDevice ?? snap.keyHintDevice,
-      playerCount: raw.playerCount || snap.playerCount || 1,
+      playerCount: raw.playerCount == null || raw.playerCount === '' ? snap.playerCount ?? 1 : raw.playerCount,
       initialViewPlayerIndex: raw.initialViewPlayerIndex ?? play?.initialViewPlayerIndex,
       language: raw.language || play?.runtime.language,
       initialPlayerSaves: raw.initialPlayerSaves ?? play?.initialPlayerSaves,
       events: raw.events || snap.history || [],
-      asserts: raw.asserts || [],
+      asserts,
     })
     return toJson(spec)
   }
 
   function playRunCase(rawCase, options = {}) {
-    const spec = normalizeCase(rawCase)
-    playStart({ ...options, canvasId: options.canvasId || spec.canvasId, playerCount: options.playerCount || spec.playerCount || 1,
+    const plan = prepareReplay(rawCase, options.stopAtUpdate)
+    const { spec } = plan
+    const config = { ...options, canvasId: options.canvasId == null || options.canvasId === '' ? spec.canvasId : options.canvasId,
+      playerCount: options.playerCount == null || options.playerCount === '' ? spec.playerCount : options.playerCount,
       viewPlayerIndex: options.viewPlayerIndex ?? spec.initialViewPlayerIndex ?? 1, language: options.language || spec.language,
-      keyHintDevice: options.keyHintDevice ?? spec.keyHintDevice, replay: true, playerSaves: spec.initialPlayerSaves })
-    const session = requirePlay()
+      keyHintDevice: options.keyHintDevice ?? spec.keyHintDevice, replay: true, playerSaves: spec.initialPlayerSaves }
+    // An event can throw after earlier inputs have already been applied. Run
+    // against a separate session until we have a report, including a legitimate
+    // failed assertion. A thrown request leaves the live capture and clock alone.
+    const settings = playSettings(config)
+    config.recordUpdates = options.recordUpdates === true || plan.stopAtUpdate !== undefined || spec.updateDts !== undefined ||
+      spec.events.some(e => e.update !== undefined) || spec.asserts.some(a => a.update !== undefined)
+    const session = buildPlay(config, settings)
     // Retain only events actually applied before an assertion stopped replay.
     // Keep them out of intermediate assertion snapshots to avoid copying the
     // growing history on every tick; subsequent live input appends to it.
@@ -1335,10 +1440,28 @@ export function createStudio(seed, options = {}) {
     session.replayDt = spec.dt
     session.recording = false
     try {
-      return replayCase(playAdapter(session), rawCase, event => applied.push(event))
-    } finally {
+      playSnapshot(session) // Same initial grid and scroll preparation as playStart.
+      const report = runPreparedReplay(playAdapter(session), plan, (event, update) => {
+        // Record the actual delivery batch and the same running sum as the
+        // stored deltas. For a long fixed-step replay, update * dt drifts from
+        // that sum even when the input already specified an exact ordinal.
+        applied.push(session.history.updateDts ? { ...event, update, t:session.runtime.clock.time } : event)
+      })
+      // Stop before the page's next display request can advance beyond the
+      // selected update or failed assertion. Never record a synthetic pause.
+      if (plan.stopAtUpdate !== undefined || (report.passed === false && options.pauseOnFailure === true)) {
+        session.debugPaused = true
+        report.snapshot.paused = true
+      }
       session.history.events = applied
+      if (!spec.updateDts) session.fixedReplayEnd = session.history.updateDts?.length
       session.recording = true
+      finishPlay()
+      adoptPlay(session, settings)
+      return report
+    } catch (error) {
+      stopPlay(session)
+      throw error
     }
   }
 
@@ -1358,7 +1481,10 @@ export function createStudio(seed, options = {}) {
   }
 
   const api = {
+    info,
     get,
+    query,
+    batch,
     patch,
     setWorkspace,
     exportData,

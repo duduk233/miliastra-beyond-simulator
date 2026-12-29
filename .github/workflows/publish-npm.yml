@@ -44,7 +44,7 @@ jobs:
         run: pnpm pack:release
       - name: Verify release tarballs
         run: pnpm test:packages
-      - name: Verify Harness 0.3 host integration
+      - name: Verify Harness 0.4 host integration
         run: pnpm test:harness
       - name: Publish changed versions
         if: github.event_name == 'push'

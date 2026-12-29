@@ -47,6 +47,8 @@ test('only a visible unknown asset requests its catalog, and the first PNG and w
   assert.deepEqual(catalogNeeds({ boxes: [
     { kind: 'image', imageId: 106097, visibleInHierarchy: false }, { kind: 'image', imageId: 106097, imageSource: 'Item' },
     { kind: 'image', imageId: -4 }, { kind: 'animation', animationId: 10002001 }, { kind: 'image', imageId: 100001 },
+    { kind: 'image', imageId: 20003723 }, { kind: 'image', imageId: 20001075, imageSource: 'Prefab' },
+    { kind: 'image', imageId: 106030, imageSource: 'Prefab' },
   ] }), {})
   controller.patch({ op: 'set', id: 'n9', key: 'imageId', value: 106097 })
   const before = controller.get().version
@@ -66,6 +68,25 @@ test('only a visible unknown asset requests its catalog, and the first PNG and w
   assert.deepEqual(extraRequests, [])
 })
 
+test('a newly catalogued static ID can cache a missing optional border without changing built-in rules', async t => {
+  const id = 113103
+  const { catalogs, imageAssets, requests } = await setup(t, path => {
+    if (path === '/images/data.json') return Response.json(images(id))
+    if (path.endsWith('.json')) return new Response('missing', {status:404})
+    return new Response(createCanvas(5,3).toBuffer('image/png'))
+  })
+  await catalogs.resolve({ needs:{images:[id]} })
+  assert.equal(imageTypeAccess(id, 'StaticReference'), null)
+  const reading = await imageAssets.prepare([{kind:'image', imageId:id}])
+  assert.deepEqual(reading.warnings,[])
+  assert.equal(reading.images.get('StaticReference:113103').width,5)
+  assert.equal(reading.imageMetadata.get('StaticReference:113103'),null)
+  assert.equal((await imageAssets.metadata(id)).meta,null)
+  assert.equal(requests.length,3)
+  await assert.rejects(imageAssets.metadata(101001),/404/)
+  assert.equal(requests.length,4)
+})
+
 test('a Lua-only Prefab and audio resolve without rerunning OnStart or reviving stopped sounds', async t => {
   const { controller, imageAssets, requests } = await setup(t, path => {
     if (path === '/prefabs/data.json') return Response.json({ schemaVersion: 2, rendering: { imageSource: 'Prefab' }, imageData: {
@@ -82,15 +103,65 @@ function OnStart()
   game.PlayAudio2D(59999)
   game.StopAudio(game.PlayAudio2D(59999))
 end` })
-  const start = await controller.play('start', { view: true })
+  const start = await controller.play('start', { view: true, controlNames: ['图片'], outlines: true })
   assert.equal(start.frame, 0)
   assert.equal(start.scene.nodes.find(n => n.imageId === 20004001).primitive, 'sprite')
+  assert.deepEqual(start.controls?.map(row => [row.imageId, row.primitive, row.outline.length]), [[20004001, 'sprite', 4]])
+  assert.equal(imageTypeAccess(20004001, 'Prefab'), null, 'a new icon does not expand the tested Lua permissions')
   assert.equal(start.audio.sequence, 2)
   assert.deepEqual(start.audio.active.map(row => [row.instanceId, row.duration]), [[1, 0.75]])
   assert.equal((await controller.play('step', { dt: 0.76 })).audio.active.length, 0)
   assert.deepEqual((await controller.playScreenshot()).assetWarnings, [])
   await assert.rejects(imageAssets.get(20004002, { imageSource: 'Prefab' }), /allowlist/)
   assert.deepEqual(requests.sort(), ['/audio/data.json', '/prefabs/data.json', '/prefabs/sprite/20004001.png'])
+})
+
+test('a targeted read resolves Pic only once its reference is shown, without replaying the press', async t => {
+  const id = 20004005
+  const { controller, requests } = await setup(t, path => {
+    assert.equal(path, '/prefabs/data.json')
+    return Response.json({ schemaVersion: 2, rendering: { imageSource: 'Prefab' }, imageData: {
+      [id]: { id, img: `sprite/${id}.png`, width: 16, height: 16 },
+    } })
+  })
+  controller.patch({ op: 'addScript', controlId: 'n1', controlAsset: 'server-control-template', path: 'reveal.lua', source: `
+    function OnStart()
+      local ref=script.object:FindChild('PicRef')
+      ref:FindChild('Pic'):SetImage(Enum.ImageSource.Prefab, ${id})
+      script.object:FindChild('预设按钮'):AddCursorEventListener(Enum.CursorEventType.CursorDown,function()
+        ref:SetVisible(true)
+        print('reveal')
+      end)
+    end` })
+  const start = await controller.play('start', { controlNames: ['Pic', '预设按钮'], recordUpdates: true })
+  assert.equal(start.mountError, null)
+  const [image, button] = start.controls
+  assert.equal(image.visible, true)
+  assert.equal(image.primitive, 'missing')
+  assert.deepEqual([image.imageIssue, image.imageTypeAccess, image.luaImageType], ['unknown-image', null, null])
+  assert.deepEqual(requests, [], 'a hidden reference does not trigger a download')
+  const probe = { x: 800, y: 450 }
+  const shown = await controller.play('pointer', { type: 'down', ...probe, primaryAction: true, probe,
+    controlNames: ['Pic'], controlIds: [button.id], firstPerName: true, outlines: true })
+  assert.deepEqual(requests, ['/prefabs/data.json'])
+  assert.equal(image.visibleInHierarchy, false)
+  assert.deepEqual(shown.controls.map(c => [c.id, c.visibleInHierarchy, c.primitive, c.pressed, c.outline.length]),
+    [[image.id, true, 'sprite', false, 4], [button.id, true, null, true, 4]])
+  const [resolved] = shown.controls
+  assert.deepEqual([resolved.imageIssue, resolved.imageTypeAccess, resolved.luaImageType], [null, null, null],
+    'catalog discovery resolves the image without granting Lua field access')
+  assert.deepEqual(shown.tree, [])
+  assert.equal(shown.scene, null)
+  assert.deepEqual(shown.logs.map(row => row.text), ['reveal'])
+  assert.equal(shown.probe.cursor.capture.id, button.id)
+  assert.equal(shown.historyCount, 1)
+  assert.equal(shown.probe.update, 0)
+  const released = await controller.play('pointer', { type: 'up', ...probe, primaryAction: true, probe })
+  assert.equal(released.probe.cursor.press, null)
+  const saved = await controller.play('saveCase')
+  assert.deepEqual(saved.events.map(row => row.payload.type), ['down', 'up'])
+  assert.deepEqual((await controller.play('runCase', { case: saved })).snapshot.logs, released.logs)
+  assert.deepEqual(requests, ['/prefabs/data.json'])
 })
 
 test('a live driver keeps advancing while a catalog is pending and gets a scene reset once', async t => {

@@ -1,4 +1,4 @@
-import { createRuntime, walkControls as walk, layoutGrid, controlSize } from 'qxqy-lua-runtime'
+import { createRuntime, walkControls as walk, luaFieldAccess, gridMetrics, layoutGrid, controlSize, gridBindings, sameGridBindings } from 'qxqy-lua-runtime'
 import { createServer, luaValueFromJson, luaValueToJson, normalizePlayerCount, normalizePlayerIndex } from 'qxqy-server'
 import { compileProject } from './compile.js'
 import { BUTTON_STATE_KEYS, buttonStateVisibility, PAINT_KINDS } from '../ui/visual-rules.js'
@@ -15,21 +15,27 @@ import {
   projectRectSpace,
   rectScenePose,
 } from '../ui/layout.js'
-import { recordEvent } from '../autotest/format.js'
+import { pointerNumber, recordEvent, validatePointerType } from '../autotest/format.js'
+import { mouseKeyEventName } from './key-bindings.js'
+import { inheritVisibility, validatePlayObservation, validateProbePoint } from './observation.js'
 import { textWindowMetrics, clamp } from './scroll.js'
 import { textLayout } from './text-layout.js'
 import { rectClipPolygon, scrollBarGeometry } from './scroll-geometry.js'
 import { audioDuration } from '../assets/audio-catalog.js'
 import { uiVfxAsset } from '../assets/ui-vfx-catalog.js'
-import { imageSourceName, imageTypeAccess } from '../assets/catalog.js'
-import { centerMaskMatrix, imageMaskSpec } from './image-mask.js'
+import { imageIssue, imageSourceName, imageTypeAccess } from '../assets/catalog.js'
+import { centerMaskMatrix, hidesMaskImage, imageMaskSpec } from './image-mask.js'
 import { randomUUID } from 'node:crypto'
 import { KEY_HINT_DEVICES, keyHintCode, resolveKeyHint } from '../key-hints.js'
 
+function viewportMetrics(control) {
+  return control.kind === 'grid' ? gridMetrics(control) : textWindowMetrics(control, ...controlSize(control))
+}
+
 function prepareScroll(session) {
   for (const control of session.runtime.scrollControls || []) {
-    const [width, height] = controlSize(control)
-    const metrics = control.kind === 'grid' ? layoutGrid(control) : textWindowMetrics(control, width, height)
+    const metrics = viewportMetrics(control)
+    if (control.kind === 'grid') layoutGrid(control, metrics)
     const scroll = scrollInfo(control, metrics)
     const key = JSON.stringify(scroll)
     if (control._scrollKey !== key) {
@@ -72,18 +78,22 @@ function playRect(parentBox, control) {
     bottom: parentBox.top + cell.y - cell.height / 2 }, control)
 }
 
+// A flat selection may omit the parent that hides a live template instance.
+// Use the same inherited flags as a traversal from the complete root.
+function snapshotRect(parentBox, control) {
+  return inheritVisibility(playRect(parentBox, control), parentBox, control)
+}
+
 export function runtimeLayout(session) {
   prepareScroll(session)
   const rootBox = canvasBox({ width: session.runtime.canvasWidth, height: session.runtime.canvasHeight })
   const boxes = new Map()
-  function rec(control, parentBox, parentActive) {
-    const box = playRect(parentBox, control)
-    box.activeInHierarchy = parentActive && control.active !== false
+  function rec(control, parentBox) {
+    const box = snapshotRect(parentBox, control)
     boxes.set(control.Id, box)
-    const nextActive = box.activeInHierarchy
-    for (const child of control.children) rec(child, box, nextActive)
+    for (const child of control.children) rec(child, box)
   }
-  for (const root of session.runtime.roots) rec(root, rootBox, true)
+  for (const root of session.runtime.roots) rec(root, rootBox)
   return boxes
 }
 
@@ -109,8 +119,10 @@ function projectedOutline(box, matrix) {
     .map(([x, y]) => applyMatrix(matrix, x, y))
 }
 
-export function controlSnapshot(control, boxes, transforms) {
+export function controlSnapshot(control, boxes, transforms, shallow = false) {
   const box = boxes.get(control.Id)
+  const image = control.kind === 'image'
+  const access = image ? luaFieldAccess(control, 'imageType') : null
   // 快照 JSON 键沿用编辑器契约（id/prefabId），取自 Lua API 的 Id/prefabIndex 字段。
   return {
     id: control.Id,
@@ -123,7 +135,15 @@ export function controlSnapshot(control, boxes, transforms) {
     active: !!control.active,
     visible: !!control.visible,
     activeInHierarchy: !!box?.activeInHierarchy,
-    raycastTarget: control.raycastTarget !== false,
+    visibleInHierarchy: !!box?.visibleInHierarchy,
+    // A decorative image with no raycast field passes the pointer through.
+    // Containers and text windows use different local eligibility switches.
+    raycastTarget: control.raycastTarget ?? null,
+    acceptsPointer: acceptsPlayPointer(control),
+    ...(control.kind === 'container' ? {
+      showCursor: control.showCursor === true,
+      disableCursorEventPassthrough: control.disableCursorEventPassthrough === true,
+    } : {}),
     interactable: control.interactable !== false,
     pressed: control.pressed === true,
     ...(control._scroll ? { scrollOffset: control._scroll.offset, scrollMax: control._scroll.max } : {}),
@@ -144,9 +164,16 @@ export function controlSnapshot(control, boxes, transforms) {
     bgColor: control.kind === 'textbox' || control.kind === 'textwindow' ? control.bgColor : null,
     enableOutline: control.kind === 'textbox' || control.kind === 'textwindow' ? control.enableOutline === true : null,
     outlineColor: control.kind === 'textbox' || control.kind === 'textwindow' ? control.outlineColor : null,
-    imageId: control.kind === 'image' ? (control.imageId ?? 0) : null,
-    imageSource: control.kind === 'image' ? imageSourceName(control.imageSource) : null,
-    imageType: control.kind === 'image' ? (control.imageType == null ? null : enumName(control.imageType)) : null,
+    imageId: image ? (control.imageId ?? 0) : null,
+    imageSource: image ? imageSourceName(control.imageSource) : null,
+    imageType: image && control.imageType != null ? enumName(control.imageType) : null,
+    // Keep the stored choice separate from a Lua read and from availability.
+    // Inspection does not load the PNG or guess whether a slice is visible.
+    ...(image ? {
+      imageTypeAccess: access,
+      luaImageType: access ? enumName(control.luaFieldValue('imageType')) : null,
+      imageIssue: imageIssue(control.imageId, control.imageSource),
+    } : {}),
     ...(control.kind === 'keyhint' ? {
       keyboardKeyCode: keyHintCode(control.keyboardKeyCode, 'keyboard'),
       controllerKeyCode: keyHintCode(control.controllerKeyCode, 'controller'),
@@ -154,6 +181,7 @@ export function controlSnapshot(control, boxes, transforms) {
     primitive: control.kind === 'image' ? imagePrimitive(control.imageId, control.imageSource) : null,
     imageColor: control.kind === 'image' ? control.imageColor : null,
     enableMask: control.kind === 'image' ? control.enableMask === true : null,
+    hideImage: control.kind === 'image' ? control.hideImage === true : null,
     enableSoftEdge: control.kind === 'image' ? control.enableSoftEdge === true : null,
     softEdgeMode: control.kind === 'image' ? control.softEdgeMode : null,
     softEdgeWidthX: control.kind === 'image' ? control.softEdgeWidthX : null,
@@ -175,14 +203,62 @@ export function controlSnapshot(control, boxes, transforms) {
       height: box.height,
     } : null,
     ...(transforms && box ? { outline: projectedOutline(box, transforms.get(control.Id)) } : {}),
-    children: control.children.map((c) => controlSnapshot(c, boxes, transforms)),
+    children: shallow ? [] : control.children.map((c) => controlSnapshot(c, boxes, transforms)),
   }
+}
+
+// Runtime IDs have an index. Names are mutable and non-unique: look them up
+// in current tree order so the first match agrees with control assertions.
+function selectedControls(rt, ids = [], names = [], outlines, firstPerName) {
+  const selected = new Set()
+  if (names.length) {
+    const wanted = new Set(names)
+    function visit(c) {
+      if (wanted.has(c.name)) {
+        selected.add(c)
+        if (firstPerName) wanted.delete(c.name)
+      }
+      for (const child of c.children) {
+        if (!wanted.size) break
+        visit(child)
+      }
+    }
+    for (const root of rt.roots) {
+      if (!wanted.size) break
+      visit(root)
+    }
+  }
+  for (const id of ids) {
+    const c = rt.controlsById.get(id)
+    if (c) selected.add(c)
+  }
+  const canvas = canvasBox({ width: rt.canvasWidth, height: rt.canvasHeight })
+  const boxes = new Map(), spaces = new Map(), transforms = outlines ? new Map() : undefined
+  function layout(c) {
+    if (boxes.has(c.Id)) return boxes.get(c.Id)
+    const parent = c.parent && layout(c.parent)
+    const box = snapshotRect(parent || canvas, c)
+    boxes.set(c.Id, box)
+    if (outlines) {
+      const space = composeRectSpace(c.parent ? spaces.get(c.parent.Id) : null, box, c)
+      spaces.set(c.Id, space)
+      transforms.set(c.Id, projectRectSpace(space))
+    }
+    return box
+  }
+  return Array.from(selected, c => {
+    layout(c)
+    return controlSnapshot(c, boxes, transforms, true)
+  })
 }
 
 function emptyPlayerView() {
   return {
     pointerDownControl: null,
     pointerDownPosition: null,
+    pointerPress: null,
+    pointerLocked: false,
+    pointerCenter: null,
     pointerLastPosition: null,
     pointerDragging: false,
     pointerHoverControl: null,
@@ -216,7 +292,7 @@ function createPlayerRuntime(compiled, templateBundle, scripts, language) {
 }
 
 const VIEW_FIELDS = [
-  'pointerDownControl', 'pointerDownPosition', 'pointerLastPosition', 'pointerDragging',
+  'pointerDownControl', 'pointerDownPosition', 'pointerPress', 'pointerLocked', 'pointerCenter', 'pointerLastPosition', 'pointerDragging',
   'pointerHoverControl', 'pointerScroll', 'hoveredControl', 'viewCache',
 ]
 
@@ -236,8 +312,32 @@ function bindCurrentView(session) {
   }
 }
 
-export function startPlay(project, { templatesProject = null, scripts = [], sceneScripts = null, templateScripts = null, serverConfig = null, canvasId = '', playerCount = 1, viewPlayerIndex = 1, language = '', keyHintDevice = project.keyHintDevice || 'auto' } = {}) {
+function validateKeyHintDevice(keyHintDevice) {
   if (!KEY_HINT_DEVICES.includes(keyHintDevice)) throw new Error(`unknown key hint preview device: ${keyHintDevice}`)
+}
+
+// Resolve before ending the old game. A fresh Worker has no sticky overrides;
+// a direct Studio restart retains explicit choices until playStop.
+export function resolvePlaySettings(options, defaults = {}) {
+  if (options.recordUpdates != null && typeof options.recordUpdates !== 'boolean') throw new TypeError('recordUpdates must be a boolean')
+  if (options.canvasId != null && typeof options.canvasId !== 'string') throw new TypeError('canvasId must be a string')
+  const canvasId = options.canvasId?.trim() || defaults.canvasId || ''
+  if (canvasId && !Object.hasOwn(CANVAS_PRESETS, canvasId)) {
+    throw new Error(`unknown canvas preset: ${canvasId} (available: ${Object.keys(CANVAS_PRESETS).join(', ')})`)
+  }
+  const override = options.playerCount == null || options.playerCount === ''
+    ? defaults.override ?? null : normalizePlayerCount(options.playerCount)
+  const playerCount = override ?? normalizePlayerCount(defaults.playerCount)
+  const viewPlayerIndex = options.viewPlayerIndex == null || options.viewPlayerIndex === ''
+    ? (defaults.viewPlayerIndex <= playerCount ? defaults.viewPlayerIndex : 1)
+    : normalizePlayerIndex(options.viewPlayerIndex, playerCount)
+  const keyHintDevice = options.keyHintDevice ?? defaults.keyHintDevice ?? 'auto'
+  validateKeyHintDevice(keyHintDevice)
+  return { canvasId, override, playerCount, viewPlayerIndex, keyHintDevice }
+}
+
+export function startPlay(project, { templatesProject = null, scripts = [], sceneScripts = null, templateScripts = null, serverConfig = null, canvasId = '', playerCount = 1, viewPlayerIndex = 1, language = '', keyHintDevice = project.keyHintDevice || 'auto' } = {}) {
+  validateKeyHintDevice(keyHintDevice)
   const sceneList = sceneScripts || scripts
   const templateList = templateScripts || scripts
   const compiled = compileProject(project, sceneList, canvasId)
@@ -256,7 +356,7 @@ export function startPlay(project, { templatesProject = null, scripts = [], scen
   const session = {
     audioSessionId: randomUUID(),
     runtimes,
-    views: runtimes.map(() => emptyPlayerView()),
+    views: runtimes.map(runtime => ({ runtime, ...emptyPlayerView() })),
     playerCount: count,
     viewPlayerIndex: view,
     initialViewPlayerIndex: view,
@@ -369,7 +469,7 @@ export function paintList(session, boxes = runtimeLayout(session)) {
       ...(clips.length ? { clipPolygons: clips } : {}),
       ...(nextMasks.length ? { masks: nextMasks } : {}),
     })
-    if (PAINT_KINDS.has(control.kind) && control.kind !== 'grid') paint()
+    if (PAINT_KINDS.has(control.kind) && control.kind !== 'grid' && !hidesMaskImage(control)) paint()
     const children = control.children || []
     for (let i = children.length - 1; i >= 0; i -= 1) {
       const itemClips = control._gridItems?.includes(children[i])
@@ -400,6 +500,7 @@ function visualFields(control, box) {
     fields.imageId = control.imageId
     Object.assign(fields, imageFillFields(control), {
       enableMask: control.enableMask === true,
+      hideImage: control.hideImage === true,
       enableSoftEdge: control.enableSoftEdge === true,
       softEdgeMode: enumName(control.softEdgeMode) || 'Percentage',
       softEdgeWidthX: control.softEdgeWidthX,
@@ -437,7 +538,7 @@ function sceneFingerprint(node) {
     node.kind, node.name, node.sourceWidth, node.sourceHeight, node.pressed,
     node.primitive, node.imageColor, node.imageId, node.imageSource, node.imageType,
     node.fillType, node.fillHorizontalType, node.fillVerticalType, node.fillRadial90Type, node.fillRadialType, node.fillAmount,
-    node.enableMask, node.enableSoftEdge, node.softEdgeMode, node.softEdgeWidthX, node.softEdgeWidthY,
+    node.enableMask, node.hideImage, node.enableSoftEdge, node.softEdgeMode, node.softEdgeWidthX, node.softEdgeWidthY,
     node.horizontalSoftRange, node.verticalSoftRange, node.reverseMaskArea,
     node.text, node.fontSize, node.fontColor, node.bgColor,
     node.adaptiveFontSize, node.minimumFontSize, JSON.stringify(node.textLayout),
@@ -660,18 +761,32 @@ function sceneView(session, sceneRev) {
   return { ...header, reset: false, changed: structuredClone(changed), removed }
 }
 
-export function playSnapshot(session, { inspect = false, probe, outlines, logLimit, view = false, paint = false, sceneRev, sceneSessionId, compact = false } = {}) {
+export function playSnapshot(session, options = {}) {
+  validatePlayObservation(options)
+  const { inspect, probe, outlines, logLimit, view, paint, sceneRev, sceneSessionId,
+    compact, logsOnly, controlIds, controlNames, firstPerName } = options
+  const rt = session.runtime
+  const count = Number.isInteger(logLimit) ? Math.max(1, Math.min(logLimit, 1000)) : 100
+  const clientLogs = () => (compact ? rt.logs.slice(-count) : rt.logs)
+    .map(l => ({ source: 'client', level: l.level, text: l.text, time: l.time }))
+  const targeted = controlIds !== undefined || controlNames !== undefined
+  if (logsOnly) {
+    const payload = {
+      time: rt.clock.time, frame: rt.clock.frame, paused: !!session.debugPaused,
+      mountError: session.mountError || rt.mountErrors[0] || null,
+      logs: clientLogs(), serverLogs: session.server?.snapshotLogs(compact ? count : Infinity) ?? [],
+    }
+    assertLosslessJson(payload)
+    return payload
+  }
   prepareButtonStates(session)
   prepareScroll(session)
   // Direct Runtime consumers/tests may compose a session without startPlay.
   // Give those sessions a stable output identity too, never undefined in JSON.
   session.audioSessionId ||= randomUUID()
-  const rt = session.runtime
   const compiled = session.compiled
   const [w, h] = [rt.canvasWidth, rt.canvasHeight]
   if (session.server) session.server.setClock(rt.clock.time)
-  const count = Number.isInteger(logLimit) ? Math.max(1, Math.min(logLimit, 1000)) : 100
-  const clientLogs = compact ? rt.logs.slice(-count) : rt.logs
   const history = historyRows(session)
   const serverSnapshot = session.server ? session.server.snapshot({ historyLimit: compact ? 100 : Infinity, logLimit: compact ? count : Infinity }) : { vars: {}, inbound: [], outbound: [], logs: [] }
   const payload = {
@@ -696,19 +811,26 @@ export function playSnapshot(session, { inspect = false, probe, outlines, logLim
     audio: { sessionId: session.audioSessionId, playerIndex: session.viewPlayerIndex || 1, ...rt.audioSnapshot() },
     effects: uiVfxSnapshot(session),
     mountError: session.mountError || rt.mountErrors[0] || null,
-    logs: clientLogs.map((l) => ({ source: 'client', level: l.level, text: l.text, time: l.time })),
+    logs: clientLogs(),
     tree: [],
     paint: [],
     scene: null,
     server: serverSnapshot,
+    historyCount: history.length,
     history: (compact ? history.slice(-100) : history).map((row) => ({
       t: row.t,
+      ...(row.update !== undefined ? { update:row.update } : {}),
       source: row.source || 'user',
       kind: row.kind,
       payload: row.payload || {},
     })),
   }
   if (probe) payload.probe = inspectPoint(session, probe.x, probe.y)
+  // Include the actual pointer with the inspected tree, even for an offstage
+  // drag. No scene export or second geometric hit is needed to see its owner.
+  if (inspect) payload.cursor = payload.probe?.cursor ?? cursorSnapshot(session)
+  if ((view || inspect) && session.history?.updateDts) payload.update = session.history.updateDts.length
+  if (targeted) payload.controls = selectedControls(rt, controlIds, controlNames, outlines, firstPerName)
   if (inspect || paint) {
     const boxes = runtimeLayout(session)
     if (inspect) {
@@ -760,16 +882,26 @@ export function uiVfxSnapshot(session) {
 
 export function stepPlay(session, dt = 1 / 30) {
   const runtimes = session.runtimes || (session.runtime ? [session.runtime] : [])
-  for (const rt of runtimes) rt.step(dt)
+  for (const [index, rt] of runtimes.entries()) {
+    rt.step(dt)
+    refreshStationaryPointer(session.views?.[index] ?? session)
+  }
   if (session.server) {
     session.server.setClock(session.runtime.clock.time)
     session.server.flush()
   }
+  // A shared clock advances once for all players. Also retain the actual
+  // prefix during replay, when user event recording is temporarily disabled.
+  session.history?.updateDts?.push(dt)
 }
 
 export function injectPlayKey(session, typeName) {
   remember(session, { kind: 'key', payload: { typeName: String(typeName) } })
-  session.runtime.injectKey(typeName)
+  const lastId = session.runtime.lastControlId
+  const order = session.runtime.injectKey(typeName, { trackCursorOrder: !!session.pointerLastPosition && measuredPc(session.runtime) })
+  // New instances take part in the next raycast pass. Existing ones can
+  // already lose hover when this key toggles visibility, activation or order.
+  refreshStationaryPointer(session, lastId, order?.size ? order : null)
   session.server?.flush()
 }
 
@@ -797,6 +929,12 @@ export function injectPlayClick(session, name) {
 }
 
 function prepareButtonStates(session) {
+  // A virtualized row can keep its object while changing its data. Drop the
+  // visual press before painting that new binding, even while still held.
+  const down = session.pointerDownControl
+  if (down?.alive && down.pressed && capturedControl(session) !== down) {
+    setPressed(session, down, false)
+  }
   for (const control of session.runtime.buttonControls || []) refreshButtonState(session, control)
 }
 
@@ -822,7 +960,7 @@ function normalizeButtonHit(control) {
 
 function acceptsPlayPointer(control) {
   if (control.kind === 'container' && control.disableCursorEventPassthrough) return true
-  if (control.kind === 'button') return control.raycastTarget !== false && control.interactable !== false
+  if (control.kind === 'button') return control.raycastTarget !== false
   if (control.kind === 'cursor' || control.kind === 'grid') return control.raycastTarget !== false
   if (control.kind === 'textwindow') return control.interactable !== false
   // 容器/装饰图/文本默认穿透，与真机一致；只有显式开启射线才接收。
@@ -840,6 +978,9 @@ function clipsPlayChildren(control) {
 }
 
 function subtreeCanHit(control, memo) {
+  // Most animated backgrounds consist entirely of decorative leaves. Do
+  // not allocate a map entry per sprite on every stationary hit test.
+  if (!control.children.length) return acceptsPlayPointer(control)
   const id = control.Id
   const cached = memo.get(id)
   if (cached !== undefined) return cached
@@ -858,20 +999,63 @@ function subtreeCanHit(control, memo) {
 }
 
 export function inspectPoint(session, x, y) {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Expected finite probe coordinates')
+  validateProbePoint(x, y)
   const stack = []
   hitPlayControl(session, x, y, stack)
   const target = stack.find(row => row.reason === 'target') || null
-  return { x, y, target, stack }
+  // The point is a geometric query, not a synthetic move. Report the live
+  // pointer separately: a capture may still finish while the gate is closed.
+  const updates = session.history?.updateDts
+  return { x, y, target, stack, cursor: cursorSnapshot(session), ...(updates ? { update: updates.length } : {}) }
 }
 
-export function hitPlayControl(session, x, y, trace = null) {
+function cursorSnapshot(session) {
+  const rt = session.runtime, container = rt.activeCursorContainer()
+  const identity = c => c ? { id: c.Id, name: c.name, activeInHierarchy: c.activeInHierarchy } : null
+  const press = session.pointerDownPosition
+  return {
+    enabled: !!container,
+    enabledBy: container ? { ...identity(container), parent: identity(container.parent) } : null,
+    x: rt.cursor.x, y: rt.cursor.y,
+    hover: identity(rt.resolveCursorTarget(session.pointerHoverControl)),
+    downId: session.pointerDownControl?.Id ?? null,
+    press: press ? { x: press.x, y: press.y } : null,
+    capture: identity(capturedControl(session)),
+    dragging: !!session.pointerDragging,
+    scroll: identity(session.pointerScroll?.control),
+  }
+}
+
+function measuredPc(rt) {
+  return rt.device === 'KeyboardAndMouse' && rt.canvasWidth === 1600 && rt.canvasHeight === 900
+}
+
+// PC approximation, not a claim about the game's internal camera. Single-
+// precision viewport coordinates and inverse orthographic scale account for
+// the observed opposite outcomes on exact borders. Keep the caller's original
+// sample for Lua positions, deltas, dragging, scrolling and input history.
+function rayPosition(position, size) {
+  const normalized = Math.fround(position / size)
+  return size / 2 + Math.fround((normalized - .5) / Math.fround(1 / size))
+}
+
+export function hitPlayControl(session, x, y, trace = null, lastId = Infinity, hoverOrder = null) {
   prepareButtonStates(session)
   prepareScroll(session)
   const rootBox = canvasBox({ width: session.runtime.canvasWidth, height: session.runtime.canvasHeight })
+  // A captured drag can leave the stage. Keep its real coordinates for Lua,
+  // but never click the invisible extension of an oversized control. Test
+  // the original sample before PC ray rounding can move it back to the edge.
+  const outside = x < 0 || y < 0 || x > rootBox.width || y > rootBox.height
+  if (outside && !trace) return null
+  if (measuredPc(session.runtime)) {
+    x = rayPosition(x, session.runtime.canvasWidth)
+    y = rayPosition(y, session.runtime.canvasHeight)
+  }
   const memo = new Map()
   let winner = null
   function rec(control, parentBox, parentSpace, blocked = '') {
+    if (control._fromTemplate && control.Id > lastId) return null
     if (!blocked && (control.active === false || control.visible === false)) blocked = 'hidden'
     if (!trace && (blocked || !subtreeCanHit(control, memo))) return null
     const box = playRect(parentBox, control)
@@ -904,8 +1088,11 @@ export function hitPlayControl(session, x, y, trace = null) {
     }
     if (trace || pointerRecursesInto(control)) {
       const childBlock = blocked || (!pointerRecursesInto(control) ? 'parent' : !inside && clipsPlayChildren(control) ? 'clipped' : '')
-      for (let i = 0; i < control.children.length; i += 1) {
-        const child = rec(control.children[i], box, space, childBlock)
+      const children = hoverOrder?.get(control) ?? control.children
+      for (let i = 0; i < children.length; i += 1) {
+        // A sibling from the previous order may have been moved or destroyed.
+        if (hoverOrder && children[i].parent !== control) continue
+        const child = rec(children[i], box, space, childBlock)
         if (child) return child
       }
     }
@@ -918,7 +1105,7 @@ export function hitPlayControl(session, x, y, trace = null) {
   }
   // Later roots paint over earlier ones; hit testing must match that cover order.
   for (let i = session.runtime.roots.length - 1; i >= 0; i -= 1) {
-    const hit = rec(session.runtime.roots[i], rootBox, null)
+    const hit = rec(session.runtime.roots[i], rootBox, null, outside ? 'clipped' : '')
     if (hit) return hit
   }
   return null
@@ -945,10 +1132,14 @@ function setPressed(session, control, pressed) {
   refreshButtonState(session, control)
 }
 
-function scrollUsable(control) {
+function scrollEnabled(control) {
   if (!control?.alive || !control.activeInHierarchy || control.interactable === false || control.raycastTarget === false) return false
   for (let node = control; node; node = node.parent) if (node.visible === false) return false
-  return control._scroll?.max > 0
+  return true
+}
+
+function scrollUsable(control) {
+  return control?._scroll?.max > 0 && scrollEnabled(control)
 }
 
 function scrollTarget(hit) {
@@ -966,24 +1157,138 @@ function scrollPoint(session, control, x, y) {
   return { x: point.x - box.centerX, y: box.centerY - point.y, width: box.width, height: box.height }
 }
 
-function gridBinding(control) {
-  for (let current = control; current; current = current.parent) {
-    if (current._gridBinding) return current._gridBinding
+function validScrollCapture({ control, bindings }) {
+  if (!scrollEnabled(control) || !sameGridBindings(control, bindings)) return false
+  // While locked there may be no hit test, and a Lua callback may resize a
+  // viewport after layout. Cancellation must not depend on taking a snapshot.
+  const { width, height, max } = viewportMetrics(control)
+  return width > 0 && height > 0 && max > 0
+}
+
+function cancelLostScroll(session, x, y, previous) {
+  if (session.pointerScroll && !validScrollCapture(session.pointerScroll)) {
+    finishCapture(session, null, x, y, previous, true)
   }
 }
 
-function cancelPointer(session, x, y) {
-  const down = session.pointerDownControl
-  if (down?.alive && session.pointerDownPosition?.binding === gridBinding(down)) {
-    const data = pointerData(session, x, y, { dragging: session.pointerDragging, press: session.pointerDownPosition, previous: session.pointerLastPosition })
-    session.runtime.injectCursor(down, 'CursorUp', data)
-    if (session.pointerDragging && !session.pointerScroll) session.runtime.injectCursor(down, 'CursorEndDrag', data)
+// Only this PC preset has a measured sampling grid (2560 x 1440 at 1600 x
+// 900 UI). Do not snap browser input or assume that grid for other devices.
+function pointerUnit(rt) {
+  return measuredPc(rt) ? 900 / 1440 : 1
+}
+
+function capturedControl(session) {
+  const original = session.pointerDownControl
+  const control = session.runtime.resolveCursorTarget(original)
+  const press = session.pointerDownPosition
+  if (!control || !press || !sameGridBindings(control, press.bindings, original)) return null
+  return control
+}
+
+function updateHover(session, hit, x, y, previous) {
+  const old = session.runtime.resolveCursorTarget(session.pointerHoverControl)
+  const next = session.runtime.resolveCursorTarget(hit)
+  if (old !== next) {
+    // TIDE73 V–VIII, X: GetPressUIPos starts at (0,0) on PC. Only a
+    // physical press (including empty space) replaces the hover history.
+    const press = session.pointerPress ?? (measuredPc(session.runtime) ? { x:0, y:0 } : null)
+    const data = pointerData(session, x, y, { previous, press, dragging:session.pointerDragging })
+    old?.emitCursor('CursorExit', data)
+    next?.emitCursor('CursorEnter', data)
   }
-  if (down?.alive) setPressed(session, down, false)
+  session.pointerHoverControl = next
+  const previousButton = session.hoveredControl
+  session.hoveredControl = next?.kind === 'button' ? next : null
+  if (previousButton !== session.hoveredControl) {
+    if (previousButton?.alive) refreshButtonState(session, previousButton)
+    if (session.hoveredControl) refreshButtonState(session, session.hoveredControl)
+  }
+  // A stationary hover pass or an Enter/Exit callback can invalidate the
+  // viewport. Cancel once, before a later reappearance can revive the press.
+  cancelLostScroll(session, x, y, previous)
+}
+
+function dragCaptured(session, x, y, previous) {
+  if (!previous || (x === previous.x && y === previous.y)) return
+  const press = session.pointerDownPosition
+  const down = capturedControl(session)
+  // Scrolling can recycle the pressed row on the very first move. The drag
+  // still belongs to its viewport, even though no row can receive callbacks.
+  if (!press || (!down && !session.pointerScroll)) return
+  if (!session.pointerDragging && Math.hypot(x - press.x, y - press.y) >= 5 * pointerUnit(session.runtime)) {
+    if (!session.pointerScroll) down.emitCursor('CursorBeginDrag', pointerData(session, x, y, { press, previous }))
+    session.pointerDragging = true
+  }
+  if (session.pointerDragging && !session.pointerScroll) {
+    capturedControl(session)?.emitCursor('CursorDrag', pointerData(session, x, y, { press, previous, dragging:true }))
+  }
+}
+
+function finishCapture(session, hit, x, y, previous, cancelled = false) {
+  const down = capturedControl(session)
+  const { pointerScroll:scroll, pointerDragging:dragging, pointerDownPosition:press } = session
+  // Sample the release target once, before Up can change visibility, raycast
+  // or layout. Check slot, grid binding and activation afresh for each event.
+  const click = !cancelled && down === hit && (!scroll || (!scroll.bar && !dragging && validScrollCapture(scroll)))
+  if (down) {
+    const data = pointerData(session, x, y, { dragging, press, previous })
+    down.emitCursor('CursorUp', data)
+    if (click) capturedControl(session)?.emitCursor('CursorClick', data)
+    if (dragging && !scroll) capturedControl(session)?.emitCursor('CursorEndDrag', data)
+  }
+  if (session.pointerDownControl?.alive) setPressed(session, session.pointerDownControl, false)
   session.pointerDownControl = null
   session.pointerScroll = null
   session.pointerDownPosition = null
   session.pointerDragging = false
+}
+
+function centerCursor(session) {
+  const rt = session.runtime
+  rt.cursor.x = session.pointerCenter?.x ?? rt.canvasWidth / 2
+  rt.cursor.y = session.pointerCenter?.y ?? rt.canvasHeight / 2
+}
+
+function lockPointer(session, edge) {
+  const rt = session.runtime, unit = pointerUnit(rt)
+  // Locked physical mouse positions stay near the center. Captured event
+  // data instead uses a point one reference pixel outside the canvas.
+  centerCursor(session)
+  rt.cursorRecenterPending = false
+  const outside = { x:-unit, y:-unit }
+  if (edge === 'down') session.pointerPress = outside
+  if (edge === 'up' || edge === 'cancel') finishCapture(session, null, -unit, -unit, outside, true)
+  updateHover(session, null, -unit, -unit, outside)
+  session.pointerLastPosition = outside
+  session.pointerLocked = true
+}
+
+function refreshStationaryPointer(session, lastId, hoverOrder) {
+  const previous = session.pointerLastPosition
+  const rt = session.runtime
+  if (!previous) {
+    if (rt.cursorEventsEnabled()) session.pointerCenter = null
+    rt.cursorRecenterPending = false
+    return
+  }
+  if (!rt.cursorEventsEnabled()) {
+    if (!session.pointerLocked) lockPointer(session)
+    else cancelLostScroll(session, previous.x, previous.y, previous)
+    return
+  }
+  // A transient lock has no intermediate Exit. Sample its displacement on
+  // the next update, unless a newer real pointer sample superseded it.
+  const recenter = rt.cursorRecenterPending && lastId === undefined
+  if (recenter) {
+    rt.cursorRecenterPending = false
+    centerCursor(session)
+  }
+  if (recenter || session.pointerLocked) session.pointerCenter = null
+  const { x, y } = rt.cursor
+  const hit = normalizeButtonHit(hitPlayControl(session, x, y, null, lastId, hoverOrder))
+  updateHover(session, hit, x, y, previous)
+  if (session.pointerLocked || recenter) dragCaptured(session, x, y, previous)
+  session.pointerLocked = false
   session.pointerLastPosition = { x, y }
 }
 
@@ -994,86 +1299,91 @@ export function injectPlayPointer(session, type, x, y, options = {}) {
 }
 
 function dispatchPlayPointer(session, type, x, y, options) {
-  const px = Number(x)
-  const py = Number(y)
-  if (!Number.isFinite(px) || !Number.isFinite(py)) throw new Error('pointer coordinates must be finite')
+  const px = pointerNumber(x, 'pointer.x')
+  const py = pointerNumber(y, 'pointer.y')
+  validatePointerType(type, options.primaryAction)
+  const deltaX = type === 'wheel' ? pointerNumber(options.deltaX ?? 0, 'pointer.deltaX') : 0
+  const deltaY = type === 'wheel' ? pointerNumber(options.deltaY ?? 0, 'pointer.deltaY') : 0
+  const primaryAction = options.primaryAction === true
+  if (!options.silent) remember(session, { kind: 'pointer', payload: { type, x: px, y: py,
+    ...(primaryAction ? { primaryAction } : {}), ...(type === 'wheel' ? { deltaX, deltaY } : {}) } })
+  if (type === 'click') {
+    dispatchPlayPointer(session, 'down', px, py, { silent: true, primaryAction })
+    return dispatchPlayPointer(session, 'up', px, py, { silent: true, primaryAction })
+  }
+  if (type === 'recenter') {
+    // An optional OS warp sample from a recording, not another Move. It is
+    // valid only for the current lock or a pending same-callback relock.
+    const rt = session.runtime, locked = !rt.cursorEventsEnabled()
+    if (locked || rt.cursorRecenterPending) {
+      session.pointerCenter = { x:px, y:py }
+      if (locked) centerCursor(session)
+    }
+    return null
+  }
+  if (primaryAction) {
+    // Sample GetCursorUIPos before the mouse action. Do not raycast, change
+    // pointerLastPosition or settle hover until the associated pointer edge.
+    const rt = session.runtime, enabled = rt.cursorEventsEnabled()
+    if (enabled) { rt.cursor.x = px; rt.cursor.y = py }
+    else centerCursor(session)
+    rt.injectKey(mouseKeyEventName(0, type === 'down' ? 'Down' : 'Up'))
+  }
+  if (!session.runtime.cursorEventsEnabled()) {
+    lockPointer(session, type)
+    return null
+  }
+  session.pointerLocked = false
+  session.pointerCenter = null
+  session.runtime.cursorRecenterPending = false
   session.runtime.cursor.x = px
   session.runtime.cursor.y = py
-  const deltaX = Number(options.deltaX ?? 0), deltaY = Number(options.deltaY ?? 0)
-  if (type === 'wheel' && (!Number.isFinite(deltaX) || !Number.isFinite(deltaY))) throw new Error('wheel deltas must be finite')
-  if (!options.silent) remember(session, { kind: 'pointer', payload: { type, x: px, y: py, ...(type === 'wheel' ? { deltaX, deltaY } : {}) } })
+  const previousPos = session.pointerLastPosition || { x:px, y:py }
+  if (type === 'cancel') {
+    finishCapture(session, null, px, py, previousPos, true)
+    updateHover(session, null, px, py, previousPos)
+    session.pointerLastPosition = session.pointerPress = null
+    return null
+  }
+  cancelLostScroll(session, px, py, previousPos)
   if (type === 'wheel') {
     const hit = hitPlayControl(session, px, py)
     const control = scrollTarget(hit)
     if (control) {
       const delta = control._scroll.horizontal ? (deltaX || deltaY) : deltaY
       setScrollOffset(control, control._scroll.offset + delta)
+      cancelLostScroll(session, px, py, previousPos)
     }
     return hit
   }
-  if (type === 'cancel') {
-    cancelPointer(session, px, py)
-    return null
-  }
-  if ((type === 'move' || type === 'up') && session.pointerScroll && !scrollUsable(session.pointerScroll.control)) cancelPointer(session, px, py)
+  const hit = normalizeButtonHit(hitPlayControl(session, px, py))
+  session.pointerLastPosition = { x:px, y:py }
   if (type === 'move') {
-    const previousPos = session.pointerLastPosition || { x: px, y: py }
-    const previousHit = session.pointerHoverControl
-    const hit = normalizeButtonHit(hitPlayControl(session, px, py))
-    const hoverData = pointerData(session, px, py, { previous: previousPos })
-    if (previousHit && previousHit !== hit) session.runtime.injectCursor(previousHit, 'CursorExit', hoverData)
-    if (hit && previousHit !== hit) session.runtime.injectCursor(hit, 'CursorEnter', hoverData)
-    session.pointerHoverControl = hit
-    const previousButton = session.hoveredControl
-    session.hoveredControl = hit?.kind === 'button' ? hit : null
-    if (previousButton && previousButton !== session.hoveredControl) refreshButtonState(session, previousButton)
-    if (session.hoveredControl) refreshButtonState(session, session.hoveredControl)
-    const down = session.pointerDownControl
+    updateHover(session, hit, px, py, previousPos)
     const scrolling = session.pointerScroll
     if (scrolling) {
-      if (!scrollUsable(scrolling.control)) session.pointerScroll = null
-      else {
-        const point = scrollPoint(session, scrolling.control, px, py)
-        if (point) {
-          const current = scrolling.control._scroll
-          const distance = current.horizontal ? point.x - scrolling.start.x : point.y - scrolling.start.y
-          const travel = scrollBarGeometry(current, point.width, point.height)?.travel || 0
-          const amount = scrolling.bar ? (travel ? distance * current.max / travel : 0) : -distance
-          setScrollOffset(scrolling.control, scrolling.offset + amount)
-        }
+      const point = scrollPoint(session, scrolling.control, px, py)
+      if (point) {
+        const current = scrolling.control._scroll
+        const distance = current.horizontal ? point.x - scrolling.start.x : point.y - scrolling.start.y
+        const travel = scrollBarGeometry(current, point.width, point.height)?.travel || 0
+        const amount = scrolling.bar ? (travel ? distance * current.max / travel : 0) : -distance
+        setScrollOffset(scrolling.control, scrolling.offset + amount)
+        // Changing offsets may synchronously bind rows and run arbitrary Lua.
+        cancelLostScroll(session, px, py, previousPos)
       }
     }
-    if (down?.alive && session.pointerDownPosition?.binding === gridBinding(down)) {
-      const press = session.pointerDownPosition || previousPos
-      // Drag slop (canvas px, measured from the press point): movement below it
-      // keeps a down→(micro-move)→up sequence a click instead of a drag, matching
-      // real-device EventSystem dragThreshold. Real mouse presses always drift a
-      // few px between down and up, so a zero-tolerance check eats every human click.
-      const moved = Math.hypot(px - press.x, py - press.y) > 5
-      if (!session.pointerDragging && moved) {
-        if (!scrolling) session.runtime.injectCursor(down, 'CursorBeginDrag', pointerData(session, px, py, {
-          press,
-          previous: previousPos,
-          dragging: false,
-        }))
-        session.pointerDragging = true
-      }
-      if (session.pointerDragging && !scrolling) {
-        session.runtime.injectCursor(down, 'CursorDrag', pointerData(session, px, py, {
-          press,
-          previous: previousPos,
-          dragging: true,
-        }))
-      }
-    }
-    session.pointerLastPosition = { x: px, y: py }
+    dragCaptured(session, px, py, previousPos)
     return hit
   }
   if (type === 'down') {
-    const hit = normalizeButtonHit(hitPlayControl(session, px, py))
+    // The raw injection API can replace a Down without an intervening Up.
+    // There is still only one pressed control per player.
+    const prior = session.pointerDownControl
+    if (prior?.alive && prior !== hit) setPressed(session, prior, false)
     session.pointerDownControl = hit
-    session.pointerDownPosition = { x: px, y: py, binding: gridBinding(hit) }
-    session.pointerLastPosition = { x: px, y: py }
+    session.pointerDownPosition = { x: px, y: py, bindings: gridBindings(hit) }
+    session.pointerPress = { x:px, y:py }
     session.pointerDragging = false
     session.pointerScroll = null
     const control = scrollTarget(hit)
@@ -1087,44 +1397,20 @@ function dispatchPlayPointer(session, type, x, y, options) {
         setScrollOffset(control, geometry.travel ? position / geometry.travel * control._scroll.max : 0)
         prepareScroll(session)
       }
-      if (point) session.pointerScroll = { control, start: point, offset: control._scroll.offset, bar: !!bar }
+      // The viewport may recycle its own children during this drag. Only the
+      // bindings enclosing the viewport determine ownership of the scroll.
+      if (point) session.pointerScroll = { control, bindings: gridBindings(control), start: point, offset: control._scroll.offset, bar: !!bar }
     }
     if (hit) {
       setPressed(session, hit, true)
-      session.runtime.injectCursor(hit, 'CursorDown', pointerData(session, px, py))
+      hit.emitCursor('CursorDown', pointerData(session, px, py))
     }
+    updateHover(session, session.runtime.cursorEventsEnabled() ? hit : null, px, py, session.pointerPress)
     return hit
   }
-  if (type === 'up') {
-    const down = session.pointerDownControl
-    const hit = normalizeButtonHit(hitPlayControl(session, px, py))
-    if (down?.alive && session.pointerDownPosition?.binding === gridBinding(down)) {
-      const data = pointerData(session, px, py, {
-        press: session.pointerDownPosition,
-        previous: session.pointerLastPosition,
-        dragging: session.pointerDragging,
-      })
-      session.runtime.injectCursor(down, 'CursorUp', data)
-      if (session.pointerDragging) {
-        if (!session.pointerScroll) session.runtime.injectCursor(down, 'CursorEndDrag', data)
-      } else if (hit === down && !session.pointerScroll?.bar && down.alive && down.activeInHierarchy &&
-          session.pointerDownPosition?.binding === gridBinding(down) && normalizeButtonHit(hitPlayControl(session, px, py)) === down) {
-        session.runtime.injectCursor(down, 'CursorClick', data)
-      }
-    }
-    if (down?.alive) setPressed(session, down, false)
-    session.pointerDownControl = null
-    session.pointerDownPosition = null
-    session.pointerLastPosition = { x: px, y: py }
-    session.pointerDragging = false
-    session.pointerScroll = null
-    return hit
-  }
-  if (type === 'click') {
-    dispatchPlayPointer(session, 'down', px, py, { silent: true })
-    return dispatchPlayPointer(session, 'up', px, py, { silent: true })
-  }
-  throw new Error(`unknown pointer type ${type}`)
+  finishCapture(session, hit, px, py, previousPos)
+  updateHover(session, session.runtime.cursorEventsEnabled() ? hit : null, px, py, previousPos)
+  return hit
 }
 
 export function setPlayVar(session, entityType, name, value) {

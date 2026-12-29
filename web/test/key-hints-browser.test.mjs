@@ -53,6 +53,15 @@ test('key hint dropdowns render editor icons, WebGL uploads Lua changes, and pla
   assert.ok(colors.white > 1500, JSON.stringify(colors))
   const width = await evaluate(`document.querySelector('.qxsim-key-hint').width`)
   assert.ok(width > 100, 'Backspace grows beyond its 40px transform')
+  for (const [name, label] of [['InventoryKey', '背包'], ['EquipmentKey', '装备'], ['MapKey', '地图'], ['CraftspersonKey42', '奇匠按键42']]) {
+    await evaluate(`(() => {
+      const field = [...document.querySelectorAll('.qxsim-field')].find(el => el.textContent.startsWith('键鼠按键'));
+      const select = field.querySelector('select');
+      select.value = '${name}'; select.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`)
+    await wait(`document.querySelector('.qxsim-key-hint')?.getAttribute('aria-label') === '${label}'`)
+    assert.ok(await evaluate(`hintColors(document.querySelector('.qxsim-key-hint')).white > 500`), name)
+  }
   const select = `document.querySelector('select[aria-label="按键图标预览"]')`
   await evaluate(`(() => {const select=${select};select.value='controller';select.dispatchEvent(new Event('change',{bubbles:true}));})()`)
   await wait(`document.querySelector('.qxsim-key-hint')?.getAttribute('aria-label') === '奇匠按键4'`)

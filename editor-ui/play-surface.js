@@ -102,7 +102,7 @@ export function createPlaySurface(React) {
     if (failed) return e(React.Fragment, null, fallback(), e('small', {
       className: 'qxsim-compat', role: 'status', style: { position: 'absolute', right: 4, bottom: 4, pointerEvents: 'none',
         maxWidth: '90%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-    }, `${t('兼容预览')} · ${failed}`))
+    }, `${t('兼容预览')}: ${failed}`))
     return e('canvas', { ref, className: 'qxsim-play-surface', 'aria-label': t('试玩渲染预览'),
       style: { position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' } })
   }

@@ -93,6 +93,7 @@ export function compileControl(node, canvasId, scriptsByNode = null) {
     spec.imageColor = node.imageColor
     spec.raycastTarget = node.raycastTarget === true
     spec.enableMask = node.enableMask === true
+    spec.hideImage = node.hideImage === true
     spec.enableSoftEdge = node.enableSoftEdge === true
     spec.softEdgeMode = node.softEdgeMode
     spec.softEdgeWidthX = node.softEdgeWidthX

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { createRuntime } from '../../client/lua-runtime/src/index.js'
 import { createServer } from '../../server/index.js'
 import { SimulatorController } from '../host/controller.js'
+import { createStudio } from '../index.js'
 import { playSnapshot } from '../play/session.js'
+import { replayCase } from '../autotest/runner.js'
 
 function fixture(t, count = 2) {
   const runtime = createRuntime({ canvasWidth: 200, canvasHeight: 200 })
@@ -15,6 +17,93 @@ function fixture(t, count = 2) {
   const scene = sceneRev => playSnapshot(session, { view: true, compact: true, sceneRev }).scene
   return { runtime, root, session, scene }
 }
+
+test('targeted reads preserve tree geometry, duplicate names and live IDs without expanding children', t => {
+  const { runtime, root, session } = fixture(t)
+  const [a, b] = root.children
+  root.localRotationZ = 30
+  a.name = b.name = 'same'
+  const get = options => playSnapshot(session, { outlines: true, ...options })
+  const tree = get({ inspect: true }).tree[0]
+  const partial = get({ controlNames: ['same', 'missing'], controlIds: [a.Id, root.Id, root.Id] })
+  assert.deepEqual(partial.tree, [])
+  assert.deepEqual(partial.controls, [...tree.children, { ...tree, children: [] }])
+  assert.deepEqual(get({ controlNames: ['same'], firstPerName: true }).controls, [tree.children[0]])
+  assert.deepEqual(get({ controlNames: ['same'], firstPerName: true, controlIds: [b.Id] }).controls, tree.children)
+  root.SetVisible(false)
+  const hidden = get({ inspect: true, controlIds: [a.Id] })
+  assert.equal(hidden.controls[0].visible, true)
+  assert.equal(hidden.controls[0].activeInHierarchy, true)
+  assert.equal(hidden.controls[0].visibleInHierarchy, false)
+  assert.deepEqual(hidden.controls[0], hidden.tree[0].children[0])
+  root.SetVisible(true)
+  assert.equal(get({ controlIds: [a.Id] }).controls[0].visibleInHierarchy, true)
+  a.SetAnchoredPosition(15, 30)
+  root.active = false
+  assert.equal(get({ controlIds: [a.Id] }).controls[0].visibleInHierarchy, false)
+  assert.deepEqual(get({ controlIds: [a.Id] }).controls, [get({ inspect: true }).tree[0].children[0]])
+  runtime.destroyControl(a)
+  assert.deepEqual(get({ controlIds: [a.Id] }).controls, [])
+  assert.deepEqual(get({ controlNames: ['same'] }).controls.map(c => c.id), [b.Id])
+  assert.throws(() => get({ controlIds: ['n1'] }), /controlIds/)
+  assert.throws(() => get({ controlNames: 'same' }), /controlNames/)
+})
+
+test('log reads skip server state and layout and respect both compact tails', t => {
+  const { session, runtime } = fixture(t)
+  const server = session.server = createServer()
+  t.after(() => server.destroy())
+  for (const msg of ['a', 'b']) { server.log('info', msg); runtime.log('info', msg) }
+  const full = playSnapshot(session, { inspect: true })
+  server.snapshot = () => assert.fail('unexpected server snapshot')
+  const logs = playSnapshot(session, { logsOnly: true, compact: true, logLimit: 1 })
+  assert.deepEqual(logs.logs, full.logs.slice(-1))
+  assert.deepEqual(logs.serverLogs, full.server.logs.slice(-1))
+  assert.equal(logs.tree, undefined)
+  assert.throws(() => playSnapshot(session, { logsOnly: true, inspect: true }), /logsOnly/)
+})
+
+test('Studio validates the requested snapshot before committing an input or a restart', t => {
+  const s = createStudio()
+  t.after(() => s.playStop())
+  s.playStart({ playerCount: 2, recordUpdates: true })
+  const probe = { x: 800, y: 450 }
+  const held = s.playPointer('down', probe.x, probe.y, { probe, primaryAction: true })
+  const before = s.playSaveCase()
+  const bad = { probe: { x: 800, y: NaN } }
+  assert.throws(() => s.playPointer('up', 900, 450, bad), /probe/)
+  assert.throws(() => s.playKey('KeyboardJumpKeyDown', bad), /probe/)
+  assert.throws(() => s.playClick('预设按钮', bad), /probe/)
+  assert.throws(() => s.playSetView(2, { controlIds: null }), /controlIds/)
+  assert.throws(() => s.playStep(.02, { controlNames: 'Button' }), /controlNames/)
+  assert.throws(() => s.playPause({ logsOnly: true, paint: true }), /logsOnly/)
+  assert.throws(() => s.playStart(bad), /probe/)
+  assert.throws(() => s.playSetCanvas('mobile-16-9', { keyHintDevice: 'pad' }), /key hint/)
+  assert.throws(() => s.playRunCase({ events: [] }, { playerCount: 0 }), /playerCount/)
+  const state = s.playGet({ probe })
+  assert.equal(state.paused, false)
+  assert.equal(state.audio.sessionId, held.audio.sessionId)
+  assert.equal(state.viewPlayerIndex, held.viewPlayerIndex)
+  assert.deepEqual(state.probe, held.probe)
+  assert.deepEqual(s.playSaveCase(), before)
+  assert.equal(s.playPointer('up', 900, 450, { ...bad, observe: false, primaryAction: true }), null)
+  assert.equal(s.playGet({ probe }).probe.cursor.press, null)
+})
+
+test('replay skips intermediate reads and batches simultaneous named assertions', t => {
+  const { session, runtime } = fixture(t)
+  const reads = []
+  const report = replayCase({
+    step: dt => runtime.step(dt),
+    snapshot(options) { reads.push(options); return playSnapshot(session, options) },
+  }, { events: [], asserts: [
+    { kind: 'control', at: 1, name: 'Image0', field: 'width', equals: 20 },
+    { kind: 'tree', at: 1, name: 'Image1', exists: true },
+  ] })
+  assert.equal(report.passed, true)
+  assert.equal(report.frame, 30)
+  assert.deepEqual(reads, [{ controlNames: ['Image0', 'Image1'], controlIds: [], firstPerName: true }, undefined])
+})
 
 test('independent scene viewers merge changes, removals and hidden restoration without advancing idle revisions', t => {
   const { runtime, root, scene } = fixture(t)
@@ -94,6 +183,12 @@ test('player switches and Worker restarts invalidate earlier viewers even when r
     current = next
   }
   const previous = await controller.play('start', { view: true })
+  const root = (await controller.play('get', { inspect: true })).tree[0]
+  const selected = await controller.play('get', { controlNames: [root.name], controlIds: [root.id] })
+  assert.deepEqual(selected.controls[0], { ...root, children: [] })
+  const logs = await controller.play('get', { logsOnly: true })
+  assert.deepEqual(logs.logs, previous.logs)
+  assert.equal(logs.tree, undefined)
   const restarted = await controller.play('start', { view: true })
   assert.equal(restarted.scene.revision, previous.scene.revision)
   const stale = await get({ sceneRev: previous.scene.revision, sceneSessionId: previous.audio.sessionId })
@@ -130,6 +225,7 @@ test('compact play snapshots copy only history tails and leave full history avai
   assert.equal(compact.server.logs.at(-1).text, 'log-104')
   assert.equal(compact.logs[0].text, 'client-5')
   assert.equal(compact.history[0].t, 5)
+  assert.equal(compact.historyCount, 105)
   compact.server.inbound[0].params[0].value[0] = -1
   const full = playSnapshot(session)
   assert.ok(oldCopies > 0)

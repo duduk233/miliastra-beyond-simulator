@@ -1,5 +1,4 @@
-// Official Lua UI API, local rev223 snapshot: KeyboardKeyCode / KeyEventType.
-// See studio/docs/browser-input.md for source and browser-only policy.
+// See studio/docs/browser-input.md for the rev223 defaults and simulator additions.
 const craftCodes = [
   'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0',
   'KeyU', 'KeyZ', 'KeyY', 'KeyG', 'KeyH', 'KeyI', 'KeyO', 'KeyP', 'KeyJ', 'KeyK', 'KeyL', 'KeyV',
@@ -13,6 +12,7 @@ for (const [code, name] of Object.entries({
   ControlLeft: 'SwitchToWalkOrRunKey', Space: 'JumpKey', KeyX: 'DropKey', Tab: 'OpenShortcutWheelKey',
   KeyF: 'InteractKey', KeyE: 'CharacterSkill1Key', KeyQ: 'CharacterSkill2Key',
   KeyR: 'CharacterSkill3Key', KeyT: 'CharacterSkill4Key',
+  KeyB: 'InventoryKey', KeyC: 'EquipmentKey', KeyM: 'MapKey',
 })) keyCodes.set(code, name)
 
 export function keyEventName(event, phase) {

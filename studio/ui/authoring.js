@@ -118,6 +118,7 @@ export function createNode(kind, extras = {}, options = {}) {
     node.imageId = extras.imageId ?? 100001
     node.imageColor = extras.imageColor ?? COLOR.image
     node.enableMask = extras.enableMask === true
+    node.hideImage = extras.hideImage === true
     node.enableSoftEdge = extras.enableSoftEdge === true
     node.softEdgeMode = extras.softEdgeMode || 'Percentage'
     node.softEdgeWidthX = extras.softEdgeWidthX ?? 8
@@ -466,6 +467,7 @@ export function sanitizeNode(node) {
     extras.imageId = node.imageId
     extras.imageColor = node.imageColor
     extras.enableMask = node.enableMask
+    extras.hideImage = node.hideImage
     extras.enableSoftEdge = node.enableSoftEdge
     extras.softEdgeMode = node.softEdgeMode
     extras.softEdgeWidthX = node.softEdgeWidthX

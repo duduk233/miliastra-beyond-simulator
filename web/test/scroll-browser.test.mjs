@@ -13,7 +13,7 @@ function archive() {
   const save = createStudio().archiveData()
   const stage = save.assets.server.root.children[0]
   stage.showCursor = true
-  const text = createNode('textwindow', { id: 'scroll-text', name: 'LongText', text: Array.from({ length: 60 }, (_, i) => `第 ${i + 1} 行 · 可滚动文本`).join('\n'), fontSize: 24 })
+  const text = createNode('textwindow', { id: 'scroll-text', name: 'LongText', text: Array.from({ length: 60 }, (_, i) => `第 ${i + 1} 行 可滚动文本`).join('\n'), fontSize: 24 })
   const grid = createNode('grid', { id: 'scroll-grid', name: 'Grid', itemPrefabId: 1073742999, cellSizeX: 260, cellSizeY: 45, spacingY: 5,
     padding1X: 0, padding1Y: 0, padding2X: 0, padding2Y: 0 })
   for (const node of [text, grid]) for (const transform of Object.values(node.transformByPlatform)) {
@@ -34,9 +34,9 @@ end` }]
   return save
 }
 
-async function harness(t) {
+async function harness(t, save = archive()) {
   const workspace = mkdtempSync(join(tmpdir(), 'qxqy-scroll-'))
-  writeFileSync(join(workspace, 'scroll.save.json'), JSON.stringify(archive()))
+  writeFileSync(join(workspace, 'scroll.save.json'), JSON.stringify(save))
   const app = await createWebServer({ workspace, initialPath: 'scroll.save.json', port: 0 })
   let browser
   t.after(async () => { await browser?.close(); await app.close(); rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
@@ -58,6 +58,71 @@ test('Web/Worker carries wheel deltas, grid Lua initialization and scene updates
     const next = await api('get', { view: true })
     assert.ok(Math.abs(next.scene.nodes.find(n => n.name === name).scroll.offset - 48) < 1e-8)
   }
+  await api('stop')
+})
+
+test('nested grid Lua callbacks cancel stale presses on the same updates after HTTP save and replay', async t => {
+  const save = createStudio().archiveData(), root = save.assets.server.root.children[0]
+  const grid = { cellSizeX:120, cellSizeY:45, spacingX:0, spacingY:0, padding1X:0, padding1Y:0, padding2X:0, padding2Y:0 }
+  const outer = createNode('grid', { ...grid, id:'outer', name:'Outer', itemPrefabId:1073742998 })
+  const inner = createNode('grid', { ...grid, id:'inner', name:'Inner', guid:1073742998, itemPrefabId:1073742999 })
+  const item = createNode('button', { id:'leaf', name:'Leaf', guid:1073742999 })
+  for (const node of [outer,inner,item]) for (const tr of Object.values(node.transformByPlatform)) {
+    tr.size = { x:120, y:node === outer ? 90 : 45 }
+    tr.offset = { x:0, y:0 }
+  }
+  root.children = [outer]
+  root.showCursor = true
+  save.assets.client.root.children = [inner,item]
+  save.assets.scripts = [{ id:'nested', path:'nested.lua', controlId:root.id, controlAsset:'server-control-template', source:`
+    local tick, grid, first = 0, nil, nil
+    local function rebind() grid:RefreshItems(6,function() end) end
+    function OnStart()
+      script:EnableUpdate(true)
+      grid=script.object:GetChild('Outer')
+      grid:RefreshItems(6,function(row,index)
+        row:RefreshItems(1,function(button)
+          if index==0 then first=button end
+          for _,event in ipairs({'Down','Up','Click'}) do
+            button:AddCursorEventListener(Enum.CursorEventType['Cursor'..event],function()
+              print(tick..event)
+              if (tick==2 or tick==5) and event=='Up' then rebind() end
+            end)
+          end
+        end)
+      end)
+    end
+    function OnUpdate()
+      tick=tick+1
+      if tick==1 then rebind() elseif tick==3 then grid:SetVisible(false) elseif tick==4 then grid:SetVisible(true) end
+      if tick==5 or tick==6 then first:SimulateCursorClick() end
+    end` }]
+  const { api } = await harness(t,save)
+  const probe = {x:800,y:470}, pointer = type => api('pointer',{type,...probe,light:true})
+  await api('start',{clockMode:'manual',canvasId:'pc-16-9',recordUpdates:true})
+  await pointer('down')
+  const state = await api('step',{dt:.01,probe})
+  assert.equal(state.probe.target.targetName,'Leaf')
+  assert.equal(state.probe.cursor.capture,null)
+  await pointer('up')
+  await api('step',{dt:0,light:true})
+  await pointer('click') // Up refreshes the outer grid before Click.
+  await pointer('down')
+  await api('step',{dt:.03,light:true})
+  await api('step',{dt:.02,light:true})
+  await pointer('up')
+  await pointer('click')
+  await api('step',{dt:.01,light:true}) // Lua click: outer rebind inside Up.
+  await api('step',{dt:.01,light:true}) // Fresh Lua click on the same button.
+  const { logs } = await api('get')
+  assert.deepEqual(logs.map(l=>l.text),['0Down','2Down','2Up','2Down','3Up','4Down','4Up','4Click',
+    '5Down','5Up','6Down','6Up','6Click'])
+  const saved = await api('saveCase')
+  assert.deepEqual(saved.updateDts,[.01,0,.03,.02,.01,.01])
+  assert.deepEqual(saved.events.map(e=>e.update),[0,1,2,2,4,4])
+  const replay = await api('runCase',{case:saved})
+  assert.deepEqual(replay.snapshot.logs,logs)
+  assert.deepEqual(await api('saveCase'),saved)
   await api('stop')
 })
 

@@ -1,5 +1,6 @@
 import { toJson } from '../json.js'
-import { DEFAULT_DT, normalizeCase } from './format.js'
+import { normalizeCase } from './format.js'
+import { replaySchedule } from './clock.js'
 import { evaluateAssert } from './assert.js'
 
 export function applyEvent(play, event) {
@@ -20,52 +21,74 @@ function judge(row, snap) {
   return {
     kind: row.kind,
     at: Number(row.at || 0),
+    ...(row.update !== undefined ? { update:row.update } : {}),
     ok: !!judged.ok,
     actual: judged.actual ?? null,
     expected: judged.expected ?? null,
+    ...(judged.control && { control: judged.control }),
     message: judged.message || '',
   }
 }
 
-export function replayCase(play, rawCase, onApplied) {
+// A debugger stop belongs to this invocation, never to the portable case.
+// Validate it before starting another Lua runtime or touching live input.
+export function prepareReplay(rawCase, stopAtUpdate) {
   const spec = normalizeCase(rawCase)
-  const events = spec.events.slice().sort((a, b) => a.t - b.t)
-  const asserts = spec.asserts.slice()
-  const dt = spec.dt || DEFAULT_DT
-  const lastEvent = events.reduce((max, row) => Math.max(max, row.t), 0)
-  const lastAssert = asserts.reduce((max, row) => Math.max(max, Number(row.at || 0)), 0)
-  const end = Math.max(lastEvent, lastAssert)
-  let eventIndex = 0
+  const clock = replaySchedule(spec)
+  if (stopAtUpdate !== undefined && (!Number.isSafeInteger(stopAtUpdate) || stopAtUpdate < 0 || stopAtUpdate > clock.lastUpdate)) {
+    throw new RangeError(`stopAtUpdate must be an integer from 0 to ${clock.lastUpdate}`)
+  }
+  return { spec, clock, stopAtUpdate }
+}
+
+export function replayCase(play, rawCase, onApplied) {
+  return runPreparedReplay(play, prepareReplay(rawCase), onApplied)
+}
+
+export function runPreparedReplay(play, { spec, clock, stopAtUpdate }, onApplied) {
+  const { events, asserts } = clock
+  let eventIndex = 0, assertIndex = 0
   const results = []
   let time = 0
   let tick = 0
-  const needsTree = asserts.some((row) => row.kind === 'control' || row.kind === 'tree' || row.kind === 'lua')
-  let snap = play.snapshot({ inspect: needsTree })
+  const finish = report => formatReport(spec, report, stopAtUpdate === undefined ? {} : {
+    stoppedAtUpdate: tick, lastUpdate: clock.lastUpdate,
+  })
 
   const applyDueEvents = () => {
-    while (eventIndex < events.length && events[eventIndex].t <= time + 1e-9) {
-      applyEvent(play, events[eventIndex])
-      onApplied?.(events[eventIndex])
+    while (eventIndex < events.length && events[eventIndex].update <= tick) {
+      applyEvent(play, events[eventIndex].row)
+      onApplied?.(events[eventIndex].row, tick, time)
       eventIndex += 1
-      snap = play.snapshot({ inspect: needsTree })
     }
   }
 
   const runDueAsserts = () => {
-    for (const row of asserts) {
-      if (row._done) continue
-      if (Number(row.at || 0) <= time + 1e-9) {
-        const item = judge(row, row.kind === 'hit' ? { probe: play.probe(row.x, row.y) } : snap)
-        results.push(item)
-        row._done = true
-        if (!item.ok) {
-          return {
-            passed: false,
-            failedAt: time,
-            frame: snap.frame || 0,
-            results,
-            snapshot: snap,
-          }
+    if (assertIndex >= asserts.length || asserts[assertIndex].update > tick) return null
+    const due = []
+    while (assertIndex < asserts.length && asserts[assertIndex].update <= tick) due.push(asserts[assertIndex++].row)
+    // Dynamic Lua queries and subtree comparisons still need the entire tree.
+    const controls = due.filter(row => row.kind === 'control' || row.kind === 'tree')
+    const full = due.some(row => row.kind === 'lua') || controls.some(row =>
+      row.field === 'children' || (row.id && !/^[1-9]\d*$/.test(row.id)) || (row.id && !Number.isSafeInteger(Number(row.id))))
+    const options = full ? { inspect: true } : controls.length ? {
+      controlIds: controls.filter(row => row.id).map(row => Number(row.id)),
+      controlNames: controls.filter(row => !row.id).map(row => row.name),
+      firstPerName: true,
+    } : { logsOnly: due.every(row => row.kind === 'log' || row.kind === 'hit') }
+    const state = play.snapshot(options)
+    const snap = state.controls ? { ...state, tree: state.controls } : state
+    for (const row of due) {
+      const item = judge(row, row.kind === 'hit' ? { probe: play.probe(row.x, row.y) } : snap)
+      results.push(item)
+      if (!item.ok) {
+        const report = options.logsOnly ? play.snapshot() : snap
+        return {
+          passed: false,
+          failedAt: time,
+          frame: report.frame || 0,
+          results,
+          snapshot: report,
         }
       }
     }
@@ -74,20 +97,21 @@ export function replayCase(play, rawCase, onApplied) {
 
   applyDueEvents()
   const failNow = runDueAsserts()
-  if (failNow) return finish(spec, failNow)
+  if (failNow) return finish(failNow)
 
-  while (time + 1e-9 < end) {
-    play.step(dt)
-    // Rounding every tick used to shift a t=1 event to frame 31 at 30 Hz.
-    time = ++tick * dt
-    snap = play.snapshot({ inspect: needsTree })
+  const until = stopAtUpdate ?? clock.lastUpdate
+  while (tick < until) {
+    play.step(clock.deltaAt(++tick))
+    time = clock.timeAt(tick)
     applyDueEvents()
     const failed = runDueAsserts()
-    if (failed) return finish(spec, failed)
+    if (failed) return finish(failed)
   }
 
-  return finish(spec, {
-    passed: results.every((row) => row.ok),
+  const snap = play.snapshot()
+  return finish({
+    // A prefix can contain only successful checks without proving the tail.
+    passed: tick < clock.lastUpdate ? null : true,
     failedAt: null,
     frame: snap.frame || 0,
     results,
@@ -95,10 +119,11 @@ export function replayCase(play, rawCase, onApplied) {
   })
 }
 
-function finish(spec, report) {
+function formatReport(spec, report, stop) {
   return toJson({
     format: spec.format,
     name: spec.name,
+    ...stop,
     passed: report.passed,
     failedAt: report.failedAt,
     frame: report.frame,
@@ -106,6 +131,10 @@ function finish(spec, report) {
     snapshot: {
       time: report.snapshot?.time ?? 0,
       frame: report.snapshot?.frame ?? 0,
+      paused: !!report.snapshot?.paused,
+      canvasId: report.snapshot?.canvasId ?? '',
+      canvasWidth: report.snapshot?.canvasWidth ?? 0,
+      canvasHeight: report.snapshot?.canvasHeight ?? 0,
       logs: report.snapshot?.logs || [],
       serverLogs: report.snapshot?.serverLogs || report.snapshot?.server?.logs || [],
       server: report.snapshot?.server || { vars: {}, inbound: [], outbound: [], logs: [] },

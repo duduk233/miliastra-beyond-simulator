@@ -77,6 +77,19 @@ test('preview bridge rejects a wrong workspace or unrelated service before any m
   assert.equal(posts, 0)
 })
 
+test('an older Web preview remains readable but cannot accept a motion timeline it cannot decode', async t => {
+  const workspace = fixture(t)
+  let posts = 0
+  const { webUrl } = await httpServer(t, (request, response) => {
+    if (request.method === 'POST') posts++
+    json(response, { ok: true, value: state(workspace) })
+  })
+  const client = createPreviewClient({ workspace, webUrl })
+  assert.equal((await client.status()).status, 'connected')
+  await assert.rejects(client.video({ op: 'publish', track: { layoutVersion: 2 } }), /video layout.*update and restart/i)
+  assert.equal(posts, 0)
+})
+
 test('preview workspace comparison respects Windows filesystem case', { skip: process.platform !== 'win32' }, async t => {
   const workspace = fixture(t)
   const { webUrl } = await httpServer(t, (_request, response) => json(response, { ok: true, value: state(workspace.toUpperCase()) }))

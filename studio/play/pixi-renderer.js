@@ -1,13 +1,13 @@
 import { Application, CanvasSource, ImageSource, Container, DOMAdapter, Graphics, Matrix, Mesh, MeshGeometry, Sprite, Text, TextStyle, Texture } from 'pixi.js'
 import { imageFillClip } from './image-fill.js'
-import { imageMaskSpec, isHardRectMask, paintMaskCanvas, maskedPaintScene } from './image-mask.js'
+import { hidesMaskImage, imageMaskSpec, isHardRectMask, paintMaskCanvas, maskedPaintScene } from './image-mask.js'
 import { maskRasterSize } from './image-mask-raster.js'
 import { scrollBarGeometry, visibleTextLines, intersectClipPolygons, rectClipPolygon } from './scroll-geometry.js'
 import { applyMatrix, depthPolygon, hasPlaneArea, identityMatrix, invertMatrix } from '../ui/layout.js'
 import { loadBrowserImageAsset, subscribeImageRefresh } from '../assets/browser.js'
 import { sliceRegions, resolveImageType } from '../assets/image-stretch.js'
 import { imageAssetKey, imageSourceName } from '../assets/catalog.js'
-import { PRIMITIVE_POINTS } from '../assets/primitives.js'
+import { PRIMITIVE_POINTS, RING_OUTER, RING_INNER } from '../assets/primitives.js'
 export { loadBrowserFont } from './browser-font.js'
 export { t, getLocale, getLanguagePreference, setLanguagePreference, subscribeLocale, localizePage, loadSystemLanguage, getSystemLanguage } from '../i18n.js'
 import { DEFAULT_FONT } from '../fonts.js'
@@ -176,6 +176,7 @@ export class PixiPlayRenderer {
     this.circleTextures = new Map()
     this.imageTextures = new Map()
     this.imageTexturesDirty = false
+    this.imageIssueRevision = 0
     this.disposed = false
     this.unsubscribeImages = subscribeImageRefresh(key => this.invalidateImage(key))
     this.canvasWidth = 0
@@ -360,23 +361,35 @@ export class PixiPlayRenderer {
     return texture
   }
 
+  // A query must not start downloads for hidden controls or prolong the
+  // lifetime of GPU textures. Report only what this renderer already knows.
+  peekImageAsset(id, source) {
+    const entry = this.imageTextures.get(imageAssetKey(id, source))
+    if (!entry) return null
+    return { loaded: !!entry.texture, width: entry.image?.width, height: entry.image?.height,
+      meta: entry.meta, error: entry.error, issue: entry.issue }
+  }
+
   imageTexture(id, source) {
     this.imageTextures ||= new Map()
     const key = imageAssetKey(id, source)
     if (this.imageTextures.has(key)) return this.imageTextures.get(key)
-    const entry = { texture: null, error: '' }
+    const entry = { texture: null, error: '', issue: null }
     this.imageTextures.set(key, entry)
     this.imageTexturesDirty = true
     // Do not block scene polling or Lua time on network I/O. Completion
     // repaints even a paused/static scene, using each node's latest item.
-    entry.promise = loadBrowserImageAsset(id, source).then(({ image, meta, error }) => {
+    entry.promise = loadBrowserImageAsset(id, source).then(({ image, meta, error, issue = null }) => {
       if (this.disposed || this.imageTextures.get(key) !== entry) return
       // Renderer-owned GPU source; never destroy another renderer's texture
       // through Pixi's global Texture.from(resource) cache.
-      entry.texture = new Texture({ source: new ImageSource({ resource: image }) })
+      const Source = image.getContext ? CanvasSource : ImageSource
+      entry.texture = new Texture({ source: new Source({ resource: image }) })
       entry.image = image
       entry.meta = meta
       entry.error = error
+      entry.issue = issue
+      if (issue) this.imageIssueRevision++
       for (const root of this.nodes.values()) {
         const item = root.__sceneItem
         if (item?.kind !== 'image' || imageAssetKey(item.imageId, item.imageSource) !== key) continue
@@ -386,12 +399,18 @@ export class PixiPlayRenderer {
       }
       this.visualRevision++
       this.app?.render()
-    }).catch(error => { entry.error = error.message })
+    }).catch(error => {
+      if (this.disposed || this.imageTextures.get(key) !== entry) return
+      entry.error = error.message
+      entry.issue = error.issue || 'load-failed'
+      this.imageIssueRevision++
+    })
     return entry
   }
 
   invalidateImage(key) {
     const entry = this.imageTextures.get(key)
+    if (entry?.issue) this.imageIssueRevision++
     this.imageTextures.delete(key)
     for (const root of this.nodes.values()) {
       const item = root.__sceneItem
@@ -427,6 +446,7 @@ export class PixiPlayRenderer {
     }
     for (const [id, entry] of this.imageTextures) {
       if (used.has(id)) continue
+      if (entry.issue) this.imageIssueRevision++
       this.imageTextures.delete(id)
       entry.texture?.destroy(true)
     }
@@ -534,7 +554,8 @@ export class PixiPlayRenderer {
       } else if (item.primitive === 'circle') {
         graphic.ellipse(0, 0, width / 2, height / 2).fill(color)
       } else if (item.primitive === 'ring') {
-        graphic.ellipse(0, 0, width / 2, height / 2).fill(color).ellipse(0, 0, width * .4, height * .4).cut()
+        graphic.ellipse(0, 0, width * RING_OUTER, height * RING_OUTER).fill(color)
+          .ellipse(0, 0, width * RING_INNER, height * RING_INNER).cut()
       } else if (item.primitive === 'triangle' || item.primitive === 'fourstar' || item.primitive === 'fivestar') {
         graphic.poly(pointsFor(item, width, height)).fill(color)
       } else {
@@ -597,6 +618,7 @@ export class PixiPlayRenderer {
     const projected = item.projectedMatrix
     const pressedScale = item.pressed ? .98 : 1
     if (root.__visual) {
+      if (item.kind === 'image') root.__visual.visible = !hidesMaskImage(item)
       if (projected || root.__projected) this.setPlaneMatrix(root.__visual, projected || IDENTITY, true, pressedScale)
       else root.__visual.scale.set(pressedScale)
       if (item.depthClip || root.__visual.__depthKey) updateDepthClip(root.__visual, item.depthClip, width, height)

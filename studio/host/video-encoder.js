@@ -1,5 +1,6 @@
 // Loaded only in a disposable replay Worker. No devices, child processes or
 // system codecs. Both streams use elapsed time after removing pauses.
+import { setImmediate } from 'node:timers/promises'
 import { sharedAudioAssets } from './audio-assets.js'
 import { sharedUIVfxAssets } from './ui-vfx-assets.js'
 
@@ -122,6 +123,9 @@ export async function createWebm(width, height, fps, sound, warnings, audioStore
       if (await av.sws_scale_frame(scale, dst, src) < 0) throw new Error('WebM frame conversion failed')
       await av.AVFrame_pts_s(dst, pts); await av.AVFrame_ptshi_s(dst, 0)
       await encode(video, [dst])
+      // In-process LibAV may only yield to microtasks. Give Node a turn to
+      // release native canvas buffers, even on an entirely cached scene.
+      await setImmediate()
     },
     async finish() {
       try {

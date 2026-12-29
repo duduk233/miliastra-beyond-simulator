@@ -1,16 +1,36 @@
 import { luaValueFromJson, luaValueToJson, normalizePlayerCount, normalizePlayerIndex } from 'qxqy-server'
+import { caseClock } from './clock.js'
 
 export const CASE_FORMAT = 'qxqy-autotest'
 export const CASE_VERSION = 1
 export const DEFAULT_DT = 1 / 30
 
+export function controlPath({ name, id, field }) {
+  return `${name}${id == null ? '' : '#' + id}.${field}`
+}
+
 const EVENT_KINDS = new Set(['pointer', 'key', 'click', 'pause', 'resume', 'serverSet', 'serverSend', 'view'])
 const ASSERT_KINDS = new Set(['log', 'control', 'var', 'signal', 'tree', 'lua', 'hit'])
+
+export function validatePointerType(type, primaryAction) {
+  if (!['down', 'move', 'up', 'click', 'wheel', 'cancel', 'recenter'].includes(type)) throw new Error(`unknown pointer type ${type}`)
+  if (primaryAction !== undefined && typeof primaryAction !== 'boolean') throw new Error('pointer.primaryAction must be a boolean')
+  if (primaryAction && !['down', 'up', 'click'].includes(type)) throw new Error('primaryAction requires a pointer down, up or click')
+}
 
 function finiteNumber(value, label) {
   const n = Number(value)
   if (!Number.isFinite(n)) throw new Error(`${label} must be a finite number`)
   return n
+}
+
+// Match live and recorded pointer samples. Keep legacy numeric strings, but
+// never coerce a missing JSON coordinate (or a boolean/array) to a real hit.
+export function pointerNumber(value, label) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) {
+    throw new TypeError(`${label} must be a finite number`)
+  }
+  return finiteNumber(value, label)
 }
 
 function cloneJson(value) {
@@ -26,12 +46,15 @@ function normalizeEvent(raw, index) {
     if (!payload.type && raw.type) payload.type = raw.type
     if (payload.x === undefined) payload.x = raw.x
     if (payload.y === undefined) payload.y = raw.y
-    payload.x = finiteNumber(payload.x, 'pointer.x')
-    payload.y = finiteNumber(payload.y, 'pointer.y')
+    payload.x = pointerNumber(payload.x, 'pointer.x')
+    payload.y = pointerNumber(payload.y, 'pointer.y')
     payload.type = String(payload.type || 'click')
+    const action = payload.primaryAction === undefined ? raw.primaryAction : payload.primaryAction
+    validatePointerType(payload.type, action)
+    if (action) payload.primaryAction = true
     if (payload.type === 'wheel') {
-      payload.deltaX = finiteNumber(payload.deltaX ?? raw.deltaX ?? 0, 'pointer.deltaX')
-      payload.deltaY = finiteNumber(payload.deltaY ?? raw.deltaY ?? 0, 'pointer.deltaY')
+      payload.deltaX = pointerNumber(payload.deltaX ?? raw.deltaX ?? 0, 'pointer.deltaX')
+      payload.deltaY = pointerNumber(payload.deltaY ?? raw.deltaY ?? 0, 'pointer.deltaY')
     }
   } else if (kind === 'key') {
     payload.typeName = String(payload.typeName || payload.key || raw.typeName || raw.key || '')
@@ -52,7 +75,9 @@ function normalizeEvent(raw, index) {
     payload.target = String(payload.target || raw.target || 'PlayerSelf')
     if (!payload.name) throw new Error('serverSend requires signal name')
   } else if (kind === 'view') {
-    payload.playerIndex = normalizePlayerIndex(Number(payload.playerIndex ?? payload.viewPlayerIndex ?? raw.playerIndex ?? raw.viewPlayerIndex))
+    const seat = payload.playerIndex ?? payload.viewPlayerIndex ?? raw.playerIndex ?? raw.viewPlayerIndex
+    if (seat == null || seat === '') throw new Error('view requires playerIndex')
+    payload.playerIndex = normalizePlayerIndex(seat)
   }
   return {
     t: finiteNumber(raw.t ?? 0, 'event.t'),
@@ -62,6 +87,32 @@ function normalizeEvent(raw, index) {
   }
 }
 
+// A hit may assert just the parts of probe.cursor that matter to the gesture.
+// Validate the same shape we expose; a typo must not silently weaken a check.
+const identity = { id: 'id', name: 'string', activeInHierarchy: 'boolean' }
+const cursorFields = {
+  enabled: 'boolean', enabledBy: { ...identity, parent: identity }, x: 'number', y: 'number',
+  hover: identity, downId: 'id', press: { x: 'number', y: 'number' }, capture: identity,
+  dragging: 'boolean', scroll: identity,
+}
+
+function normalizeCursor(value, fields = cursorFields, path = 'hit.cursor') {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length) {
+    throw new TypeError(`${path} must be a non-empty object`)
+  }
+  const out = {}
+  for (const [key, v] of Object.entries(value)) {
+    const field = `${path}.${key}`
+    if (!Object.hasOwn(fields, key)) throw new TypeError(`Unknown ${field}`)
+    const type = fields[key]
+    if (typeof type === 'object') out[key] = v === null ? null : normalizeCursor(v, type, field)
+    else if (key === 'downId' && v === null) out[key] = null
+    else if (type === 'id' ? Number.isSafeInteger(v) && v > 0 : type === 'number' ? Number.isFinite(v) : typeof v === type) out[key] = v
+    else throw new TypeError(`Invalid ${field}`)
+  }
+  return out
+}
+
 function normalizeAssert(raw, index) {
   if (!raw || typeof raw !== 'object') throw new Error(`asserts[${index}] must be an object`)
   const kind = String(raw.kind || (raw.check ? 'log' : ''))
@@ -69,11 +120,21 @@ function normalizeAssert(raw, index) {
   const row = { kind }
   if (raw.at !== undefined) row.at = finiteNumber(raw.at, 'assert.at')
   if (kind === 'hit') {
-    row.x = finiteNumber(raw.x, 'assert.x')
-    row.y = finiteNumber(raw.y, 'assert.y')
+    row.x = pointerNumber(raw.x, 'assert.x')
+    row.y = pointerNumber(raw.y, 'assert.y')
     if (typeof raw.equals !== 'string' && raw.equals !== null) throw new Error('hit assert requires a target name or null')
     row.equals = raw.equals
     if (raw.id != null) row.id = String(raw.id)
+    if (raw.cursorEnabled !== undefined) {
+      if (typeof raw.cursorEnabled !== 'boolean') throw new Error('hit.cursorEnabled must be a boolean')
+      row.cursorEnabled = raw.cursorEnabled
+    }
+    if (raw.cursor !== undefined) {
+      row.cursor = normalizeCursor(raw.cursor)
+      if (row.cursorEnabled !== undefined && row.cursor.enabled !== undefined && row.cursorEnabled !== row.cursor.enabled) {
+        throw new Error('hit.cursor.enabled conflicts with hit.cursorEnabled')
+      }
+    }
   } else if (kind === 'log') {
     row.contains = String(raw.contains || raw.check || raw.text || '')
     row.source = raw.source === 'server' ? 'server' : 'client'
@@ -115,6 +176,7 @@ function fromQueue(steps) {
   const asserts = []
   for (const step of steps) {
     if (!step || typeof step !== 'object') throw new Error('queue step must be an object')
+    if (step.update !== undefined || step.assert?.update !== undefined) throw new Error('use events and asserts for update ordinals, not queue')
     if (step.do === 'start') continue
     if (step.do === 'step') {
       t += finiteNumber(step.dt ?? DEFAULT_DT, 'step.dt')
@@ -134,10 +196,12 @@ function fromQueue(steps) {
 }
 
 function caseContext(raw) {
+  if (raw.canvasId != null && typeof raw.canvasId !== 'string') throw new TypeError('canvasId must be a string')
+  if (raw.keyHintDevice != null && typeof raw.keyHintDevice !== 'string') throw new TypeError('key hint device must be a string')
   return {
     ...(raw.duration != null ? { duration: finiteNumber(raw.duration, 'case.duration') } : {}),
-    ...(raw.keyHintDevice ? { keyHintDevice: String(raw.keyHintDevice) } : {}),
-    ...(raw.canvasId ? { canvasId: String(raw.canvasId) } : {}),
+    ...(raw.keyHintDevice ? { keyHintDevice: raw.keyHintDevice } : {}),
+    ...(raw.canvasId ? { canvasId: raw.canvasId } : {}),
     ...(raw.initialViewPlayerIndex != null ? { initialViewPlayerIndex: normalizePlayerIndex(raw.initialViewPlayerIndex, normalizePlayerCount(raw.playerCount)) } : {}),
     ...(raw.language ? { language: String(raw.language) } : {}),
     ...caseSaves(raw),
@@ -151,19 +215,12 @@ function caseSaves(raw) {
 }
 
 export function normalizeCase(raw) {
-  if (Array.isArray(raw)) {
-    const converted = fromQueue(raw)
-    return {
-      format: CASE_FORMAT,
-      version: CASE_VERSION,
-      name: '',
-      dt: converted.dt,
-      events: converted.events,
-      asserts: converted.asserts,
-    }
-  }
+  // Give both queue forms the same initial player count, independent of the
+  // previous play session and the project's current multiplayer setting.
+  if (Array.isArray(raw)) raw = { queue: raw }
   if (!raw || typeof raw !== 'object') throw new Error('autotest case must be an object or step array')
   if (Array.isArray(raw.queue) || Array.isArray(raw.steps)) {
+    if (raw.updateDts !== undefined) throw new Error('use events and asserts for updateDts, not queue')
     const converted = fromQueue(raw.queue || raw.steps)
     return {
       format: CASE_FORMAT,
@@ -176,14 +233,25 @@ export function normalizeCase(raw) {
       asserts: converted.asserts,
     }
   }
-  const events = (raw.events || []).map((row, i) => normalizeEvent(row, i))
-  const asserts = (raw.asserts || []).map((row, i) => normalizeAssert(row, i))
-  events.sort((a, b) => a.t - b.t || 0)
+  const dt = Number(raw.dt) > 0 ? finiteNumber(raw.dt, 'case.dt') : DEFAULT_DT
+  const clock = caseClock({ dt, updateDts:raw.updateDts })
+  const events = (raw.events || []).map((row, i) => {
+    const event = normalizeEvent(row, i)
+    clock.stamp(event, 't', row.t, row.update)
+    return event
+  })
+  const asserts = (raw.asserts || []).map((row, i) => {
+    const check = normalizeAssert(row, i)
+    clock.stamp(check, 'at', row.at, row.update)
+    return check
+  })
+  events.sort((a, b) => a.t - b.t || (a.update ?? clock.updateAt(a.t)) - (b.update ?? clock.updateAt(b.t)))
   return {
     format: CASE_FORMAT,
     version: CASE_VERSION,
     name: String(raw.name || ''),
-    dt: Number(raw.dt) > 0 ? Number(raw.dt) : DEFAULT_DT,
+    dt,
+    ...(raw.updateDts !== undefined ? { updateDts:raw.updateDts.slice() } : {}),
     playerCount: normalizePlayerCount(raw.playerCount),
     ...caseContext(raw),
     events,
@@ -192,22 +260,13 @@ export function normalizeCase(raw) {
 }
 
 export function caseFromHistory(history, extras = {}) {
-  const events = (history || []).map((row, i) => normalizeEvent(row, i))
-  return {
-    format: CASE_FORMAT,
-    version: CASE_VERSION,
-    name: String(extras.name || ''),
-    dt: Number(extras.dt) > 0 ? Number(extras.dt) : DEFAULT_DT,
-    playerCount: normalizePlayerCount(extras.playerCount),
-    ...caseContext(extras),
-    events,
-    asserts: (extras.asserts || []).map((row, i) => normalizeAssert(row, i)),
-  }
+  return normalizeCase({ ...extras, events: history || [] })
 }
 
 export function recordEvent(recorder, event, time) {
   if (!recorder) return null
   const row = normalizeEvent({ ...event, t: event.t ?? time ?? 0 }, recorder.events.length)
+  if (recorder.updateDts) row.update = recorder.updateDts.length
   recorder.events.push(row)
   return row
 }

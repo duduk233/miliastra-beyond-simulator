@@ -2,6 +2,30 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createStudio } from '../index.js'
 
+test('new saves seed editable player variables without backfilling existing saves', t => {
+  const studio = createStudio()
+  const expected = [
+    { entityType: 'PlayerSelf', name: '玩家昵称', type: 'String', default: '旅行者' },
+    { entityType: 'PlayerSelf', name: '玩家凭证', type: 'PlayerCredential', default: '' },
+    { entityType: 'PlayerSelf', name: '玩家序号', type: 'Int', default: -1 },
+    { entityType: 'PlayerSelf', name: '玩家实体', type: 'Entity', default: 0 },
+  ]
+  assert.deepEqual(studio.get().serverLogic.variables?.defs, expected)
+  const save = studio.archiveData()
+  const reopened = createStudio(save)
+  t.after(() => reopened.playStop())
+  const { vars } = reopened.playStart({ playerCount: 2 }).server
+  for (const player of [vars.Player1, vars.Player2]) {
+    for (const def of expected) assert.equal(player[def.name].value, def.default)
+  }
+  reopened.playServerSet('Player1', '玩家实体', 42)
+  assert.equal(reopened.playServerGet('Player2', '玩家实体').value, 0)
+  studio.patch({ op: 'patchServerLogic', expectedRevision: studio.get().version, changes: { variables: { defs: [] } } })
+  assert.deepEqual(createStudio(studio.archiveData()).get().serverLogic.variables.defs, [])
+  delete save.serverLogic
+  assert.equal(createStudio(save).get().serverLogic.variables, undefined)
+})
+
 function sample() {
   return {
     variables: {

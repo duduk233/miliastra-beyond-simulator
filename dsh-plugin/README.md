@@ -4,7 +4,7 @@
 
 ## 安装与更新
 
-插件需要 Node.js 22+。CLI 还要满足宿主要求，Harness 0.2.2 需要 Node.js 24.9+，[0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1) 和 0.3.0-rc.2 要求 `^24.22.3 || >=26.13.1`。GitHub 源码安装另需 Git。以下为 CLI Web 安装示例，Desktop 内置命令与 profile 操作见[恢复指引](docs/session-recovery.md#用户恢复步骤)。任选一种：
+插件需要 Node.js 22+。CLI 还要满足宿主要求，Harness 0.2.2 需要 Node.js 24.9+，[0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)、0.3.0-rc.2 和 [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) 要求 `^24.22.3 || >=26.13.1`。GitHub 源码安装另需 Git。以下为 CLI Web 安装示例，Desktop 内置命令与 profile 操作见[恢复指引](docs/session-recovery.md#用户恢复步骤)。任选一种：
 
 ```powershell
 dsh plugin --profile web add dsh-plugin-beyond-simulator
@@ -29,6 +29,8 @@ Desktop 安装或启用时若只看到 `Command failed with exit code 1`，先�
 - [Studio专题](../studio/README.md#专题树)：图片/音频/动效缓存、输入、部分导出、索引与脚本同步。
 
 DSH 通过当前会话使用[共享工具](../web/README.md#webmcp)中的工程打开与保存、控件与 Lua、导入导出、脚本同步、服务端逻辑、试玩和截图。独立预览 `qxqy_preview_status` 和 `qxqy_preview_open` 由 WebMCP 和 MCP 提供。DSH 截图以 PNG 附件返回，无需可见标签页。动效视频帧的省略提示见[动效边界](../studio/docs/ui-vfx-playback.md#截图与-gia-边界)。
+
+用 `qxqy_studio_query` 定位控件，`qxqy_studio_batch` 一次提交多步 UI 编辑。沿用[查找控件与批量编辑](../mcp/README.md#查找控件与批量编辑)示例，省略 `handle`。`ops` 接受数组，也兼容序列化后的 JSON 数组字符串。
 
 工作区绑定DSH会话原始工程根。存档发现复用Studio，支持大于8MiB的存档，选最近50项并返回`discovery`限制/诊断；指定工作区内路径不受列表筛选限制。加载成功记住相对路径，省略保存路径时写回；未绑定时返回`{ bound:false, archives:[] }`。手动保存见[顶栏「保存」](../docs/user-guide.md#files)。
 
@@ -60,11 +62,18 @@ Desktop 拒绝页面子窗口时，编辑器先将代码和逻辑草稿提交到
 
 ## 故障定位
 
+<a id="harness-04"></a>
+### Harness 0.4 拒绝安装或游戏制作预设无法加载
+
+在 0.4.0-rc.1 安装原版 3.1.1 时，宿主因 `@deepseek-ai/dsh-tools` 的 peer 范围不包含 0.4 而拒绝安装。只扩大范围后，预设仍报 `tool-workflow (@deepseek-ai/dsh-tool-workflow): never started`。Harness 已[移除 Workflow 和 Ralph](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.3.0-rc.3/workflow-ralph-removal/guide.zh.md)。游戏制作预设现在仅在能解析工具包及其 PTC 或 Worker 引擎时启用 Workflow。预设继续继承[宿主工具注册表](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.3.0-rc.4/tool-registry-selector/guide.zh.md)，保留原会话使用的预设 ID。
+
+请安装同时包含新版 peer 范围和预设条件的构建，完整重启 Harness。若仍报同一错误，检查[当前 profile 的预设覆盖](docs/session-recovery.md#用户恢复步骤)，确认没有强制启用旧 `tool-workflow` 行。版本豁免无法恢复已移除的入口。
+
 ### PTC 模式无法启动试玩
 
 [#28](https://github.com/duduk233/miliastra-beyond-simulator/issues/28)：若宿主以 `node --input-type=module --eval ...` 启动，2.3.3 的试玩 Worker 会继承 `--input-type=module`。该参数只适用于字符串输入；Worker 的入口是文件 `worker.js`，因此 `qxqy_studio_play` 在 `start` 时即报 `ERR_INPUT_TYPE_NOT_ALLOWED`。共享 Controller 通过 `execArgv: []` 隔离宿主启动参数。安装含修复的 DSH 插件构建后，重启 Harness 生效。
 
-[回归用例](test/plugin.test.mjs) 验证带有 `--input-type=module` 的进程可以启动和停止试玩。`pnpm test:harness` 在 0.3 的官方 PTC 预设中用 `run_code` 编辑内存工程、启动和停止试玩，再从 HTTP 读取同一会话，核对它与普通会话各自的工程内容。测试使用只读文件沙箱。
+[回归用例](test/plugin.test.mjs) 验证带有 `--input-type=module` 的进程可以启动和停止试玩。`pnpm test:harness` 在 0.3 和 0.4 的官方 PTC 预设中用 `run_code` 编辑内存工程、启动和停止试玩，再从 HTTP 读取同一会话，核对它与普通会话各自的工程内容。测试使用只读文件沙箱。
 
 ### Desktop protobuf 导入失败
 
@@ -77,8 +86,10 @@ Desktop 拒绝页面子窗口时，编辑器先将代码和逻辑草稿提交到
 
 ## 验证入口与边界
 
-构建和安装检查见[分发验收](../DISTRIBUTION.md#验收入口与证据范围)。`test:packages` 覆盖 dsh-tools 0.1.0-rc.6、0.2.0-rc.2、0.2.1-rc.2、0.2.2-rc.1、0.3.0-rc.1、0.3.0-rc.2。`pnpm test:harness` 默认安装 0.3.0-rc.1，也可传入已安装 0.2 或 0.3 CLI 的 `lib/bin.js` 路径。请按所测 CLI 的 `engines.node` 选择 Node（Desktop 使用自带运行时）。浏览器语言验收另设 `QXQY_BROWSER`。
+构建和安装检查见[分发验收](../DISTRIBUTION.md#验收入口与证据范围)。`test:packages` 的 [dsh-tools 版本矩阵](../scripts/smoke-packages.mjs) 覆盖 0.1 至 0.4。`pnpm test:harness` 默认安装 0.4.0-rc.1，也可传入已安装 0.2、0.3 或 0.4 CLI 的 `lib/bin.js` 路径。请按所测 CLI 的 `engines.node` 选择 Node（Desktop 使用自带运行时）。浏览器语言验收另设 `QXQY_BROWSER`。
 
 `test/plugin.test.mjs` 与 `test/lifecycle.test.mjs` 只维护宿主协议、注册工具、会话隔离和 Worker 生命周期；共享编辑、存档、GIA 与 PNG 的功能回归归 Studio，安装包与真实 Harness 检查继续验证交付边界。
 
-Windows 真实 Web 宿主已验证预设恢复、工具、附件、试玩和重启，覆盖 Node 24.21.0 / Harness 0.2.1-rc.2，以及 Node 24.22.3 / Harness 0.2.2-rc.1、0.2.2-rc.5、0.2.3-alpha.2、0.3.0-rc.1、0.3.0-rc.2（`observed / simulator / not_required`）。0.3.0-rc.1 另用 Edge 验证模拟器标签、语言切换、脚本草稿、示例工程切换和独立试玩页；0.3.0-rc.2 已在临时 profile 完成安装、启动和预设声明加载。访客权限使用模拟身份测试。未覆盖真实模型、Agent Team、完整签名 Desktop、Linux/macOS、SSH 或子路径 public-url 部署。Windows 隔离 Git 安装可用 `npm_config_package_import_method=copy` 避免已加载 Canvas DLL 的 unlink/EPERM 冲突。
+macOS arm64 / Node 24.24.0 隔离 Web 宿主通过[会话与工具回归](../scripts/smoke-harness-probe.mjs)。0.4.0-rc.1 可恢复原预设会话，Workflow 和 Ralph 均未注册，原生工具与 PTC 试玩可用。0.3.0-rc.1 仍注册一次 Workflow。0.4.0-rc.1 另用无头 Chromium 验证编辑器标签、语言、脚本草稿、示例切换和独立试玩页（`observed / simulator / not_required`）。0.4.0 正式版仅检查清单准入。
+
+Windows 真实 Web 宿主已验证预设恢复、工具、附件、试玩和重启，覆盖 Node 24.21.0 / Harness 0.2.1-rc.2，以及 Node 24.22.3 / Harness 0.2.2-rc.1、0.2.2-rc.5、0.2.3-alpha.2、0.3.0-rc.1、0.3.0-rc.2（`observed / simulator / not_required`）。0.3.0-rc.1 另用 Edge 验证模拟器标签、语言切换、脚本草稿、示例工程切换和独立试玩页；0.3.0-rc.2 已在临时 profile 完成安装、启动和预设声明加载。访客权限使用模拟身份测试。未覆盖真实模型、Agent Team、完整签名 Desktop、Linux、SSH 或子路径 public-url 部署。Windows 隔离 Git 安装可用 `npm_config_package_import_method=copy` 避免已加载 Canvas DLL 的 unlink/EPERM 冲突。

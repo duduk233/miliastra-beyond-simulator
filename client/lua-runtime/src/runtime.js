@@ -5,6 +5,7 @@ import {
   setHostGlobal, pushGlobalCall, withLuaScope, createScriptEnvironment,
 } from './lua-bridge.js'
 import { Control, DEEP_DIRTY_FIELDS, FLOAT32_FIELDS, luaFieldAccess, luaHasMethod, printTree, walk } from './scene.js'
+import { gridBindings, sameGridBindings } from './grid.js'
 import { Tween, TweenSequence } from './tween.js'
 import { packRgba, unpackRgba } from './color.js'
 import { buildEnumTree, makeEnumItem, canonicalEnumItem } from './enums.js'
@@ -121,6 +122,10 @@ export class LuaRuntime {
     this.controlsById = new Map()
     this.roots = []
     this.templates = new Map()
+    this.cursorContainers = new Set()
+    this.cursorRecenterPending = false
+    this.freeCursorSlots = new Map()
+    this.simulatedClicks = []
     this.scriptFiles = new Map()
     this.requireAliases = new Map()
     // Each mount owns a module cache in the player's shared VM.
@@ -150,6 +155,8 @@ export class LuaRuntime {
     this._nextControlId += 1
     return id
   }
+
+  get lastControlId() { return this._nextControlId - 1 }
 
   resolveScriptMappingId(value) {
     const id = Number(value)
@@ -200,11 +207,43 @@ export class LuaRuntime {
     return !owner || this.scriptCanRun(owner)
   }
 
-  cursorEventsEnabled(control) {
-    for (let current = control; current; current = current.parent) {
-      if (current.kind === 'container' && current.showCursor === true) return true
+  activeCursorContainer() {
+    // A hidden sibling (including a container inside a reference) can keep
+    // the cursor unlocked. Each player owns a separate Runtime.
+    for (const c of this.cursorContainers) {
+      if (c.activeInHierarchy) return c
     }
-    return false
+    return null
+  }
+
+  cursorEventsEnabled() {
+    return this.activeCursorContainer() !== null
+  }
+
+  // Closing the last active cursor can move the physical mouse even when
+  // Lua reopens it in the same callback. Do not dispatch hover mid-callback.
+  noteCursorLock() {
+    if (!this.cursorEventsEnabled()) this.cursorRecenterPending = true
+  }
+
+  simulateCursorClick(control) {
+    if (!control.alive || !control.activeInHierarchy) return
+    const click = { target: control }
+    const bindings = gridBindings(control)
+    this.simulatedClicks.push(click)
+    try {
+      const data = this.makeCursorEventData({})
+      for (const name of ['CursorDown', 'CursorUp', 'CursorClick']) {
+        if (!sameGridBindings(click.target, bindings, control)) break
+        click.target.emitCursor(name, data)
+      }
+    } finally { this.simulatedClicks.pop() }
+  }
+
+  // A gesture can outlive a Lua instance. Only share an input slot; never
+  // reuse the Control, its id, widget state, scripts or listener lists.
+  resolveCursorTarget(control) {
+    return control?.alive ? control : control?._cursorSlot?.current ?? null
   }
 
   registerTemplate(prefabIndex, spec) {
@@ -234,18 +273,49 @@ export class LuaRuntime {
   addRoot(spec) {
     const root = spec instanceof Control ? spec : new Control(this, spec)
     this.roots.push(root)
-    walk(root, (c) => this.controlsById.set(c.Id, c))
     // JOINT73L: the new root is not enumerated during its initial OnStart.
     root._mounting = true
-    try { this.mountSpecScripts(spec, root) }
+    try { this.registerControlTree(spec, root) }
     finally { root._mounting = false }
     return root
   }
 
-  mountSpecScripts(spec, control) {
-    if (spec instanceof Control) return
+  registerControlTree(spec, control) {
+    // Register the original tree first. A bound reference owns an ordinary
+    // template instance already reachable by the host's initial OnStart.
+    // Expansion happens once; reparenting or destroying that child is final.
+    const refs = [], instances = []
+    const register = c => {
+      this.controlsById.set(c.Id, c)
+      if (c.kind === 'container' && c.showCursor === true) this.cursorContainers.add(c)
+      if (c.kind === 'reference' && !c.children.length && c.referencedPrefabIndex) refs.push(c)
+    }
+    walk(control, register)
+    for (const ref of refs) {
+      const index = Number(ref.referencedPrefabIndex)
+      const template = this.templates.get(index)
+      if (!template || !Number.isSafeInteger(index) || index <= 0) continue
+      let ancestor = ref.parent, depth = 0
+      while (ancestor && depth < 128 && !(ancestor._fromTemplate && ancestor.prefabIndex === index)) {
+        ancestor = ancestor.parent
+        depth++
+      }
+      if (ancestor || instances.length >= 4096) {
+        this.log('warn', `Skipped recursive or excessive template reference: ${index}`)
+        if (instances.length >= 4096) break
+        continue
+      }
+      const child = this.attachTemplate(index, template, ref)
+      instances.push([template, child])
+      walk(child, register)
+    }
+    this.mountSpecScripts(spec, control, instances)
+  }
+
+  mountSpecScripts(spec, control, instances) {
     const hasScripts = (node) => (node.scripts?.length || 0) > 0 || (node.children || []).some(hasScripts)
-    if (!spec || !hasScripts(spec)) return
+    const ownScripts = spec && !(spec instanceof Control) && hasScripts(spec)
+    if (!ownScripts && !instances.length) return
     const savedPhase = this.lifecyclePhase
     try {
       // Bind by original object, not by the index remaining after a parent's
@@ -255,7 +325,8 @@ export class LuaRuntime {
         if (node.scripts?.length) mounts.push([node, target])
         for (const [i, child] of (node.children || []).entries()) collect(child, target.children[i])
       }
-      collect(spec, control)
+      if (ownScripts) collect(spec, control)
+      for (const [template, child] of instances) collect(template, child)
       for (const [node, target] of mounts) {
         for (const script of node.scripts || []) {
           if (!target.alive) break
@@ -752,6 +823,12 @@ export class LuaRuntime {
     if (phase === 'OnInit' || phase === 'OnDestroy') return null
     const spec = this.templates.get(Number(prefabIndex))
     if (!spec || !parent?.alive || parent._destroying) return null
+    const control = this.attachTemplate(Number(prefabIndex), spec, parent)
+    this.registerControlTree(spec, control)
+    return control
+  }
+
+  attachTemplate(prefabIndex, spec, parent) {
     const control = new Control(this, {
       ...spec,
       Id: this.nextControlId(),
@@ -763,8 +840,19 @@ export class LuaRuntime {
     // child lists front-to-back; only raise this new root, before its scripts
     // run so their explicit sibling changes remain authoritative.
     control.SetAsLastSibling()
-    walk(control, (child) => this.controlsById.set(child.Id, child))
-    this.mountSpecScripts(spec, control)
+    if (control.kind === 'cursor' || control.kind === 'button') {
+      // 7.3 PC: physical capture follows FIFO reuse within a template. A
+      // synchronous simulated click follows the first matching replacement
+      // created after destruction inside that call (also with spare slots).
+      const free = this.freeCursorSlots.get(prefabIndex) || []
+      this.freeCursorSlots.set(prefabIndex, free)
+      control._cursorSlot = free.shift() ?? {}
+      control._cursorSlot.current = control
+      for (const click of this.simulatedClicks) {
+        const old = click.target
+        if (!old.alive && old._cursorSlot && old.prefabIndex === prefabIndex && old.kind === control.kind) click.target = control
+      }
+    }
     return control
   }
 
@@ -807,6 +895,11 @@ export class LuaRuntime {
     for (const script of control.scripts.slice()) this.unmountScript(script)
     for (const child of control.children.slice()) this._destroyControlTree(child)
     control.alive = false
+    if (this.cursorContainers.delete(control) && control.activeInHierarchy) this.noteCursorLock()
+    if (control._cursorSlot) {
+      control._cursorSlot.current = null
+      this.freeCursorSlots.get(control.prefabIndex).push(control._cursorSlot)
+    }
     if (control._luaControlRef != null) {
       if (this.L && !this.L.vm.failed) lauxlib.luaL_unref(this.L, LUA_REGISTRYINDEX, control._luaControlRef)
       control._luaControlRef = null
@@ -855,6 +948,7 @@ export class LuaRuntime {
     walk(control, (child) => affected.push({ control: child, was: child.activeInHierarchy }))
     control.active = !!nextActive
     control.markPlayDirty(true)
+    if (!nextActive && affected.some(({ control:c, was }) => was && this.cursorContainers.has(c))) this.noteCursorLock()
     for (const item of affected) {
       const now = item.control.activeInHierarchy
       if (item.was === now) continue
@@ -1652,7 +1746,7 @@ export class LuaRuntime {
     }
   }
 
-  injectKey(typeName) {
+  injectKey(typeName, { trackCursorOrder = false } = {}) {
     if (this.focus?.activeInHierarchy && this.focus.interactable !== false) {
       if (typeName === 'ControllerMenuConfirmKeyDown') this.emitNavigation(this.focus, 'Confirm')
       if (typeName === 'ControllerMenuBackKeyDown') this.emitNavigation(this.focus, 'Cancel')
@@ -1671,9 +1765,18 @@ export class LuaRuntime {
       if (control.alive && control.activeInHierarchy && control.keyListeners.has(typeName) && control.emitKey(typeName)) return barrier ? blocked : true
       return barrier ? blocked : false
     }
-    for (const root of [...this.roots].reverse()) {
-      if (dispatch(root) === blocked) break
-    }
+    // The PC stationary ray immediately following a key can see a group
+    // reappear before a sibling change takes effect (TIDE73 I, overlap P5).
+    // Only the caller doing that pass needs the old order. Never modify the
+    // live tree, key priority, ordinary geometric queries or the next frame.
+    const previous = this._keyHover
+    const hover = this._keyHover = trackCursorOrder ? { shown: new Set(), order: new Map() } : null
+    try {
+      for (const root of [...this.roots].reverse()) {
+        if (dispatch(root) === blocked) break
+      }
+      return hover?.order
+    } finally { this._keyHover = previous }
   }
 
   injectCursor(control, typeName, data) {
@@ -1682,7 +1785,7 @@ export class LuaRuntime {
       this.cursor.x = event.x
       this.cursor.y = event.y
     }
-    control.emitCursor(typeName, event)
+    if (this.cursorEventsEnabled()) control.emitCursor(typeName, event)
   }
 
   getVar(entityType, name) {
@@ -1780,6 +1883,8 @@ export class LuaRuntime {
     this.audios.clear()
     this.audioHistory.length = 0
     this.audioWarnings.clear()
+    this.freeCursorSlots.clear()
+    this.cursorContainers.clear()
   }
 }
 

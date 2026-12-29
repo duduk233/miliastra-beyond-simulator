@@ -52,6 +52,13 @@ export async function smokeDshTools(workspace) {
     assertSimulatorTools(tools)
     const before = (await call('qxqy_studio_get')).value
     assert.equal(before.workspace.path, workspace)
+    const target = (await call('qxqy_studio_query', { id: 'n2', inspect: true })).value
+    assert.equal(target.inspector.id, 'n2')
+    const preview = (await call('qxqy_studio_batch', { assetType: target.assetType, expectedRevision: target.version,
+      dryRun: true, ops: [{ op: 'set', id: 'n2', key: 'text', value: 'Preview' }], query: { id: 'n2' } })).value
+    assert.equal(preview.version, before.version)
+    assert.equal(preview.dryRun, true)
+    assert.equal(preview.query.rows[0].text, 'Preview')
     await call('qxqy_studio_patch', { op: { op: 'renameSave', name: 'Tool pipeline', expectedRevision: before.version } })
     assert.equal((await call('qxqy_studio_get')).value.save.name, 'Tool pipeline')
     assert.equal((await call('qxqy_studio_get', {}, { ...agent, id: 'other-session' })).value.save.name, '未命名存档')

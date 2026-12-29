@@ -6,7 +6,7 @@ import { createNode, walk } from '../ui/authoring.js'
 import { GUID_BASE, assertExportGuid, collectUsedGuids, isStoredGuid, isValidGuid, nextControlGuid, nextFreeGuid } from './guid.js'
 import { ensureClientAssetIndices, isValidAssetIndex } from './asset-indices.js'
 import { collectClientNodes } from './client-order.js'
-import { keyHintWireCode } from '../key-hints.js'
+import { isKeyboardHint73, keyHintWireCode } from '../key-hints.js'
 import { IMAGE_FILL_ORIGINS } from './raw-fields.js'
 
 export { GUID_BASE, collectUsedGuids, isValidGuid, nextFreeGuid }
@@ -110,7 +110,7 @@ message ImageConfig {
   int32 enableMask = 501; int32 field502 = 502; int32 field503 = 503; int32 field504 = 504; int32 field505 = 505;
   int32 field506 = 506; int32 field507 = 507; int32 field508 = 508; int32 enableSoftEdge = 509; int32 softEdgePixel = 510;
   SliceVector border = 511; float field512 = 512; float field513 = 513; int32 enableFill = 514;
-  int32 fillType = 515; int32 reverseMask = 516;
+  int32 fillType = 515; int32 reverseMask = 516; int32 hideImage = 517;
   message SliceVector { float field501 = 501; float field502 = 502; }
 }
 message FooterSlot { int32 field505 = 505; }
@@ -211,7 +211,7 @@ function guidWalkNodes(project) {
   return nodes
 }
 
-export function assignGuids(project, used = new Set(), { preserveLegacy = false } = {}) {
+export function assignGuids(project, used = new Set(), { preserveLegacy = false, writeBack = true } = {}) {
   const map = new Map()
   const pending = []
   const nodes = guidWalkNodes(project)
@@ -220,7 +220,7 @@ export function assignGuids(project, used = new Set(), { preserveLegacy = false 
     const guid = Number(node.guid)
     if ((preserveLegacy ? isStoredGuid(guid) : isValidGuid(guid)) && !used.has(guid)) {
       used.add(guid)
-      node.guid = guid
+      if (writeBack) node.guid = guid
       map.set(node.id, guid)
     } else {
       pending.push(node)
@@ -229,7 +229,7 @@ export function assignGuids(project, used = new Set(), { preserveLegacy = false 
   for (const node of pending) {
     const guid = nextControlGuid(node.kind, used)
     used.add(guid)
-    node.guid = guid
+    if (writeBack) node.guid = guid
     map.set(node.id, guid)
   }
   return map
@@ -352,7 +352,6 @@ function typeData(node, guid, guidById, warnings) {
   }
   if (node.kind === 'image') {
     const imageSlotType = ![0, 1].includes(raw.imageSlotType ?? 0) ? raw.imageSlotType : node.imageType === 'Stretch' ? 1 : 0
-    if (node.imageType == null && node.imageSource === 'StaticReference' && node.imageId > 100006) warnings.push(`${node.name}: 图片类型随素材边界自动选择，GIA 按基础导出；需要拉伸请先明确选择或在 Lua 设置 imageType。`)
     if (node.imageSource && node.imageSource !== 'StaticReference') {
       warnings.push(`${node.name}: 图片来源 ${node.imageSource} 仅保存在 JSON，尚未映射到 GIA；请在 Lua 中用 SetImage(Enum.ImageSource.${node.imageSource}, ${node.imageId}) 设置。`)
     }
@@ -375,6 +374,7 @@ function typeData(node, guid, guidById, warnings) {
       field513: finiteNumber(node.verticalSoftRange, 85),
       fillType,
       ...(node.enableMask ? { enableMask: 1 } : {}),
+      ...(node.enableMask && node.hideImage ? { hideImage: 1 } : {}),
       ...(node.enableSoftEdge ? { enableSoftEdge: 1 } : {}),
       ...(node.softEdgeMode === 'Pixel' ? { softEdgePixel: 1 } : {}),
       ...(node.enableFill && fillType ? { enableFill: 1 } : {}),
@@ -606,9 +606,14 @@ function rootModeFields(project) {
   return Number.isSafeInteger(modeFlag) && modeFlag >= 0 ? { modeFlag } : {}
 }
 
-function exportGameVersion(project) {
-  const version = project.meta?.gameVersion
-  return !version || version === '7.0.50' ? DEFAULT_GIA_GAME_VERSION : version
+function exportGameVersion(project, templates) {
+  const version = project.meta?.gameVersion || templates?.meta?.gameVersion
+  const base = !version || version === '7.0.50' ? DEFAULT_GIA_GAME_VERSION : version
+  const uses73 = node => (node.kind === 'image' && node.enableMask && node.hideImage)
+    || (node.kind === 'keyhint' && isKeyboardHint73(node.keyboardKeyCode ?? node.giaRaw?.keyHintField501))
+    || node.children?.some(uses73)
+  if (/^7\.[012]\./.test(base) && (uses73(project.root) || (templates && uses73(templates.root)))) return '7.3.0'
+  return base
 }
 
 function buildClientTemplateRootObject(project, guidById, warnings, filePath, scripts = []) {
@@ -710,7 +715,7 @@ export function exportCombinedGia(serverProject, clientProject, options = {}) {
     graph: [...serverRoot.graph, ...clientRoot.graph],
     accessories: [...serverRoot.accessories, ...clientRoot.accessories],
     filePath,
-    gameVersion: exportGameVersion({ meta: { gameVersion: serverProject.meta?.gameVersion || clientProject?.meta?.gameVersion } }),
+    gameVersion: exportGameVersion(serverProject, clientProject),
     ...rootModeFields(serverProject),
   }
   const out = encodeAndValidate(rootObject, validateServerGiaCompatibility)
@@ -1146,6 +1151,7 @@ function materializeControlForest(units, { reverseSiblings = false, idOffset = 0
         // is transparent black. Use editor defaults only for a missing slot.
         imageColor: imageSlot ? ((imageSlot.field502 ?? 0) >>> 0) : 0xffffffff,
         enableMask: image?.enableMask === 1,
+        hideImage: image?.hideImage === 1,
         enableSoftEdge: image?.enableSoftEdge === 1, enableFill: image?.enableFill === 1,
         softEdgeMode: image?.softEdgePixel === 1 ? 'Pixel' : 'Percentage',
         // A present but empty vector is (0, 0), including explicit zeros that

@@ -70,10 +70,10 @@ export class ControlGuidSync {
     }
   }
 
-  apply({ planId, expectedRevision }) {
+  apply({ planId, expectedRevision }, options) {
     const plan = this.plan
     if (!plan || plan.id !== planId) throw new Error('请先预览 Lua 索引同步')
-    if (expectedRevision !== this.controller.get().version) throw new Error('revision conflict: 请重新预览')
+    if (expectedRevision !== this.controller.studio.info().version) throw new Error('revision conflict: 请重新预览')
     const fresh = this.inspect()
     if (fresh.fingerprint !== plan.fingerprint) throw new Error('源码、文件或索引已变化，请重新预览')
     if (plan.issues.length || plan.rows.some(row => row.issues.length)) throw new Error('源码文件或索引映射存在冲突，请交给 AI 核对；本次没有修改脚本')
@@ -108,7 +108,7 @@ export class ControlGuidSync {
       throw new Error(`${errorReason(error)}${failed.length ? `；回滚失败，请从 .qxqy-guid-sync-backups/${plan.id} 恢复：${failed.join('、')}` : '；存档未提交，已写入的项目文件已回滚'}`, { cause: error })
     }
     this.plan = null
-    return { ...this.controller.get(), controlGuidSyncResult: {
+    return { ...this.controller.get(options), controlGuidSyncResult: {
       replacements: plan.rows.reduce((sum, row) => sum + row.edits.length, 0),
       scripts: plan.rows.filter(row => row.edits.length).length, projectFiles: changed.length,
       backupRoot: `.qxqy-guid-sync-backups/${plan.id}`,

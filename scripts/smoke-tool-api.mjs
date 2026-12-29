@@ -4,7 +4,9 @@ import assert from 'node:assert/strict'
 
 export function assertSimulatorTools(tools, scope) {
   const names = toolSchemas(tools, scope).map(tool => tool.name).filter(name => name.startsWith('qxqy_'))
-  assert.equal(names.length, 15)
+  assert.equal(names.length, 17)
+  assert.ok(names.includes('qxqy_studio_query'))
+  assert.ok(names.includes('qxqy_studio_batch'))
   assert.equal(new Set(names).size, names.length)
   assert.ok(names.includes('qxqy_studio_play_annotate'))
 }

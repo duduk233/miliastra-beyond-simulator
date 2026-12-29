@@ -3,10 +3,11 @@
 import { SimulatorController } from './lib/controller.js'
 import { agentTools } from '../studio/agent-tools.js'
 import { runProjectTool } from '../studio/host/agent-tools.js'
-import { diffControlTrees } from '../studio/host/videos.js'
+import { createVideoComparison } from '../studio/host/videos.js'
 import { videoFrame } from '../studio/play/video-timeline.js'
 import { listWorkspaceArchives, resolveWorkspaceRoot } from './lib/workspace.js'
-import { createPreviewClient } from './lib/preview.js'
+import { createPreviewClient, requireVideoLayout } from './lib/preview.js'
+import { snapshotOptions, snapshotResult } from './lib/snapshot.js'
 import manifest from './package.json' with { type: 'json' }
 
 const SERVER_NAME = 'beyond-simulator-mcp'
@@ -44,7 +45,7 @@ const requests = new Map()
 const tools = agentTools('mcp')
 
 function jsonText(value) {
-  const text = JSON.stringify(value, null, 2)
+  const text = JSON.stringify(value)
   return text === undefined ? 'null' : text
 }
 
@@ -63,14 +64,14 @@ function controllerFor(handle) {
 }
 
 function projectSummary(handle, controller, openedPath = '') {
-  const snapshot = controller.get()
+  const { name, version, activeAssetType } = controller.studio.info()
   return {
     handle,
     workspace: workspaceRoot,
     path: openedPath ? openedPath.replaceAll('\\', '/') : '',
-    name: snapshot.save?.name || '',
-    revision: snapshot.version,
-    activeAssetType: snapshot.asset?.type || '',
+    name,
+    revision: version,
+    activeAssetType,
   }
 }
 
@@ -109,7 +110,7 @@ async function callTool(name, args = {}, signal) {
       if (op === 'show') {
         if (job?.videoId === videoId) {
           await controller.play('video', { op: 'show', videoId }, signal)
-          await preview.status(signal)
+          requireVideoLayout(await preview.status(signal), job.track)
           const saved = await controller.play('video', { op: 'save', videoId }, signal)
           const result = await preview.video({ ...saved, op: 'publish', track: job.track }, signal)
           job.published = true
@@ -129,37 +130,26 @@ async function callTool(name, args = {}, signal) {
         throw new Error('Expected a ready videoId')
       }
       if (op === 'diff') {
-        const baseJob = controller.videos.findReadyJob(args.args.baseVideoId)
+        const { baseVideoId, at } = args.args
+        const baseJob = controller.videos.findReadyJob(baseVideoId)
         const targetJob = controller.videos.findReadyJob(videoId)
-        if (!baseJob && targetJob) {
-          const webBase = await preview.video({ op: 'status', videoId: args.args.baseVideoId }, signal)
-          if (webBase?.status !== 'ready') throw new Error('Expected a ready baseVideoId')
-          const times = args.args.at != null
-            ? [Number(args.args.at)]
-            : (webBase.markers?.length ? webBase.markers : [Math.min(webBase.duration, targetJob.track.duration)])
-          const frames = []
-          const allChanges = []
-          for (const requestedAt of times) {
-            const baseAt = args.args.at != null ? requestedAt : Math.min(requestedAt, webBase.duration)
-            const targetAt = args.args.at != null ? requestedAt : Math.min(requestedAt, targetJob.track.duration)
-            const baseFrame = await preview.video({ op: 'frame', videoId: args.args.baseVideoId, at: baseAt }, signal)
-            const targetFrame = videoFrame(targetJob.track, targetAt)
-            const changes = diffControlTrees(baseFrame.tree, targetFrame.tree)
-            const canonicalAt = baseFrame.state.videoTime
-            frames.push({ at: canonicalAt, baseTime: baseFrame.state.time, targetTime: targetFrame.state.time, changes: changes.slice(0, 200), truncated: changes.length > 200 })
-            for (const item of changes) if (allChanges.length < 500) allChanges.push({ at: canonicalAt, ...item })
-          }
-          const totalChanges = frames.reduce((sum, f) => sum + f.changes.length, 0)
-          return { baseVideoId: args.args.baseVideoId, videoId, changed: totalChanges > 0, totalChanges, frames, changes: allChanges }
+        if (!baseJob && !targetJob) return preview.video(args.args, signal)
+        let markers
+        if (baseJob?.published && at == null) {
+          const webBase = await preview.video({ op: 'status', videoId: baseVideoId }, signal).catch(() => null)
+          markers = webBase?.markers
         }
-        if (!baseJob || !targetJob) return preview.video(args.args, signal)
-        if (baseJob.published && args.args.at == null) {
-          const webBase = await preview.video({ op: 'status', videoId: baseJob.videoId }, signal).catch(() => null)
-          if (webBase?.markers?.length) {
-            return controller.play('video', { ...args.args, markers: webBase.markers }, signal)
-          }
+        if (baseJob && targetJob) return controller.play('video', { ...args.args, markers }, signal)
+        const remote = await preview.video({ op: 'status', videoId: baseJob ? videoId : baseVideoId }, signal)
+        if (remote?.status !== 'ready') throw new Error(`Expected a ready ${baseJob ? 'videoId' : 'baseVideoId'}`)
+        const comparison = createVideoComparison(baseJob ? {
+          videoId: baseVideoId, duration: baseJob.track.duration, markers: markers ?? baseJob.track.marks.map(m => m.at),
+        } : remote, targetJob ? { videoId, duration: targetJob.track.duration } : remote, at)
+        for (const [baseAt, targetAt] of comparison.samples) {
+          const frame = await preview.video({ op: 'frame', videoId: remote.videoId, at: baseJob ? targetAt : baseAt }, signal)
+          comparison.add(baseJob ? videoFrame(baseJob.track, baseAt) : frame, targetJob ? videoFrame(targetJob.track, targetAt) : frame)
         }
-        return controller.play('video', args.args, signal)
+        return comparison.result()
       }
       // Web owns edits after publication. Browser recordings can also be
       // reviewed by their explicit ID without switching the active project.
@@ -167,12 +157,13 @@ async function callTool(name, args = {}, signal) {
         return preview.video(args.args, signal)
       }
     }
-    const value = await runProjectTool(controller, name, args, signal, 'mcp', body => preview.review(body, signal))
+    const options = snapshotOptions(name, args)
+    const value = await runProjectTool(controller, name, args, signal, 'mcp', body => preview.review(body, signal), options)
     if (name === 'qxqy_project_save') return {
       ...value,
       preview: { status: 'not-requested', message: 'Saved to disk. Call qxqy_preview_open with the returned path to switch or confirm the Web preview.' },
     }
-    return value
+    return snapshotResult(value, options)
   })
 }
 

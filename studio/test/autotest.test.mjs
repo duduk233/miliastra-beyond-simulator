@@ -3,10 +3,276 @@ import assert from 'node:assert/strict'
 import { createStudio } from '../index.js'
 import { normalizeCase } from '../autotest/format.js'
 import { evaluateAssert } from '../autotest/assert.js'
+import { failureText } from '../play/case-controls.js'
 
 function addRootScript(studio, path, source) {
   studio.patch({ op: 'addScript', controlId: 'n1', controlAsset: 'server-control-template', path, source })
 }
+
+const callbackTrace = `
+  local u = 0
+  function OnStart()
+    script:EnableUpdate(true)
+    for _,edge in ipairs({'JumpKeyDown','JumpKeyUp','MoveRightKeyDown'}) do
+      script.object:AddKeyEventListener(Enum.KeyEventType['Keyboard'..edge], function() print(u,edge) end)
+    end
+  end
+  function OnUpdate(dt)
+    u = u + 1
+    print(u,math.floor(dt*1000000+.5))
+  end`
+
+test('measured update stream preserves order, pauses, final idle updates and replay history', t => {
+  const studio = createStudio()
+  t.after(() => studio.playStop())
+  addRootScript(studio, 'trace', callbackTrace)
+  const event = (update, edge) => ({ kind:'key', update, source:'device', key:`Keyboard${edge}` })
+  const raw = { dt:1/60, updateDts:[.016, .017, 0, .036, .015],
+    events:[event(2,'JumpKeyUp'), event(0,'JumpKeyDown'), event(2,'MoveRightKeyDown'), event(3,'JumpKeyDown')],
+    asserts:[{ update:2, kind:'log', contains:'2\tMoveRightKeyDown' }, { at:.05, kind:'log', contains:'4\t36000' }] }
+  const report = studio.playRunCase(raw)
+  assert.equal(report.passed, true, JSON.stringify(report.results))
+  assert.equal(report.frame,5)
+  assert.ok(Math.abs(report.snapshot.time - .084) < 1e-9)
+  assert.deepEqual(report.snapshot.logs.map(l=>l.text), [
+    '0\tJumpKeyDown','1\t16000','2\t17000','2\tJumpKeyUp','2\tMoveRightKeyDown',
+    '3\t0','3\tJumpKeyDown','4\t36000','5\t15000',
+  ])
+  const saved = JSON.parse(JSON.stringify(studio.playSaveCase()))
+  assert.deepEqual(saved.updateDts,raw.updateDts)
+  assert.deepEqual(saved.events.map(r=>r.update),[0,2,2,3])
+  assert.equal(saved.events[2].source,'device')
+  assert.deepEqual(studio.playHistory().case,saved)
+  assert.deepEqual(studio.playRunCase(saved).snapshot.logs, report.snapshot.logs)
+  const fail = studio.playRunCase({ ...raw, asserts:[{ update:2, kind:'log', contains:'3\t0' }] })
+  assert.equal(fail.passed,false)
+  assert.equal(fail.frame,2)
+  assert.equal(fail.results[0].update,2)
+  assert.ok(Math.abs(fail.failedAt-.033) < 1e-9)
+  studio.playStep(.019)
+  studio.playKey('KeyboardJumpKeyDown')
+  const prefix = studio.playHistory().case
+  assert.deepEqual(prefix.updateDts,[.016,.017,.019])
+  assert.deepEqual(prefix.events.map(r=>r.update),[0,2,2,3])
+  assert.deepEqual(studio.playRunCase(prefix).snapshot.logs.slice(-2).map(l=>l.text),['3\t19000','3\tJumpKeyDown'])
+})
+
+test('stopAtUpdate includes the selected batch, separates zero-dt neighbors and preserves the original case', t => {
+  const s = createStudio()
+  t.after(() => s.playStop())
+  const point = { x: 800, y: 450 }, other = { x: 500, y: 590 }
+  const spec = { updateDts: [.016, 0, .02], events: [
+    { kind: 'pointer', update: 0, type: 'down', ...point },
+    { kind: 'pointer', update: 1, type: 'move', ...other },
+    { kind: 'pointer', update: 2, type: 'up', ...other },
+  ], asserts: [
+    { kind: 'hit', update: 1, ...other, equals: '光标检测区域', cursor: { dragging: true, capture: { name: '预设按钮' } } },
+    { kind: 'hit', update: 2, ...other, equals: '光标检测区域', cursor: { dragging: false, capture: null } },
+  ] }
+  const original = structuredClone(spec)
+  const stop = stopAtUpdate => s.playRunCase(spec, { stopAtUpdate })
+  for (const [n, checks, time, owner, dragging] of [
+    [0, 0, 0, '预设按钮', false], [1, 1, .016, '预设按钮', true], [2, 2, .016, null, false], [3, 2, .036, null, false],
+  ]) {
+    const r = stop(n)
+    assert.deepEqual([r.passed, r.failedAt, r.stoppedAtUpdate, r.lastUpdate, r.results.length, r.snapshot.paused],
+      [n === 3 ? true : null, null, n, 3, checks, true])
+    const state = s.playGet({ inspect: true })
+    assert.equal(state.paused, true)
+    assert.equal(state.update, n)
+    assert.ok(Math.abs(state.time - time) < 1e-9)
+    assert.equal(state.cursor.capture?.name ?? null, owner)
+    assert.equal(state.cursor.dragging, dragging)
+    assert.deepEqual(state.cursor, s.playGet({ probe: point }).probe.cursor)
+    const prefix = s.playSaveCase()
+    assert.deepEqual(prefix.updateDts, spec.updateDts.slice(0, n))
+    assert.deepEqual(prefix.events.map(e => e.payload.type), ['down', 'move', 'up'].slice(0, n + 1))
+    if (n === 1) {
+      for (const bad of [-1, 1.5, 4, true, null, '2', [], Number.MAX_SAFE_INTEGER + 1]) {
+        assert.throws(() => stop(bad), /stopAtUpdate/)
+      }
+      assert.equal(s.playGet().audio.sessionId, state.audio.sessionId)
+      assert.deepEqual(s.playSaveCase(), prefix)
+      assert.deepEqual(s.playGet({ probe: other }).probe.cursor, state.cursor)
+    }
+  }
+  assert.deepEqual(spec, original)
+  const fail = s.playRunCase({ ...spec, asserts: [{ kind: 'log', update: 1, contains: 'missing' }] }, { stopAtUpdate: 2 })
+  assert.deepEqual([fail.passed, fail.stoppedAtUpdate, fail.failedAt, fail.snapshot.paused], [false, 1, .016, true])
+  const full = s.playRunCase(spec)
+  assert.deepEqual([full.passed, full.frame, full.snapshot.paused, full.stoppedAtUpdate], [true, 3, false, undefined])
+  const legacy = s.playRunCase({ dt: .02, events: [
+    { kind: 'pointer', t: .019, type: 'down', ...point }, { kind: 'pointer', t: .05, type: 'up', ...point },
+  ] }, { stopAtUpdate: 2 })
+  assert.deepEqual([legacy.passed, legacy.stoppedAtUpdate, legacy.lastUpdate], [null, 2, 3])
+  assert.deepEqual(s.playSaveCase().updateDts, [.02, .02])
+  assert.deepEqual(s.playSaveCase().events.map(e => e.update), [1])
+})
+
+test('explicit update ordinals can use a fixed clock, and recording actual steps is opt-in', t => {
+  const s = createStudio()
+  t.after(() => s.playStop())
+  addRootScript(s,'fixed',callbackTrace)
+  const raw = { dt: 1/60, events:[{ kind:'key', key:'KeyboardJumpKeyUp', update:60 }],
+    asserts:[{ update:60, kind:'log', contains:'60\tJumpKeyUp' }] }
+  const report = s.playRunCase(raw)
+  assert.equal(report.passed,true)
+  assert.equal(report.frame,60)
+  assert.equal(normalizeCase(raw).events[0].t,1)
+  assert.equal(s.playHistory().events[0].t,report.snapshot.time)
+  s.playStart({recordUpdates:true})
+  s.playStep(.016); s.playKey('KeyboardJumpKeyDown'); s.playStep(.023)
+  const recorded = s.playHistory().case
+  assert.deepEqual(recorded.updateDts,[.016,.023])
+  assert.equal(recorded.events[0].update,1)
+  assert.deepEqual(s.playRunCase(recorded).snapshot.logs.map(l=>l.text),['1\t16000','1\tJumpKeyDown','2\t23000'])
+  const point = {probe:{x:800,y:450}}
+  assert.equal(s.playGet(point).probe.update,2)
+  s.playStep(0)
+  assert.equal(s.playGet(point).probe.update,3)
+  s.playStart(); s.playStep(.03); s.playKey('KeyboardJumpKeyDown')
+  const legacy = s.playHistory().case
+  assert.equal('updateDts' in legacy,false)
+  assert.equal('update' in legacy.events[0],false)
+  assert.equal('update' in s.playGet(point).probe,false)
+})
+
+test('a long fixed-step run can be saved on its accumulated clock and continued with live input', t => {
+  const s = createStudio()
+  t.after(() => s.playStop())
+  const update = 30 * 60 * 60
+  const spec = normalizeCase({ dt:1/60, events:[
+    { kind:'pointer', type:'down', update, x:800, y:450 },
+    { kind:'pointer', type:'move', t:1800, x:810, y:450 },
+  ], asserts:[
+    { kind:'hit', x:810, y:450, equals:'预设按钮', update },
+    { kind:'control', name:'图片', field:'imageIssue', equals:null, update },
+  ] })
+  const report = s.playRunCase(spec)
+  assert.equal(report.passed,true)
+  assert.equal(report.frame,update)
+  assert.ok(Math.abs(report.snapshot.time-1800)>1e-9)
+  s.playStep(0)
+  s.playPointer('up',810,450)
+  // A normalized fixed case has a nominal timestamp. The same assertion
+  // saved with measured history must carry its recorded update's time.
+  const checks = s.playSaveCase({ asserts:spec.asserts })
+  assert.deepEqual(spec.asserts.map(a=>a.at),[1800,1800])
+  assert.deepEqual(checks.asserts.map(a=>a.at),[report.snapshot.time,report.snapshot.time])
+  const wrong = { ...spec.asserts[0], at:1800+2e-9 }
+  assert.throws(() => s.playSaveCase({ asserts:[wrong] }),/at conflicts/)
+  assert.throws(() => s.playSaveCase({ asserts:[{ ...wrong, update:update+1, at:(update+1)/60 }] }),/at conflicts/)
+  assert.throws(() => s.playSaveCase({ updateDts:checks.updateDts, asserts:spec.asserts }),/at conflicts/)
+  assert.throws(() => normalizeCase({ ...spec, asserts:checks.asserts }),/at conflicts/)
+  const saved = JSON.parse(JSON.stringify(s.playSaveCase()))
+  assert.equal(saved.updateDts.length,update+1)
+  assert.deepEqual(saved.events.map(e=>[e.payload.type,e.update,e.t]),[
+    ['down',update,report.snapshot.time],['move',update,report.snapshot.time],['up',update+1,report.snapshot.time],
+  ])
+  assert.deepEqual(s.playHistory().case,saved)
+  const rerun = s.playRunCase(JSON.parse(JSON.stringify(checks)))
+  assert.equal(rerun.passed,true)
+  assert.equal(rerun.frame,update+1)
+  assert.throws(() => s.playSaveCase({ asserts:spec.asserts }),/at conflicts/)
+  assert.deepEqual(s.playSaveCase(),saved)
+})
+
+test('history keeps more than the snapshot tail and a recording endpoint cannot reach into a later session', t => {
+  const s = createStudio()
+  t.after(() => s.playStop())
+  s.playStart({recordUpdates:true})
+  for (let n=0; n<110; n++) s.playPointer('move',n,400,{observe:false})
+  s.playStep(.025)
+  const { audio, frame, time, historyCount, history } = s.playGet({compact:true})
+  assert.equal(history.length,100)
+  assert.equal(historyCount,110)
+  const endpoint = { sessionId:audio.sessionId, time, frame, historyCount }
+  const before = s.playSaveCase()
+  s.playPointer('down',109,400)
+  s.playStep(0)
+  s.playPointer('up',109,400)
+  const prefix = s.playHistory(undefined,endpoint)
+  assert.deepEqual(prefix.case,before)
+  assert.deepEqual(prefix.events,before.events)
+  prefix.events[0].payload.x = -1
+  prefix.case.updateDts[0] = 1
+  const full = s.playHistory()
+  assert.deepEqual(full.case,s.playSaveCase())
+  assert.equal(full.events[0].payload.x,0)
+  assert.deepEqual(full.case.updateDts,[.025,0])
+  assert.equal(full.events.length,112)
+  for (const invalid of [{time:.026},{frame:3},{historyCount:113}]) {
+    assert.throws(() => s.playHistory(undefined,{...endpoint,...invalid}),/Invalid playback history endpoint/)
+  }
+  s.playRunCase(before)
+  assert.throws(() => s.playHistory(undefined,endpoint),/Invalid playback history endpoint/)
+})
+
+test('update traces reject invalid timestamps and missing samples before replacing a session', t => {
+  const s = createStudio()
+  t.after(() => s.playStop())
+  s.playStart(); s.playStep(.1)
+  for (const updateDts of [null, false, '0.1', [-1], ['1'], [null], [NaN], [Infinity]]) {
+    assert.throws(() => s.playRunCase({ updateDts }), /updateDts/)
+  }
+  for (const update of [-1,.25,'0',null,2,Infinity]) {
+    assert.throws(() => s.playRunCase({ updateDts:[.01], events:[{kind:'pause', update}] }), /update/)
+    assert.throws(() => s.playRunCase({ updateDts:[.01], asserts:[{kind:'tree', name:'a', update}] }), /update/)
+  }
+  assert.throws(() => s.playRunCase({ updateDts:[.02], events:[{ kind:'pause', t:0, update:1 }] }), /update/)
+  assert.throws(() => s.playRunCase({ updateDts:[.02], asserts:[{ kind:'tree', name:'a', at:.03 }] }), /updateDts/)
+  assert.throws(() => s.playRunCase({ updateDts:[.02], queue:[] }), /queue/)
+  for(const data of [{type:'wheel',primaryAction:true},{type:'up',primaryAction:1},{type:'missing'}]) {
+    assert.throws(() => s.playRunCase({ events:[{kind:'pointer',x:1,y:2,...data}] }), /pointer|primaryAction/)
+  }
+  for (const bad of [null, false, [], '  ', NaN, Infinity]) {
+    assert.throws(() => s.playPointer('down',bad,2), /pointer\.x/)
+    assert.throws(() => s.playRunCase({ events:[{kind:'pointer',payload:{type:'up',x:1,y:bad}}] }), /pointer\.y/)
+    assert.throws(() => s.playRunCase({ asserts:[{kind:'hit',x:bad,y:2,equals:null}] }), /assert\.x/)
+  }
+  assert.deepEqual(s.playHistory().events,[])
+  assert.equal(s.playStatus().frame,1)
+})
+
+test('exceptions during replay leave the live player, held input and restart settings unchanged', t => {
+  const s = createStudio()
+  t.after(() => s.playStop())
+  const probe = {x:800,y:450}
+  s.playStart({playerCount:2,viewPlayerIndex:2,canvasId:'pc-16-9',recordUpdates:true})
+  s.playStep(.012)
+  s.playPointer('down',probe.x,probe.y)
+  s.playPause()
+  const before = s.playGet({probe})
+  const saved = s.playSaveCase()
+  for (const invalid of [
+    { keyHintDevice:'unknown' },
+    { events:[{kind:'resume'}, {kind:'serverSet',entityType:'Other',name:'X',value:1,update:2}] },
+  ]) {
+    assert.throws(() => s.playRunCase({canvasId:'mobile-16-9',playerCount:1,...invalid}),/device|EntityType/)
+    assert.deepEqual(s.playGet({probe}),before)
+    assert.deepEqual(s.playSaveCase(),saved)
+  }
+  const restarted = s.playStart()
+  assert.deepEqual([restarted.canvasId,restarted.playerCount,restarted.viewPlayerIndex],['pc-16-9',2,2])
+})
+
+test('recording a time-only replay records effective batches without changing legacy input times', t => {
+  const s = createStudio()
+  t.after(() => s.playStop())
+  addRootScript(s,'mixed',callbackTrace)
+  const raw = { dt:.02, events:[
+    { t:.006,kind:'key',key:'KeyboardJumpKeyDown' },
+    { t:.019,kind:'key',key:'KeyboardJumpKeyUp' },
+  ] }
+  s.playRunCase(raw)
+  assert.deepEqual(s.playHistory().events.map(e=>[e.t,e.update]),[[.006,undefined],[.019,undefined]])
+  s.playRunCase(raw,{recordUpdates:true})
+  assert.deepEqual(s.playSaveCase().events.map(e=>[e.t,e.update]),[[.02,1],[.02,1]])
+  const measured = s.playRunCase({...raw,updateDts:[.01,0,.02]})
+  const saved = s.playHistory().case
+  assert.deepEqual(saved.events.map(e=>[e.t,e.update]),[[.01,1],[.03,3]])
+  assert.deepEqual(s.playRunCase(saved).snapshot.logs,measured.snapshot.logs)
+})
 
 test('replay restores the starting seat, language and canvas and fires second-boundary inputs on frame 30', t => {
   const studio = createStudio()
@@ -32,6 +298,27 @@ test('replay restores the starting seat, language and canvas and fires second-bo
   assert.equal(studio.playGet().server.vars.Player2.First.value, 123)
 })
 
+test('a failed image check identifies the instance and distinguishes a missing field or control from null', t => {
+  const studio = createStudio()
+  t.after(() => studio.playStop())
+  const [pic] = studio.playStart({ controlNames: ['图片'] }).controls
+  const run = check => studio.playRunCase({ events: [], asserts: [
+    { kind: 'control', name: '图片', field: 'imageIssue', equals: null, ...check },
+  ] }).results[0]
+  assert.equal(run({}).ok, true)
+  const wrong = run({ equals: 'empty-image' })
+  assert.equal(wrong.ok, false)
+  assert.equal(wrong.actual, null)
+  assert.ok(wrong.message.includes(`图片#${pic.id}.imageIssue`))
+  assert.match(failureText(wrong), /图片#\d+\.imageIssue.*empty-image.*null/)
+  const typo = run({ id: pic.id, field: 'imageIssues' })
+  assert.equal(typo.ok, false)
+  assert.match(failureText(typo), /图片#\d+\.imageIssues.*(字段不存在|field not found)/i)
+  const removed = run({ id: '99999' })
+  assert.equal(removed.ok, false)
+  assert.match(failureText(removed), /#99999\.imageIssue.*(控件不存在|control not found)/i)
+})
+
 test('hit replay probes the actual button without injecting a click and explains a mismatch', () => {
   const studio = createStudio()
   studio.playStart()
@@ -42,7 +329,62 @@ test('hit replay probes the actual button without injecting a click and explains
   const report = studio.playRunCase({ ...spec, asserts: [{ ...hit, equals: null }] })
   assert.equal(report.passed, false)
   assert.match(report.results[0].message, /预设按钮.*target/)
+  const mismatch = studio.playRunCase({ ...spec, asserts: [{ ...hit, id: '999' }] }).results[0]
+  assert.equal(mismatch.ok, false)
+  assert.equal(mismatch.actual, hit.equals, 'legacy id checks return the name')
+  assert.match(mismatch.message, /id=11.*999/)
+  const enabled = studio.playGet({ probe: { x: 800, y: 450 } }).probe.cursor.enabled
+  const check = cursorEnabled => studio.playRunCase({ ...spec, asserts: [{ ...hit, cursorEnabled }] })
+  assert.equal(check(enabled).passed,true)
+  const gated = check(!enabled)
+  assert.equal(gated.passed,false)
+  assert.deepEqual(gated.results[0].actual,{ target:hit.equals, cursorEnabled:enabled })
+  assert.match(gated.results[0].message,/cursorEnabled=/)
+  assert.throws(()=>check('true'),/cursorEnabled/)
   studio.playStop()
+})
+
+test('hit replay checks live capture and hover independently of geometric hits, including the final release', t => {
+  const s = createStudio()
+  t.after(() => s.playStop())
+  const start = { x: 800, y: 450 }, end = { x: 500, y: 590 }
+  const first = s.playStart({ recordUpdates: true, probe: start }).probe
+  const button = first.target.targetId
+  s.playPointer('down', start.x, start.y)
+  s.playStep(.016)
+  const moved = s.playPointer('move', end.x, end.y, { probe: end }).probe
+  assert.equal(moved.target.targetName, '光标检测区域')
+  s.playStep(0)
+  s.playPointer('up', end.x, end.y)
+  const hit = { kind: 'hit', ...end, equals: '光标检测区域' }
+  const held = { hover: { name: hit.equals }, capture: { name: '预设按钮', id: button, activeInHierarchy: true },
+    dragging: true, press: start, downId: button, scroll: null }
+  const release = { capture: null, dragging: false, downId: null, press: null }
+  const raw = s.playSaveCase({ asserts: [
+    { ...hit, update: 1, cursor: held },
+    { ...hit, update: 2, cursor: release },
+    // Probe a different spot without moving the real pointer.
+    { ...hit, ...start, equals: '预设按钮', update: 2, cursor: { ...end, hover: { name: hit.equals } } },
+  ] })
+  const saved = JSON.parse(JSON.stringify(raw))
+  assert.deepEqual(saved.asserts[0].cursor, held)
+  const report = s.playRunCase(saved)
+  assert.equal(report.passed, true, JSON.stringify(report.results))
+  assert.deepEqual(report.results[1].actual, { target: hit.equals, cursor: release })
+  const wrong = s.playRunCase({ ...saved, asserts: [{ ...hit, update: 1, cursor: { capture: null, dragging: false } }] })
+  assert.equal(wrong.passed, false)
+  assert.equal(wrong.frame, 1)
+  assert.equal(wrong.results[0].actual.cursor.capture.id, button)
+  assert.equal(wrong.results[0].actual.cursor.dragging, true)
+  assert.match(wrong.results[0].message, /capture/)
+  assert.deepEqual(s.playGet({ probe: end }).probe.cursor, moved.cursor)
+  const full = { ...hit, update: 1, cursorEnabled: true, cursor: moved.cursor }
+  assert.equal(s.playRunCase({ ...saved, asserts: [full] }).passed, true)
+  for (const cursor of [null, {}, [], { drag: true }, { dragging: 1 }, { capture: {} }, { capture: { id: true } },
+    { capture: { name: null } }, { press: { x: '800' } }, { press: { y: NaN } }, { enabled: false }]) {
+    assert.throws(() => s.playRunCase({ ...saved, asserts: [{ ...full, cursor }] }), /hit\.cursor/)
+  }
+  assert.equal(s.playGet({ probe: start }).probe.cursor.capture, null)
 })
 
 test('server setVar reaches Lua handlers and SendSignal is recorded inbound', () => {
@@ -66,7 +408,7 @@ end
   const afterSet = studio.playGet()
   assert.equal(afterSet.server.vars.PlayerSelf.Gold.value, 42)
   assert.ok(afterSet.serverVars.some((row) => row.entityType === 'PlayerSelf' && row.name === 'Gold' && row.value === 42))
-  assert.deepEqual(studio.playServerGet().vars.map((row) => row.name).sort(), ['Gold'])
+  assert.deepEqual(studio.playServerGet().vars.map(row => row.name).sort(), [...started.serverVars.map(row => row.name), 'Gold'].sort())
   assert.match(afterSet.logs.map((row) => row.text).join('\n'), /gold\t42/)
   assert.equal(afterSet.logs.every((row) => row.source === 'client'), true)
   studio.playServerGet('Level', 'Missing')

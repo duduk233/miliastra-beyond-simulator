@@ -37,6 +37,8 @@ beyond-simulator-web --workspace /absolute/path/to/workspace --open
 
 更新时再次执行 `npm install -g beyond-simulator-web`，再重启服务并刷新页面。
 
+`/api/preview` 只读预览状态。`/api/state` 和 `/api/open` 的预览摘要中，`snapshot.save.assets.scripts` 保留脚本信息和 `sourceLength`，省略内联 `source`。编辑器读取的完整快照和保存内容不受影响。
+
 ## 编辑与保存
 
 点击「返回编辑」会先停止本次试玩。从编辑器启动试玩时，浏览器会切回原来的编辑页。直接打开 `/editor/play#会话ID`、原编辑页已关闭或已切换会话时，当前标签页会打开这次试玩对应的工程。
@@ -69,6 +71,7 @@ execute_webmcp_tool({ pageId: 2, toolName: 'qxqy_studio_get', input: '{}' })
 | 工具 | 参数与结果 |
 |---|---|
 | `qxqy_studio_get` / `qxqy_studio_patch` | `{}` 读取工程。修改传 `op`，其中带最新的 `expectedRevision`。控件与 Lua 示例见 [MCP 编辑示例](../mcp/README.md#新建控件绑定按钮四态和挂载脚本)，在网页省略 `handle`。 |
+| `qxqy_studio_query` / `qxqy_studio_batch` | [查找控件与批量编辑](../mcp/README.md#查找控件与批量编辑)，省略 `handle`。有草稿时可查询已提交的数据，返回 `hasDraft`。预演和提交均须先处理草稿。提交后页面同步更新，工具只返回回执。 |
 | `qxqy_studio_load` / `qxqy_project_open` | `load` 不传 `path` 时列出存档。传 `path` 和 `expectedRevision` 打开存档。`open` 省略 `path` 时新建空工程。这两种替换操作先保存当前修改。 |
 | `qxqy_studio_import` | 传 `format`（gia、lua、json 或 archive）、`filename`、文件的 base64 `data` 和 `expectedRevision`。成功后检查 `snapshot` 和 `warnings`，另存时指定新路径。 |
 | `qxqy_studio_export` | `action` 为 list、preview 或 export。`args.format` 用 `gia-partial` 勾选 `controlIds`，用 `gia-changes` 勾选 `changeIds`，用 `gia-server` 按 `entityType` [导出服务端实体节点图](../mcp/README.md#服务端实体节点图导出)（省略 `handle`）。把 list 返回的 `revision` 原样传给 `args.expectedRevision`。`args.path` 可写工作区新文件。 |

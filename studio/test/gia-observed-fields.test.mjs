@@ -223,6 +223,29 @@ test('native skill key hints resolve to the correct device and export from named
   assert.equal(exportedHint.toString('hex'), wire)
 })
 
+test('7.3 inventory, equipment and map hints import and export the native keyboard slot', () => {
+  // KeyHintConfig payloads from the B, c, m templates in the PC 7.3.0 bcm.gia export.
+  const keys = [
+    ['a81f3fb01f01', 'InventoryKey', 'B'],
+    ['a81f40b01f01', 'EquipmentKey', 'C'],
+    ['a81f41b01f01', 'MapKey', 'M'],
+  ]
+  for (const [wire, name, letter] of keys) {
+    const { project } = importGia(keyHintFixture(wire))
+    const studio = createStudio(project)
+    const hint = studio.get().boxes.find(box => box.kind === 'keyhint').keyHint
+    assert.equal(hint.name, name)
+    assert.equal(hint.tokens[0].label, letter)
+    const id = project.root.children[0].id
+    studio.patch({ op: 'set', id, key: 'keyboardKeyCode', value: 24 })
+    studio.patch({ op: 'set', id, key: 'keyboardKeyCode', value: name })
+    const payload = exportGia(studio.archiveData().assets.client).buffer.subarray(20, -4)
+    assert.equal(first(payload, 5).toString(), '7.3.0')
+    const exportedHint = all(payload, 1).flatMap(details).flatMap(d => all(d, 83))[0]
+    assert.equal(exportedHint.toString('hex'), wire)
+  }
+})
+
 test('PC attack and jump hints use field 501 and leave the controller slot unchanged', () => {
   const { project } = importGia(keyHintFixture('a81f1ab01f13'))
   const studio = createStudio(project)

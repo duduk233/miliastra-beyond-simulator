@@ -6,6 +6,12 @@ const SERVICE = 'beyond-simulator-web'
 const DEFAULT_WEB_URL = 'http://127.0.0.1:4173'
 const DEFAULT_TIMEOUT_MS = 4_000
 
+export function requireVideoLayout(preview, track) {
+  if ((track?.layoutVersion ?? 1) > (preview.videoLayoutVersion ?? 1)) {
+    throw new Error('Web preview cannot read this video layout; save any drafts, then update and restart beyond-simulator-web')
+  }
+}
+
 function previewOrigin(value) {
   let url
   try { url = new URL(value) } catch { /* Report configuration without exposing credentials. */ }
@@ -106,6 +112,7 @@ export function createPreviewClient({ workspace, webUrl = DEFAULT_WEB_URL, passw
       url,
       service: value.service,
       version: value.version || '',
+      videoLayoutVersion: value.videoLayoutVersion ?? 1,
       workspace: workspaceRoot,
       activePath: value.activePath || '',
       name: value.name ?? value.snapshot?.save?.name ?? '',
@@ -122,7 +129,8 @@ export function createPreviewClient({ workspace, webUrl = DEFAULT_WEB_URL, passw
         : 0
       const requestTimeout = customTimeoutMs ?? Math.max(timeout, body?.op === 'publish' ? 20_000 : 0, waitBudget)
       return operation(signal, async (request, url) => {
-        receipt(await request('/api/preview'), url, 'connected')
+        const connected = receipt(await request('/api/preview'), url, 'connected')
+        if (body.op === 'publish') requireVideoLayout(connected, body.track)
         let value = await request('/editor/api/video', { ...body, expectedWorkspace: workspaceRoot })
         if (body.op === 'publish') value.url = `${url}/editor/play?video=1#${value.videoId}`
         if (body.includeImage === true && typeof value?.data === 'string') {

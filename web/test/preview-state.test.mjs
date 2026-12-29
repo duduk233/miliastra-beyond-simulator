@@ -14,21 +14,32 @@ async function fixture(t, options = {}) {
   const workspace = mkdtempSync(join(tmpdir(), 'qxqy-preview-state-'))
   const controller = new SimulatorController(workspace)
   const app = await createWebServer({ workspace, port: 0, watchIntervalMs: 60000, ...options })
-  t.after(async () => { await app.close(); await controller.dispose(); rmSync(workspace, { recursive: true, force: true }) })
+  t.after(async () => {
+    await app.close()
+    await controller.dispose()
+    // Chromium subprocesses can briefly keep the profile log open on Windows.
+    rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  })
   return { workspace, controller, app }
 }
 
 test('shared preview only accepts view operations and drops late input after switching saves', async t => {
   const { controller, app } = await fixture(t)
+  const source = '-- private inline comment'
+  controller.patch({ op: 'addScript', path: 'module.lua', source })
   controller.saveArchive('old.json')
   controller.saveArchive('new.json')
-  await app.session.open('old.json')
+  const { snapshot } = await app.session.open('old.json')
+  assert.equal(snapshot.scriptCount, 1)
+  assert.equal(snapshot.save.assets.scripts[0].sourceLength, source.length)
+  assert.ok(!JSON.stringify(snapshot).includes(source))
   const generation = app.session.openGeneration
   const request = async (action, body = {}) => (await fetch(`${app.url}/api/preview/${action}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ generation, ...body }),
   })).json()
   const { value } = await request('get')
   assert.equal(value.storage.path, 'old.json')
+  assert.equal(value.scripts[0].source, source)
   const op = { op: 'selectAsset', assetType: 'client-control-template', expectedRevision: value.version }
   assert.equal((await request('patch', { op })).value.asset.type, op.assetType)
   assert.equal((await request('patch', { op: { op: 'renameSave', name: 'changed' } })).ok, false)
@@ -36,6 +47,44 @@ test('shared preview only accepts view operations and drops late input after swi
   await app.session.open('new.json', 'mcp-preview')
   await assert.rejects(app.session.play('start', {}, undefined, generation), /预览存档已切换/)
   assert.equal(app.session.state().play.running, false)
+})
+
+test('preview keeps the paused clock across history reads and follows the actual replay endpoint', async t => {
+  const { app } = await fixture(t)
+  const play = async (action, args = {}) => {
+    const response = await fetch(`${app.url}/api/play`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action, args }) })
+    const reply = await response.json()
+    assert.equal(reply.ok, true, reply.error)
+    return reply.value
+  }
+  const summary = async () => (await (await fetch(`${app.url}/api/state`)).json()).value.play
+  await play('start', { clockMode: 'manual', recordUpdates: true, fps: 60, canvasId: 'pc-16-9' })
+  await play('step', { dt: .025 })
+  await play('pause')
+  const paused = await summary()
+  assert.equal(paused.paused, true)
+  assert.equal(paused.frame, 1)
+  assert.equal(paused.time, .025)
+  const { case: recorded } = await play('history')
+  assert.deepEqual(await summary(), paused)
+  const saved = await play('saveCase', { canvasId: 'mobile-16-9' })
+  assert.deepEqual(saved.updateDts, recorded.updateDts)
+  assert.deepEqual(await summary(), paused)
+  await play('serverGet')
+  await play('get', { logsOnly: true })
+  assert.deepEqual(await summary(), paused)
+
+  await play('resume')
+  const report = await play('runCase', { case: saved })
+  assert.equal(report.passed, true)
+  assert.deepEqual(await summary(), { ...paused, canvasId: 'mobile-16-9', width: 1280, height: 720, logs: report.snapshot.logs })
+  const failed = await play('runCase', { case: { canvasId: 'pc-16-9', updateDts: [.01, 0, .05],
+    events: [{ kind: 'pause', update: 3 }], asserts: [{ kind: 'log', contains: 'missing', update: 2 }] } })
+  assert.equal(failed.passed, false)
+  assert.deepEqual(await summary(), { ...paused, frame: 2, time: .01, paused: false, logs: failed.snapshot.logs })
+  await play('stop')
+  assert.equal((await summary()).running, false)
 })
 
 test('native review opens after play stops and submits edited annotations', { skip: !process.env.QXQY_BROWSER }, async t => {

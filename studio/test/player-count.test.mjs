@@ -67,6 +67,15 @@ test('replay keeps its explicit player count over the project setting', t => {
   const report = studio.playRunCase({ playerCount: 3, events: [], asserts: [] })
   assert.equal(report.passed, true, JSON.stringify(report.results))
   assert.equal(studio.playStatus().playerCount, 3)
+  // The legacy step array and its object form both default to a single seat.
+  // An omitted count must not pick up the previous replay's player override.
+  assert.equal(studio.playRunCase([{ do: 'step', dt: .01 }]).passed, true)
+  assert.equal(studio.playStatus().playerCount, 1)
+  assert.equal(studio.playSaveCase().playerCount, 1)
+  assert.equal(studio.playRunCase([], { playerCount: 2, viewPlayerIndex: 2 }).passed, true)
+  assert.equal(studio.playStatus().viewPlayerIndex, 2)
+  assert.equal(studio.playRunCase({ queue: [] }).passed, true)
+  assert.equal(studio.playStatus().playerCount, 1)
 })
 
 test('host worker starts from the archived project count when the caller omits it', async t => {

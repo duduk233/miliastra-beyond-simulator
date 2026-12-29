@@ -28,7 +28,12 @@ const MAX_BODY_BYTES = 8 * 1024 * 1024
 const MAX_MEDIA_BODY_BYTES = 48 * 1024 * 1024
 const MAX_SESSIONS = 32
 const SCREENSHOT_TIMEOUT_MS = 60_000
-const COORDINATES_NOTE = '坐标原点：左下角 (x向右, y向上；图像左上角换算 y = height - imageY)'
+function screenshotNote(value) {
+  const { width, height, pixelWidth = width, pixelHeight = height, coordinates, assetWarnings } = value
+  const mapping = coordinates?.fromImageTopLeft ?? 'y = height - imageY'
+  return `画布 ${width}×${height}，PNG ${pixelWidth}×${pixelHeight}（左下角原点，图像左上角换算 ${mapping}）`
+    + (assetWarnings?.length ? `\n素材警告：${JSON.stringify(assetWarnings)}` : '')
+}
 
 // DSH only adapts session-specific concerns (touch bookkeeping, JSON-string
 // tool arguments and its localized workspace errors).  The Studio controller
@@ -44,15 +49,21 @@ export class SimulatorController extends SharedSimulatorController {
     this.touchedAt = Date.now()
   }
 
-  get() {
-    this.touch()
-    return { ...super.get(), ...(this.quickStart ? { quickStart: this.quickStart } : {}) }
+  withStorage(snapshot, options) {
+    const result = super.withStorage(snapshot, options)
+    if (this.quickStart) result.quickStart = this.quickStart
+    return result
   }
 
-  patch(op) {
+  get(options) {
+    this.touch()
+    return super.get(options)
+  }
+
+  patch(op, options) {
     this.touch()
     // 宿主可能以 JSON 字符串递参；在控制器入口统一收敛，工具层与 HTTP 层共用。
-    return { ...super.patch(jsonParam(op)), ...(this.quickStart ? { quickStart: this.quickStart } : {}) }
+    return super.patch(jsonParam(op), options)
   }
 
   exportData(format, assetType, options = {}) {
@@ -68,12 +79,12 @@ export class SimulatorController extends SharedSimulatorController {
 
   listArchives() {
     this.touch()
-    return listWorkspaceArchives(this.studio.get().workspace?.path || '')
+    return listWorkspaceArchives(this.studio.info().workspace.path)
   }
 
   prepareArchive(path) {
     this.touch()
-    const workspace = this.studio.get().workspace?.path || ''
+    const workspace = this.studio.info().workspace.path
     const abs = resolveWorkspaceArchive(workspace, path)
     return super.prepareArchive(relative(realpathSync(workspace), abs))
   }
@@ -91,9 +102,9 @@ export class SimulatorController extends SharedSimulatorController {
     }
   }
 
-  async requestUiScreenshot(signal) {
+  async requestUiScreenshot(options, signal) {
     this.touch()
-    const image = await super.uiScreenshot(signal)
+    const image = await super.uiScreenshot(options, signal)
     return {
       ...image,
       capturedAt: new Date().toISOString(),
@@ -434,9 +445,16 @@ function readBody(request, maxBytes = MAX_BODY_BYTES) {
 }
 
 function registerTools(ctx, registry) {
+  const screenshots = {}
   for (const { name, description, inputSchema } of agentTools('dsh')) {
     // DSH transports screenshots through its attachments service below.
-    if (name.endsWith('_screenshot')) continue
+    if (name.endsWith('_screenshot')) {
+      // DSH's value schema does not support minimum/maximum. The shared
+      // controller also checks the numeric range before preparing any assets.
+      screenshots[name] = Object.fromEntries(Object.entries(inputSchema.properties).map(
+        ([key, { type, description }]) => [key, { type, description }]))
+      continue
+    }
     const parameters = {}
     for (const [key, field] of Object.entries(inputSchema.properties)) {
       const spec = ['object', 'array'].includes(field.type) ? { type: 'json', description: field.description || key } : field
@@ -466,9 +484,10 @@ function registerTools(ctx, registry) {
       async execute(input, exec) {
         const controller = registry.get(toolSessionId(exec), sessionWorkspace(exec))
         const normalized = { ...input }
-        for (const key of ['op', 'args', 'changes', 'annotations']) {
+        for (const key of ['op', 'ops', 'query', 'args', 'changes', 'annotations']) {
           if (key in input) normalized[key] = jsonParam(input[key])
         }
+        if (input.query !== undefined && !normalized.query) throw new Error('query must be a JSON object')
         const value = await controller.exclusive(() => runProjectTool(controller, name, normalized, exec.signal, 'dsh'))
         if (name === 'qxqy_studio_play' && input.action === 'video' && normalized.args?.op === 'show') {
           value.url = `/qxqy-simulator/play?video=1#${value.videoId}/${encodeURIComponent(toolSessionId(exec))}`
@@ -507,14 +526,11 @@ function registerTools(ctx, registry) {
   ctx.tools.register(defineTool({
     name: 'qxqy_studio_play_screenshot',
     description: '获取当前试玩 Runtime 画面的 PNG。Host 与独立试玩页共用 Runtime scene 树（同级先出现的子节点在上）再画成 PNG，不需要打开试玩页或切换标签。传 inspect:true 时同时返回运行控件树。仅在需要观察运行时画面、动画或交互结果时调用；若要看编辑器舞台，请改用 qxqy_studio_ui_screenshot。不会步进时间，也不替代 get {inspect:true} 的结构化断言。',
-    parameters: {
-      inspect: { type: 'boolean', description: '同时返回运行控件树与用于 qxqy_studio_play_annotate 的 captureId' },
-    },
+    parameters: screenshots.qxqy_studio_play_screenshot,
     output: {
       schema: { type: 'json' },
       render: (_args, value) => {
-        const text = `试玩截图：${value.canvasId || 'unknown'}，Frame ${value.frame ?? 0}，${value.width || 0}×${value.height || 0}（${COORDINATES_NOTE}）`
-          + (value.assetWarnings?.length ? `\n素材加载失败（画面中为占位框）：${JSON.stringify(value.assetWarnings)}` : '')
+        const text = `试玩截图：${value.canvasId || 'unknown'}，Frame ${value.frame ?? 0}，${screenshotNote(value)}`
         const content = [{ type: 'text', text }]
         if (value.image) content.push({ type: 'image', attachment: value.image })
         if (value.tree) content.push({ type: 'text', text: JSON.stringify({ captureId: value.captureId, tree: value.tree }, null, 2) })
@@ -525,7 +541,7 @@ function registerTools(ctx, registry) {
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const controller = registry.get(toolSessionId(exec), sessionWorkspace(exec))
-      const captured = await controller.exclusive(() => controller.requestScreenshot({ inspect: args?.inspect === true }, exec.signal))
+      const captured = await controller.exclusive(() => controller.requestScreenshot({ inspect: args?.inspect === true, scale: args?.scale }, exec.signal))
       const attachments = ctx.get?.('attachments')
       if (!attachments?.saveImage) throw new Error('Harness attachment service is unavailable; cannot return screenshot to AI')
       const ref = await attachments.saveImage({
@@ -551,13 +567,12 @@ function registerTools(ctx, registry) {
   ctx.tools.register(defineTool({
     name: 'qxqy_studio_ui_screenshot',
     description: '获取当前编辑器舞台的 PNG。Host 根据 boxes 在进程内渲染，不需要打开或保持“模拟器”标签。用于检查静态 UI 布局、选中项和控件图元；不含完整 Chrome DOM 工具栏/检视器。若要看 Lua Runtime 试玩画面，请改用 qxqy_studio_play_screenshot。',
-    parameters: {},
+    parameters: screenshots.qxqy_studio_ui_screenshot,
     output: {
       schema: { type: 'json' },
       render: (_args, value) => {
         const page = value.page || '模拟器'
-        const text = `编辑器截图：${page}，${value.width || 0}×${value.height || 0}（${COORDINATES_NOTE}）`
-          + (value.assetWarnings?.length ? `\n素材加载失败（画面中为占位框）：${JSON.stringify(value.assetWarnings)}` : '')
+        const text = `编辑器截图：${page}，${screenshotNote(value)}`
         const content = [{ type: 'text', text }]
         if (value.image) content.push({ type: 'image', attachment: value.image })
         return content
@@ -565,9 +580,9 @@ function registerTools(ctx, registry) {
     },
     timeoutMs: SCREENSHOT_TIMEOUT_MS + 1_000,
     isConcurrencySafe: () => false,
-    async execute(_args, exec) {
+    async execute(args, exec) {
       const controller = registry.get(toolSessionId(exec), sessionWorkspace(exec))
-      const captured = await controller.exclusive(() => controller.requestUiScreenshot(exec.signal))
+      const captured = await controller.exclusive(() => controller.requestUiScreenshot({ scale: args?.scale }, exec.signal))
       const attachments = ctx.get?.('attachments')
       if (!attachments?.saveImage) throw new Error('Harness attachment service is unavailable; cannot return screenshot to AI')
       const ref = await attachments.saveImage({

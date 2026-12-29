@@ -62,39 +62,23 @@ const KEYBOARD = [
   'SwitchToWalkOrRunKey', 'SprintKey', 'JumpKey', 'DropKey',
   'OpenShortcutWheelKey', 'InteractKey', 'NormalAttackKey',
   'CharacterSkill1Key', 'CharacterSkill2Key', 'CharacterSkill3Key', 'CharacterSkill4Key',
-  'None',
+  'InventoryKey', 'EquipmentKey', 'MapKey',
 ]
 
 const CONTROLLER = [
   ...Array.from({ length: 14 }, (_, i) => `CraftspersonKey${i + 1}`),
   'SprintKey', 'JumpKey', 'InteractKey', 'NormalAttackKey',
   'CharacterSkill1Key', 'CharacterSkill2Key', 'CharacterSkill3Key', 'CharacterSkill4Key',
-  'MenuConfirmKey', 'MenuBackKey', 'None',
+  'MenuConfirmKey', 'MenuBackKey',
 ]
 
-function keyEvents() {
-  const names = []
-  for (const suffix of ['Down', 'Up']) {
-    for (let i = 1; i <= 43; i++) names.push(`KeyboardCraftspersonKey${i}${suffix}`)
-    for (const k of [
-      'MoveForwardKey', 'MoveBackwardKey', 'MoveLeftKey', 'MoveRightKey',
-      'SwitchToWalkOrRunKey', 'SprintKey', 'JumpKey', 'DropKey',
-      'OpenShortcutWheelKey', 'InteractKey', 'NormalAttackKey',
-      'CharacterSkill1Key', 'CharacterSkill2Key', 'CharacterSkill3Key', 'CharacterSkill4Key',
-    ]) names.push(`Keyboard${k}${suffix}`)
-    for (let i = 1; i <= 14; i++) names.push(`ControllerCraftspersonKey${i}${suffix}`)
-    for (const k of [
-      'SprintKey', 'JumpKey', 'InteractKey', 'NormalAttackKey',
-      'CharacterSkill1Key', 'CharacterSkill2Key', 'CharacterSkill3Key', 'CharacterSkill4Key',
-      'MenuConfirmKey', 'MenuBackKey',
-    ]) names.push(`Controller${k}${suffix}`)
-  }
-  return names
-}
-
-GROUPS.KeyboardKeyCode = KEYBOARD
-GROUPS.ControllerKeyCode = CONTROLLER
-GROUPS.KeyEventType = keyEvents()
+// None clears a key hint and has no corresponding input event.
+GROUPS.KeyboardKeyCode = [...KEYBOARD, 'None']
+GROUPS.ControllerKeyCode = [...CONTROLLER, 'None']
+GROUPS.KeyEventType = ['Down', 'Up'].flatMap(phase => [
+  ...KEYBOARD.map(key => `Keyboard${key}${phase}`),
+  ...CONTROLLER.map(key => `Controller${key}${phase}`),
+])
 
 const ITEM_CACHE = new Map()
 
