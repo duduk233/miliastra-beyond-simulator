@@ -52,7 +52,7 @@ export async function smokeDshTools(workspace) {
     assertSimulatorTools(tools)
     const before = (await call('qxqy_studio_get')).value
     assert.equal(before.workspace.path, workspace)
-    const target = (await call('qxqy_studio_query', { id: 'n2', inspect: true })).value
+    const target = (await call('qxqy_studio_query', { parentId: 'n1', id: 'n2', inspect: true })).value
     assert.equal(target.inspector.id, 'n2')
     const preview = (await call('qxqy_studio_batch', { assetType: target.assetType, expectedRevision: target.version,
       dryRun: true, ops: [{ op: 'set', id: 'n2', key: 'text', value: 'Preview' }], query: { id: 'n2' } })).value

@@ -1,8 +1,52 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createStudio } from '../index.js'
+import { agentTools } from '../agent-tools.js'
 
 const client = 'client-control-template', server = 'server-control-template'
+
+test('all tool hosts advertise the same batch parameters and expose filters in both query forms', () => {
+  for (const host of ['mcp', 'web', 'dsh']) {
+    const tools = agentTools(host)
+    const schema = name => tools.find(tool => tool.name === `qxqy_studio_${name}`).inputSchema.properties
+    const { handle, assetType, ...filters } = schema('query')
+    const batch = schema('batch')
+    assert.equal(filters.parentId.type, 'string')
+    assert.deepEqual(batch.query.properties, filters)
+    const properties = batch.ops.items.properties
+    assert.ok(properties.op.enum.includes('pick'))
+    assert.equal(properties.op.enum.includes('addScript'), false)
+    assert.equal(properties.op.enum.includes('newAsset'), false)
+    for (const [key, spec] of Object.entries(properties)) {
+      if (key !== 'op' && key !== 'as') assert.deepEqual(spec, schema('patch').op.properties[key])
+    }
+  }
+})
+
+test('a batch can inspect direct children and pick from the proposed layout without changing the live selection', () => {
+  const s = createStudio()
+  const before = s.patch({ op: 'selectAsset', assetType: client })
+  const input = { assetType: client, expectedRevision: before.version, ops: [
+    { op: 'addTemplate', kind: 'container', as: 'panel' },
+    { op: 'add', parentId: '$panel', kind: 'container', as: 'row' },
+    { op: 'add', parentId: '$row', kind: 'image', as: 'nested' },
+    { op: 'select', id: '$panel' },
+    { op: 'pick', x: 800, y: 450 },
+  ], query: { parentId: '$panel' } }
+  const preview = s.batch({ ...input, dryRun: true })
+  const [panel, row, nested] = preview.created
+  assert.deepEqual(preview.query.rows.map(item => item.id), [row.id])
+  assert.equal(preview.query.selectedId, nested.id)
+  assert.deepEqual(s.get(), before)
+  assert.throws(() => s.batch({ ...input, query: { parentId: 'invalid' } }), /unknown parentId/)
+  assert.throws(() => s.batch({ ...input, ops: [...input.ops, { op: 'pick', y: 0 }] }), /step 6.*x/)
+  const after = s.batch(input)
+  assert.equal(after.selectedId, nested.id)
+  assert.deepEqual(after.query.rows, s.query({ parentId: panel.id }).rows)
+  assert.deepEqual(s.query({ underId: panel.id }).rows.map(item => item.id), [row.id, nested.id])
+  assert.equal(s.query({ parentId: panel.id, kind: 'image' }).total, 0)
+  assert.deepEqual(s.patch({ op: 'undo', expectedRevision: after.version }).root, before.root)
+})
 
 test('query pages static controls in tree order and inspects an inactive template without selecting it', () => {
   const s = createStudio()

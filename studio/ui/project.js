@@ -1,4 +1,4 @@
-import { CANVAS_PRESETS, DEFAULT_CANVAS_ID, CANONICAL_CANVAS_BY_PLATFORM, PLATFORMS, LAYOUT_SCHEMA_VERSION } from '../constants.js'
+import { CANVAS_PRESETS, DEFAULT_CANVAS_ID, CANONICAL_CANVAS_BY_PLATFORM, PLATFORMS, LAYOUT_SCHEMA_VERSION, STATE_NODE_FIELDS } from '../constants.js'
 import { toJson } from '../json.js'
 import {
   addChild,
@@ -219,8 +219,7 @@ const DIRECT_FIELDS = new Set([
   'softEdgeWidthX', 'softEdgeWidthY', 'horizontalSoftRange', 'verticalSoftRange',
   'enableFill', 'fillType', 'fillHorizontalType', 'fillVerticalType',
   'fillRadial90Type', 'fillRadialType', 'fillAmount', 'reverseMaskArea',
-  'raycastTarget', 'interactable', 'clickAudioId', 'defaultChildId',
-  'hoverChildId', 'pressedChildId', 'unavailableChildId',
+  'raycastTarget', 'interactable', 'clickAudioId', ...STATE_NODE_FIELDS,
   'showScrollBar', 'cellSizeX', 'cellSizeY', 'spacingX', 'spacingY',
   'padding1X', 'padding1Y', 'padding2X', 'padding2Y', 'previewCount',
   'scrollDirection', 'layoutConstraint', 'referencedPrefabId', 'animationId', 'playSoundEffect', 'layer',
@@ -314,9 +313,6 @@ const STRING_FIELDS = new Set([
   'fillType', 'fillHorizontalType', 'fillVerticalType', 'fillRadial90Type', 'fillRadialType',
   'scrollDirection', 'layoutConstraint', 'referencedPrefabId', 'animationId',
 ])
-export const STATE_NODE_FIELDS = new Set([
-  'defaultChildId', 'hoverChildId', 'pressedChildId', 'unavailableChildId',
-])
 const ENUM_VALUES = {
   layer: ['AboveAllControls', 'BelowAllControls'],
   imageSource: ['StaticReference', 'Prefab'],
@@ -331,7 +327,7 @@ const ENUM_VALUES = {
   fillRadialType: ['Bottom', 'Left', 'Top', 'Right'],
 }
 
-function applyPatchMutating(project, op, { allocate = nextIdentity, strict = false } = {}) {
+function applyPatchMutating(project, op, { allocate = nextIdentity, strict = false, onRemove } = {}) {
   if (!op || typeof op !== 'object') throw new Error('patch requires op')
   const type = op.op
   if (type === 'setRects') {
@@ -340,6 +336,7 @@ function applyPatchMutating(project, op, { allocate = nextIdentity, strict = fal
   }
   if (type === 'select') {
     if (op.id && findNode(project.root, op.id)) project.selectedId = op.id
+    else if (strict) throw new Error(`unknown control: ${op.id}`)
     return project
   }
   if (type === 'pick') {
@@ -400,6 +397,9 @@ function applyPatchMutating(project, op, { allocate = nextIdentity, strict = fal
     const newParent = findNode(project.root, op.parentId)
     if (!node || node.kind === 'server-container' || !oldParent) throw new Error('reparent: node not found')
     if (!newParent) throw new Error('reparent: parent not found')
+    if (strict && oldParent.kind === 'button' && oldParent !== newParent && [...STATE_NODE_FIELDS].some(key => oldParent[key] === node.id)) {
+      throw new Error('unbind the button state before moving its child')
+    }
     if (newParent.id === node.id || isNodeInside(node, newParent.id)) throw new Error('控件不能移动到自身或其后代下面')
     if (newParent.kind === 'server-container' && oldParent.kind === 'server-container') return project
     if (oldParent.kind === 'server-container' && newParent.kind !== 'server-container' && project.root.children.length <= 1) {
@@ -425,11 +425,14 @@ function applyPatchMutating(project, op, { allocate = nextIdentity, strict = fal
   if (type === 'remove') {
     const id = op.id || project.selectedId
     const parent = findParent(project.root, id)
+    if (strict && !parent) throw new Error(`cannot remove control: ${id}`)
     if (parent?.kind === 'server-container') {
       if (project.meta.assetType !== 'client-control-template') throw new Error('服务端控件模板的客户端根节点不能删除')
       if ((project.root.children || []).length <= 1) throw new Error('客户端控件模板列表至少保留一个模板')
     }
+    const removed = onRemove && parent?.children.find(child => child.id === id)
     if (removeNode(project.root, id)) {
+      if (removed) onRemove(removed)
       walk(project.root, (node) => {
         if (node.kind !== 'button') return
         for (const key of STATE_NODE_FIELDS) {

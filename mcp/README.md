@@ -123,7 +123,7 @@ const layout = await qxqy_studio_get({ handle, fields: ['boxes'], controlIds: [i
 
 `qxqy_studio_query` 在编辑器静态控件中查找，默认查当前资产。`assetType` 可指定 `server-control-template` 或 `client-control-template`，查询不切换资产、选择、画布或版本。`assetType`、`version`、`selectedId` 描述查询的资产，`activeAssetType`、`activeVersion` 描述编辑器当前资产。查看运行时实例用 `qxqy_studio_play` 的 `get`。
 
-- `id`、`guid`、`kind` 精确匹配，`name`、`text` 按不区分大小写的子串匹配，`underId` 限定后代。条件同时生效。`id` 是编辑器字符串 ID，`guid` 是数字索引。
+- `id`、`guid`、`kind` 精确匹配，`name`、`text` 按不区分大小写的子串匹配。`parentId` 只查直接子控件，`underId` 查全部后代。例如核对按钮四态用 `parentId`，查四态中的所有文字用 `underId` 和 `kind: 'textbox'`。条件同时生效。`id` 是编辑器字符串 ID，`guid` 是数字索引。
 - `rows` 按树顺序排列，名称和正文各预览前 120 个字符。`total` 是总命中数；`offset` 从 0 开始，`limit` 默认 20，范围 1–50。续查保持筛选条件，传 `offset: nextOffset`，直至 `nextOffset` 为 `null`。
 - `inspect: true` 在唯一命中且本页包含该控件时附带完整 `inspector` 和 `box`。有重名时用 `id` 复查。`limit: 1` 不会把多个命中当作唯一命中。
 
@@ -146,7 +146,9 @@ const receipt = await qxqy_studio_batch(input)
 const button = receipt.query.inspector
 ```
 
-`ops` 按序执行 1–100 步，支持 `add`、`addTemplate`、`set`、`setRects`、`reparent`、`moveSibling`、`remove`、`select`。显式指定目标 `id` 和需要的 `parentId`。`add`、`addTemplate` 可用 `as` 定义批内唯一别名，后续用 `$别名` 引用。只在控件 ID、父 ID、`setRects` 行 ID、按钮四态子控件 ID 和查询的 `id`、`underId` 中解析别名。已有的 `$` 开头 ID 仍可直接使用，别名不能与其冲突。普通文本原样保留。脚本挂载、切换资产、导出和保存单独调用。
+`ops` 按序执行 1–100 步，支持 `add`、`addTemplate`、`set`、`setRects`、`reparent`、`moveSibling`、`remove`、`select`、`pick`。按 ID 操作时显式传 `id` 和需要的 `parentId`。`pick` 传画布坐标 `x`、`y`，按这一步的布局选中命中的控件；未命中时保持选择。脚本挂载、切换资产、导出和保存单独调用。
+
+`add`、`addTemplate` 可用 `as` 定义批内唯一别名，后续用 `$别名` 引用。只在控件 ID、父 ID、`setRects` 行 ID、按钮四态子控件 ID 和查询的 `id`、`parentId`、`underId` 中解析别名。已有的 `$` 开头 ID 仍可直接使用，别名不能与其冲突。普通文本原样保留。
 
 可选的 `query` 在全部步骤执行后的副本上查询，和 `qxqy_studio_query` 共用筛选参数，省略 `handle` 与 `assetType`。预演时外层 `selectedId` 保持原值，`query.selectedId` 反映预演后的选择。查询参数错误会取消整批；零命中是正常查询结果。需要根据结果决定是否提交时，先预演再检查 `query`。
 

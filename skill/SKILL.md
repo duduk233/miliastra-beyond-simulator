@@ -28,7 +28,7 @@
 ### 2. 构建与校验
 
 - 每次写操作带最新 `expectedRevision`；收到 `revision conflict: expected N, current M` 时重新 `get`，基于新快照重算编辑，不要盲目重试。
-- 用 `qxqy_studio_query` 按 `name`、`text`、`kind`、`underId`、`id` 或 `guid` 查静态控件。`total` 大于 1 时按 `nextOffset` 翻页或缩小范围；用 `id` 加 `inspect:true` 核对属性和布局，不改变选中项。运行中的控件用 `qxqy_studio_play` 查询。
+- 用 `qxqy_studio_query` 按 `name`、`text`、`kind`、`id` 或 `guid` 查静态控件。`parentId` 查直接子控件，`underId` 查全部后代。`total` 大于 1 时按 `nextOffset` 翻页或缩小范围；用 `id` 加 `inspect:true` 核对属性和布局，不改变选中项。运行中的控件用 `qxqy_studio_play` 查询。
 - 同一资产的多步 UI 编辑可用 `qxqy_studio_batch`，也可随时用 `patch` 单步编辑。确认 `assetType` 与 `activeAssetType` 相同，将 `version` 传给顶层 `expectedRevision`。例：`ops:[{"op":"add","kind":"textbox","parentId":"n1","as":"title"},{"op":"set","id":"$title","key":"text","value":"开始"}]`，父级 ID 用实际查询结果。可在 `ops` 同级加 `query:{id:"$title",inspect:true}` 一起读取结果。删除控件前用 `dryRun:true` 核对删除数量和解除挂载的脚本。失败按步骤号修正，整批重试。实际提交后用 `created` 取新 ID，`changed:true` 的整批可立即用 `patch` 的 `undo` 撤销。
 - 未知字段不编造：检视器只暴露业务字段；`set` 不认识的 key 会报错，GIA 未验证语义以警告呈现。
 

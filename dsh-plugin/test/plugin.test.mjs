@@ -129,7 +129,7 @@ test('DSH control tools accept native arrays and JSON strings and stay scoped to
   const input = { assetType, expectedRevision: version, ops }
   const preview = await call('batch', { ...input, dryRun: true })
   await assert.rejects(call('batch', { ...input, query: '{' }), /query/)
-  const saved = await call('batch', { ...input, ops: JSON.stringify(ops), query: JSON.stringify({ id: '$title' }) })
+  const saved = await call('batch', { ...input, ops: JSON.stringify(ops), query: JSON.stringify({ parentId: rows[0].id, id: '$title' }) })
   assert.equal(saved.query.rows[0].text, 'DSH example')
   assert.deepEqual(saved.created, preview.created)
   assert.equal(saved.version, version + 1)

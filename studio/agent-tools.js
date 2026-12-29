@@ -1,4 +1,5 @@
-import { CANVAS_PRESETS, CONTROL_BATCH_KEYS, CONTROL_BATCH_LIMIT, CORE_KINDS } from './constants.js'
+import { CANVAS_PRESETS, CORE_KINDS } from './constants.js'
+import { batchSteps, controlFilters, CONTROL_BATCH_LIMIT } from './ui/control-contract.js'
 import { KEY_HINT_DEVICES } from './key-hints.js'
 import { logicChangesSchema } from './logic-patch.js'
 
@@ -31,6 +32,7 @@ const snapshotSchema = {
   scriptIds: { ...idList, description: '筛选 scripts 或 save.assets.scripts 的脚本 id。' },
   controlIds: { ...idList, description: '只筛选当前资产 tree 和 boxes 的控件 id，不含后代。' },
 }
+const batchNames = Object.keys(batchSteps)
 const patchSchema = {
   type: 'object',
   description: '每次提交一个操作，例如 {"op":"add","parentId":"n1","kind":"button","name":"开始","expectedRevision":1}。使用返回快照的 version 继续编辑，冲突时重新 get。',
@@ -38,7 +40,7 @@ const patchSchema = {
   additionalProperties: true,
   properties: {
     op: { type: 'string', enum: [
-      'selectAsset', 'select', 'pick', 'add', 'addTemplate', 'set', 'setRects', 'reparent', 'moveSibling', 'remove',
+      'selectAsset', ...batchNames,
       'addScript', 'updateScript', 'removeScript', 'setScriptSync', 'setCanvas', 'setKeyHintDevice',
       'patchServerLogic', 'setServerLogic', 'setControlGuid', 'acknowledgeControlGuidChanges', 'undo', 'redo',
       'previewControlGuidSync', 'syncControlGuidReferences', 'renameSave', 'newAsset', 'replace',
@@ -71,16 +73,20 @@ const patchSchema = {
   },
 }
 
-const batchStep = objectSchema({
-  op: { type: 'string', enum: Object.keys(CONTROL_BATCH_KEYS) },
-  ...Object.fromEntries(['id', 'parentId', 'kind', 'name', 'key', 'value', 'direction', 'rows'].map(key => [key, patchSchema.properties[key]])),
+const stepFields = {
+  ...patchSchema.properties,
   as: { type: 'string', description: '为本批新控件起别名，如 label，后续步骤用 $label 引用。' },
-}, ['op'])
+}
+const batchProperties = { op: { type: 'string', enum: batchNames } }
+for (const fields of Object.values(batchSteps)) {
+  for (const key of Object.keys(fields)) {
+    if (!Object.hasOwn(stepFields, key)) throw new Error(`missing batch field schema: ${key}`)
+    batchProperties[key] = stepFields[key]
+  }
+}
 
 const queryFields = {
-  id: { type: 'string', description: '编辑器控件内部 ID。' }, guid: { type: 'integer', description: '控件索引。' },
-  name: { type: 'string', description: '名称包含，不区分大小写。' }, text: { type: 'string', description: '静态文本包含，不区分大小写。' },
-  kind: { type: 'string', enum: CORE_KINDS }, underId: { type: 'string', description: '只查该控件的后代。' },
+  ...Object.fromEntries(Object.entries(controlFilters).map(([key, filter]) => [key, filter.schema])),
   offset: { type: 'integer', description: '从 0 开始，续查传上次的 nextOffset。' },
   limit: { type: 'integer', description: '每页 1–50 条，默认 20。' }, inspect: { type: 'boolean' },
 }
@@ -89,8 +95,8 @@ export const controlToolProperties = {
   qxqy_studio_batch: {
     assetType: { type: 'string', enum: assetTypes, description: '必须与当前资产一致。' }, expectedRevision: revision,
     dryRun: { type: 'boolean', description: '预演后仍用当前 version 提交。' },
-    ops: { type: 'array', minItems: 1, maxItems: CONTROL_BATCH_LIMIT, items: batchStep,
-      description: '1–100 步，支持 add、addTemplate、set、setRects、reparent、moveSibling、remove、select。显式给 id 或 parentId。例：[{"op":"add","parentId":"n1","kind":"textbox","as":"label"},{"op":"set","id":"$label","key":"text","value":"开始"}]。' },
+    ops: { type: 'array', minItems: 1, maxItems: CONTROL_BATCH_LIMIT, items: objectSchema(batchProperties, ['op']),
+      description: `1–${CONTROL_BATCH_LIMIT} 步，支持 ${batchNames.join('、')}。控件目标显式给 id 或 parentId，pick 传画布 x、y。例：[{"op":"add","parentId":"n1","kind":"textbox","as":"label"},{"op":"set","id":"$label","key":"text","value":"开始"}]。` },
     query: { ...objectSchema(queryFields), description: '可选，在本批执行后的资产上查询，预演也可用。参数同 studio_query，省略 assetType，支持别名，如 {"id":"$label","inspect":true}。' },
   },
 }

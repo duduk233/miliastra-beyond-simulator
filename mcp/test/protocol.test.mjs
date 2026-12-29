@@ -191,6 +191,8 @@ test('MCP builds a four-state button in one batch, rejects stale retries and sav
     assert.equal(view.inspector.fields.find(row => row.key === key).value, receipt.created.find(row => row.as === key).id)
   }
   assert.equal((await query({ text: 'start!', underId: id })).total, 4)
+  assert.equal((await query({ text: 'start!', parentId: id })).total, 0)
+  assert.deepEqual((await query({ parentId: id })).rows.map(row => row.kind), Array(4).fill('container'))
   const revert = (op, expectedRevision) => call('qxqy_studio_patch', { handle, op: { op, expectedRevision } })
   const undone = await revert('undo', receipt.version)
   assert.equal(undone.storage.dirty, false)

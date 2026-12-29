@@ -95,18 +95,7 @@ export const KIND_LABELS = Object.freeze({
   fullscreen: '全屏动效',
 })
 
-// Batch steps are confined to a single UI asset. No project switches or I/O.
-export const CONTROL_BATCH_LIMIT = 100
-export const CONTROL_BATCH_KEYS = Object.freeze({
-  select: ['id'],
-  add: ['kind', 'parentId', 'name', 'as'],
-  addTemplate: ['kind', 'name', 'as'],
-  set: ['id', 'key', 'value'],
-  setRects: ['rows'],
-  reparent: ['id', 'parentId'],
-  moveSibling: ['id', 'direction'],
-  remove: ['id'],
-})
+export const STATE_NODE_FIELDS = new Set(['defaultChildId', 'hoverChildId', 'pressedChildId', 'unavailableChildId'])
 
 export const CORE_KINDS = Object.freeze([
   'server-container',

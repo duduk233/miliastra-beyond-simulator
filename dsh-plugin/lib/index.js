@@ -456,8 +456,11 @@ function registerTools(ctx, registry) {
       continue
     }
     const parameters = {}
+    const jsonKeys = []
     for (const [key, field] of Object.entries(inputSchema.properties)) {
-      const spec = ['object', 'array'].includes(field.type) ? { type: 'json', description: field.description || key } : field
+      const json = ['object', 'array'].includes(field.type)
+      if (json) jsonKeys.push(key)
+      const spec = json ? { type: 'json', description: field.description || key } : field
       parameters[key] = inputSchema.required.includes(key) ? { ...spec, required: true } : spec
     }
     ctx.tools.register(defineTool({
@@ -484,7 +487,7 @@ function registerTools(ctx, registry) {
       async execute(input, exec) {
         const controller = registry.get(toolSessionId(exec), sessionWorkspace(exec))
         const normalized = { ...input }
-        for (const key of ['op', 'ops', 'query', 'args', 'changes', 'annotations']) {
+        for (const key of jsonKeys) {
           if (key in input) normalized[key] = jsonParam(input[key])
         }
         if (input.query !== undefined && !normalized.query) throw new Error('query must be a JSON object')
