@@ -14,6 +14,7 @@ const harnessVersions = [
   { tools: '0.2.2-rc.1', cordis: '4.1.0', native: 'dsh-tool-executor-native' },
   { tools: '0.3.0-rc.1', cordis: '4.2.0', native: 'dsh-tool-registry-native' },
   { tools: '0.4.0-rc.1', cordis: '4.3.0', native: 'dsh-tool-registry-native' },
+  { tools: '0.4.0-rc.2', cordis: '4.3.0', native: 'dsh-tool-registry-native' },
 ]
 for (const harness of harnessVersions) {
   const destination = await mkdtemp(join(tmpdir(), 'qxqy-package-smoke-'))

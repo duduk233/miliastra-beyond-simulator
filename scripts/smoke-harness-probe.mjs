@@ -46,7 +46,7 @@ export function apply(ctx, config) {
       assert.deepEqual(await editorCall('locale', {}, { 'x-forwarded-for': '192.0.2.1' }), { language: '', source: 'browser' })
       const require = createRequire(import.meta.url)
       const manifest = JSON.parse(await readFile(require.resolve('dsh-plugin-beyond-simulator/package.json'), 'utf8'))
-      for (const version of ['0.1.0-rc.6', '0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.2-rc.1', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0', '0.4.0-rc.1', '0.4.0']) {
+      for (const version of ['0.1.0-rc.6', '0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.2-rc.1', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0']) {
         assert.equal(evaluatePluginCompatibility(manifest, {}, version), undefined, version)
       }
       assert.ok(evaluatePluginCompatibility(manifest, {}, '0.5.0-rc.1'), 'Do not silently admit a future minor API')

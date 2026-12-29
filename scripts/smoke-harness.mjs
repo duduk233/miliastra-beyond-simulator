@@ -34,7 +34,7 @@ try {
   await writeFile(join(temporary, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
   let cli = process.argv[2] && resolve(process.argv[2])
   if (!cli) {
-    npm(['install', '--no-audit', '--no-fund', '--no-package-lock', '@deepseek-ai/dsh@0.4.0-rc.1'], {
+    npm(['install', '--no-audit', '--no-fund', '--no-package-lock', '@deepseek-ai/dsh@0.4.0-rc.2'], {
       cwd: temporary, stdio: 'inherit', timeout: 300_000,
     })
     cli = join(temporary, 'node_modules/@deepseek-ai/dsh/lib/bin.js')

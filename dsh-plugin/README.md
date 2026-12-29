@@ -4,13 +4,15 @@
 
 ## 安装与更新
 
-插件需要 Node.js 22+。CLI 还要满足宿主要求，Harness 0.2.2 需要 Node.js 24.9+，[0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)、0.3.0-rc.2 和 [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) 要求 `^24.22.3 || >=26.13.1`。GitHub 源码安装另需 Git。以下为 CLI Web 安装示例，Desktop 内置命令与 profile 操作见[恢复指引](docs/session-recovery.md#用户恢复步骤)。任选一种：
+插件需要 Node.js 22+。CLI 还要满足宿主要求，Harness 0.2.2 需要 Node.js 24.9+，[0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)、0.3.0-rc.2、0.4.0-rc.1 和 [0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2) 要求 `^24.22.3 || >=26.13.1`。GitHub 源码安装另需 Git。以下为 CLI Web 安装示例，Desktop 内置命令与 profile 操作见[恢复指引](docs/session-recovery.md#用户恢复步骤)。任选一种：
 
 ```powershell
 dsh plugin --profile web add dsh-plugin-beyond-simulator
 dsh plugin --profile web add github:duduk233/miliastra-beyond-simulator
 dsh plugin --profile web add ./release/dsh-plugin-beyond-simulator-3.0.1.tgz
 ```
+
+Harness 0.4.0-rc.1 和 rc.2 用户请注意：npm 发布的 3.1.1 只声明支持到 0.3 系列。可在当前源码根目录运行 `pnpm pack:release`，再用上面的本地包命令安装。判断同版本构建是否兼容时，检查包内 `@deepseek-ai/dsh-tools` 的 peer 范围是否包含 `^0.4.0-rc.1`。
 
 更新也用`add`，之后重启Harness；`dsh --profile web --dump-config`检查加载，`dsh web`启动。tarball文件名以当次`release/manifest.json`为准，在其他目录安装时使用绝对路径。
 
@@ -86,10 +88,12 @@ Desktop 拒绝页面子窗口时，编辑器先将代码和逻辑草稿提交到
 
 ## 验证入口与边界
 
-构建和安装检查见[分发验收](../DISTRIBUTION.md#验收入口与证据范围)。`test:packages` 的 [dsh-tools 版本矩阵](../scripts/smoke-packages.mjs) 覆盖 0.1 至 0.4。`pnpm test:harness` 默认安装 0.4.0-rc.1，也可传入已安装 0.2、0.3 或 0.4 CLI 的 `lib/bin.js` 路径。请按所测 CLI 的 `engines.node` 选择 Node（Desktop 使用自带运行时）。浏览器语言验收另设 `QXQY_BROWSER`。
+构建和安装检查见[分发验收](../DISTRIBUTION.md#验收入口与证据范围)。`test:packages` 的 [dsh-tools 版本矩阵](../scripts/smoke-packages.mjs) 覆盖 0.1 至 0.4，分别验证 0.4.0-rc.1 和 rc.2。`pnpm test:harness` 默认安装 0.4.0-rc.2，也可传入已安装 0.2、0.3 或 0.4 CLI 的 `lib/bin.js` 路径。请按所测 CLI 的 `engines.node` 选择 Node（Desktop 使用自带运行时）。浏览器语言验收另设 `QXQY_BROWSER`。
 
 `test/plugin.test.mjs` 与 `test/lifecycle.test.mjs` 只维护宿主协议、注册工具、会话隔离和 Worker 生命周期；共享编辑、存档、GIA 与 PNG 的功能回归归 Studio，安装包与真实 Harness 检查继续验证交付边界。
 
-macOS arm64 / Node 24.24.0 隔离 Web 宿主通过[会话与工具回归](../scripts/smoke-harness-probe.mjs)。0.4.0-rc.1 可恢复原预设会话，Workflow 和 Ralph 均未注册，原生工具与 PTC 试玩可用。0.3.0-rc.1 仍注册一次 Workflow。0.4.0-rc.1 另用无头 Chromium 验证编辑器标签、语言、脚本草稿、示例切换和独立试玩页（`observed / simulator / not_required`）。0.4.0 正式版仅检查清单准入。
+0.4.0-rc.2 在 Windows / Node 24.22.3 隔离 Web 宿主通过本地包安装、[会话与工具回归](../scripts/smoke-harness-probe.mjs)、PTC 试玩和插件重启检查。Edge 验证了宿主语言跟随、手动切换与持久化、草稿和存档保留及独立试玩页（`observed / simulator / not_required`）。
+
+macOS arm64 / Node 24.24.0 隔离 Web 宿主通过会话与工具回归。0.4.0-rc.1 可恢复原预设会话，Workflow 和 Ralph 均未注册，原生工具与 PTC 试玩可用。0.3.0-rc.1 仍注册一次 Workflow。0.4.0-rc.1 另用无头 Chromium 验证编辑器标签、语言、脚本草稿、示例切换和独立试玩页（`observed / simulator / not_required`）。0.4.0 正式版仅检查清单准入。
 
 Windows 真实 Web 宿主已验证预设恢复、工具、附件、试玩和重启，覆盖 Node 24.21.0 / Harness 0.2.1-rc.2，以及 Node 24.22.3 / Harness 0.2.2-rc.1、0.2.2-rc.5、0.2.3-alpha.2、0.3.0-rc.1、0.3.0-rc.2（`observed / simulator / not_required`）。0.3.0-rc.1 另用 Edge 验证模拟器标签、语言切换、脚本草稿、示例工程切换和独立试玩页；0.3.0-rc.2 已在临时 profile 完成安装、启动和预设声明加载。访客权限使用模拟身份测试。未覆盖真实模型、Agent Team、完整签名 Desktop、Linux、SSH 或子路径 public-url 部署。Windows 隔离 Git 安装可用 `npm_config_package_import_method=copy` 避免已加载 Canvas DLL 的 unlink/EPERM 冲突。
