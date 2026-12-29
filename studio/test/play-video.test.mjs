@@ -6,18 +6,20 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { SimulatorController } from '../host/controller.js'
 import { createWebm } from '../host/video-encoder.js'
+import { videoPainterCount, videoPipeline } from '../host/video-pipeline.js'
 import { renderVideo } from '../host/video-render.js'
 import { diffControlTrees, diffVideoTracks, PlayVideos } from '../host/videos.js'
 import { newTimeline, addVideoFrame, finalizeTimeline, videoFrame, TRACK_BUDGET } from '../play/video-timeline.js'
 import { validateVideoLayouts } from '../play/video-layout.js'
 import { serveByteRange } from '../host/http-range.js'
-import { sharedAudioAssets } from '../host/audio-assets.js'
+import { AudioAssetStore, sharedAudioAssets } from '../host/audio-assets.js'
+import { installCatalogs, knownAsset } from '../assets/catalog-sync.js'
 import { createStudio } from '../index.js'
 import { PassThrough } from 'node:stream'
 import { Worker } from 'node:worker_threads'
 import { tone } from './fixtures/tone.js'
 import { createCanvas } from '@napi-rs/canvas'
-import { BufferSource, Input, WEBM } from 'mediabunny'
+import { BufferSource, EncodedPacketSink, Input, WEBM } from 'mediabunny'
 
 async function recordingFixture(t, args) {
   const root = await mkdtemp(join(tmpdir(), 'qx-video-'))
@@ -50,6 +52,9 @@ test('isolated replay video trims pauses, saves WebM and links annotations to re
   const status = await ready(await video('stop'))
   const { videoId } = status
   assert.equal(status.frames, 6)
+  assert.equal(status.exportStats.remainingMs, 0)
+  assert.ok(status.exportStats.framesPerSecond > 0)
+  assert.deepEqual((await video('status', { videoId })).exportStats, status.exportStats)
   assert.equal(status.duration, .2)
   assert.equal((await c.play('get')).frame, 3)
   const { path } = await video('save', { videoId })
@@ -272,6 +277,9 @@ test('published recordings reject incomplete motion and broken layout references
   const receiver = new PlayVideos()
   t.after(() => receiver.dispose())
   const publish = track => receiver.importReview(workspace, { ...saved, track })
+  for (const elapsedMs of [-1, 1.25, '42', null]) {
+    assert.throws(() => receiver.importReview(workspace, { ...saved, exportStats: { elapsedMs }, track: copy() }), /invalid video review/i)
+  }
   const legacy = { duration: .1, frames: [{ at: 0, layout: 0 }], layouts: ['[[[0,[]]],[]]'],
     records: ['{"id":1,"name":"legacy"}'], marks: [], revision: 0 }
   assert.equal(publish(legacy).status, 'ready')
@@ -661,6 +669,125 @@ test('auto export fits a recorded final update inside the 300 second limit witho
   await assert.rejects(video('export',{case:{updateDts:[300],duration:301}}),/300/)
 })
 
+test('exports release timed waits, estimate from completed batches and isolate late responses', async t => {
+  const { video, c } = await recordingFixture(t)
+  const post = Worker.prototype.postMessage
+  let worker, now = 0
+  t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
+    if (message.videoWorker) { worker = this; return }
+    return post.call(this, message, ...rest)
+  })
+  t.mock.method(performance, 'now', () => now)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const start = () => video('export', { case: { events: [] }, duration: 10, fps: 30, audio: false })
+  const { videoId, exportStats } = await start()
+  assert.deepEqual(exportStats, { elapsedMs: 0, remainingMs: null, framesPerSecond: null })
+  const report = (at, frames) => {
+    now = at
+    worker.emit('message', { progress: frames })
+    return c.videos.status().exportStats
+  }
+  assert.equal(report(5000, 10).remainingMs, null)
+  assert.equal(report(5500, 20).remainingMs, null)
+  assert.deepEqual(report(6000, 30), { elapsedMs: 6000, remainingMs: 13500, framesPerSecond: 20 })
+  for (const bad of [30, 35.1, 10, 301, '60', NaN]) report(7500, bad)
+  assert.equal(c.videos.status().frames, 30)
+  assert.equal(report(22000, 30).remainingMs, null, 'a stall invalidates the projection')
+  for (let n = 0; n < 10; n++) {
+    const timed = video('status', { videoId, waitMs: 50 })
+    t.mock.timers.tick(50)
+    assert.equal((await timed).status, 'encoding')
+  }
+  const abort = new AbortController()
+  const waiting = c.play('video', { op: 'status', videoId, wait: true }, abort.signal)
+  abort.abort()
+  assert.equal((await waiting).status, 'encoding')
+  assert.equal(c.videos.job.waiters.size, 0)
+  assert.equal(report(23000, 300).remainingMs, null, 'finalization has no predictable duration')
+  const pending = video('status', { videoId, wait: true })
+  await video('cancel', { videoId })
+  assert.deepEqual(await pending, { status: 'idle' })
+  const old = worker
+  const next = await start()
+  old.emit('message', { progress: 300 })
+  assert.equal(c.videos.status().frames, 0)
+  assert.equal(next.exportStats.remainingMs, null)
+  const failed = video('status', { videoId: next.videoId, wait: true })
+  worker.emit('message', { error: 'Encoder failed' })
+  assert.equal((await failed).error, 'Encoder failed')
+  assert.ok((await c.play('get')).running)
+})
+
+test('a cancelled preflight and a failed worker submission never leave an orphaned export', async t => {
+  const { video, c } = await recordingFixture(t)
+  const post = Worker.prototype.postMessage
+  let submissions = 0
+  t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
+    if (message.videoWorker) {
+      submissions++
+      if (submissions === 1) throw new Error('cannot post recording')
+      return
+    }
+    return post.call(this, message, ...rest)
+  })
+  const start = () => video('export', { case: { events: [] }, audio: false })
+  for (const op of ['start', 'liveStart']) {
+    const pending = video(op, { fps: 30 })
+    const overlap = start()
+    const cancel = video('cancel')
+    await Promise.all([assert.rejects(pending, /Cancelled/), assert.rejects(overlap, /active/), cancel])
+    assert.deepEqual(await video('status'), { status: 'idle' })
+  }
+  const cancelled = start()
+  const overlapping = start()
+  const idle = video('cancel')
+  await Promise.all([assert.rejects(cancelled, /Cancelled/), assert.rejects(overlapping, /active/), idle])
+  assert.equal(submissions, 0)
+  await assert.rejects(start(), /cannot post recording/)
+  assert.equal((await video('status')).status, 'failed')
+  const next = await start()
+  assert.equal(next.status, 'encoding')
+  await video('cancel', { videoId: next.videoId })
+  assert.equal((await c.play('get')).running, true)
+})
+
+test('a superseded snapshot or history cannot start an old recording or consume a resumed one', async t => {
+  const { video, c } = await recordingFixture(t)
+  const original = c.request.bind(c)
+  const hold = action => {
+    const entered = Promise.withResolvers(), resume = Promise.withResolvers()
+    c.request = async (name, ...args) => {
+      const snapshot = await original(name, ...args)
+      if (name === action) {
+        c.request = original
+        entered.resolve()
+        await resume.promise
+      }
+      return snapshot
+    }
+    return { entered: entered.promise, resume: resume.resolve }
+  }
+  for (const op of ['liveStart', 'start']) {
+    const gate = hold('get')
+    const pending = video(op, { fps: 30 })
+    await gate.entered
+    await c.play('start')
+    gate.resume()
+    await assert.rejects(pending, /Cancelled/)
+    assert.equal((await video('status')).status, 'idle')
+  }
+  await video('start')
+  await c.play('step')
+  const gate = hold('history')
+  const pending = video('stop')
+  await gate.entered
+  await video('resume')
+  gate.resume()
+  await assert.rejects(pending, /Recording changed/)
+  assert.equal((await video('status')).status, 'recording')
+  await video('cancel')
+})
+
 test('large exports can make progress past ten minutes; stalled, cancelled and hour-long jobs terminate', async t => {
   const { video, c } = await recordingFixture(t)
   // Keep the real host lifecycle. Supply the progress notifications ourselves
@@ -698,6 +825,121 @@ test('large exports can make progress past ten minutes; stalled, cancelled and h
   assert.equal(cancelled.frames, 0)
   assert.equal(cancelled.error, 'Cancelled')
   assert.equal(c.videos.status().status, 'idle')
+})
+
+test('video workers respect CPU, available memory and user limits, with a serial floor', () => {
+  const MiB = 1024 * 1024
+  const count = (threads, memory, cap = '') => videoPainterCount(threads, memory * MiB, cap)
+  assert.deepEqual([1, 3, 4, 5, 6, 32].map(n => count(n, 8192)), [1, 1, 2, 3, 4, 4])
+  assert.deepEqual([0, 900, 1535, 1536, 2559, 2560].map(n => count(8, n)), [1, 1, 1, 2, 3, 4])
+  assert.equal(count(16, 8192, '1'), 1)
+  assert.equal(count(16, 8192, '3'), 3)
+  assert.equal(count(4, 8192, '4'), 2)
+  assert.equal(count(16, 1000, '4'), 1)
+  assert.equal(count(16, 8192, '100'), 4)
+})
+
+function denseFrame(x, point = null) {
+  const nodes = Array.from({ length: 201 }, (_, id) => ({
+    id: id + 1, z: id, kind: 'image', primitive: id % 2 ? 'rect' : 'circle', imageId: id % 2 ? 100001 : 100002,
+    imageColor: 0xff000000 + id * 75321, sourceWidth: 5, sourceHeight: 6,
+    matrix: { a: 1, b: 0, c: 0, d: 1, tx: x + (id % 20) * 3, ty: (id % 11) * 3 },
+  }))
+  return { scene: { nodes }, width: 64, height: 32, point }
+}
+
+test('parallel painters preserve ordered VP8 and Opus packets, held frames, overlays and progress', async t => {
+  // The encoder Worker has its own asset cache. Seed a real offline cache with
+  // the same short test tone as the in-process reference, with no network I/O.
+  const cacheDir = await mkdtemp(join(tmpdir(), 'qx-encode-audio-'))
+  const oldCache = process.env.QXQY_AUDIO_CACHE_DIR
+  process.env.QXQY_AUDIO_CACHE_DIR = cacheDir
+  t.after(async () => {
+    if (oldCache === undefined) delete process.env.QXQY_AUDIO_CACHE_DIR
+    else process.env.QXQY_AUDIO_CACHE_DIR = oldCache
+    await rm(cacheDir, { recursive: true, force: true })
+  })
+  // Only an inherited catalog can make this fixture visible inside the
+  // separate encoder. Its bytes stay on disk in this temporary test cache.
+  const audioId = 91001122
+  const catalogs = { audio: [{ id: audioId, duration: 0.2 }] }
+  assert.equal(knownAsset('audio', audioId), false)
+  installCatalogs(catalogs)
+  const store = new AudioAssetStore({ cacheDir, fetch: async () => new Response(tone) })
+  await store.get(audioId)
+  t.mock.method(sharedAudioAssets(), 'get', async () => ({ data: tone }))
+  async function encode(lanes) {
+    const progress = [], warnings = new Set()
+    const pipeline = videoPipeline(20, catalogs, [64, 32, 60, true], warnings, n => progress.push(n), lanes)
+    try {
+      for (let i = 0; i < 20; i++) {
+        // Serial reference redraws and converts even the repeated pictures.
+        const frame = lanes > 1 && i > 0 && i < 6 ? null : denseFrame(i < 6 ? 0 : i, i === 6 ? { x: 32, y: 16 } : null)
+        await pipeline.push(frame, i)
+        const active = i >= 4 && i < 14 ? [{ audioId, startedAt: 4 / 60 }] : []
+        const state = { audio: { active }, effects: [], time: i / 60 }
+        // More clock intervals than the audio queue can hold, then a normal tail.
+        const steps = i === 9 ? 40 : 1
+        for (let j = 1; j <= steps; j++) await pipeline.mixUntil(state, (j - 1) / steps / 60, (i + j / steps) / 60)
+      }
+      const data = await pipeline.finish()
+      assert.deepEqual(progress, [10, 20])
+      assert.deepEqual([...warnings], [])
+      const input = new Input({ source: new BufferSource(data), formats: [WEBM] })
+      try {
+        const packets = []
+        for (const stream of [await input.getPrimaryVideoTrack(), await input.getPrimaryAudioTrack()]) {
+          const rows = []
+          for await (const p of new EncodedPacketSink(stream).packets()) rows.push([p.timestamp, p.duration, p.data])
+          packets.push(rows)
+        }
+        assert.equal(packets[0].length, 20)
+        assert.ok(packets[1].some(([, , bytes]) => bytes.length > 100), 'must include non-silent Opus packets')
+        return packets
+      } finally { input.dispose() }
+    } finally { await pipeline.dispose() }
+  }
+  assert.deepEqual(await encode(2), await encode(1))
+})
+
+test('an incomplete painter pool is closed before serial fallback, while frame submission errors surface', async t => {
+  const terminate = Worker.prototype.terminate
+  const exits = []
+  t.mock.method(Worker.prototype, 'terminate', function () {
+    const exit = terminate.call(this)
+    exits.push(exit)
+    return exit
+  })
+  // Fail the second workerData clone, after the first lane has been created.
+  let clones = 0
+  const catalogs = { get fixture() { if (++clones === 2) throw new Error('no more workers'); return null } }
+  const warnings = new Set()
+  const fallback = videoPipeline(10, catalogs, [64, 32, 60, false], warnings, () => {}, 2)
+  try {
+    await fallback.push(denseFrame(0), 0)
+    assert.equal(exits.length, 1)
+    for (let i = 1; i < 10; i++) await fallback.push(null, i)
+    const data = await fallback.finish()
+    assert.ok(data.length > 256)
+    assert.match([...warnings].join(' '), /serial rendering/)
+  } finally { await fallback.dispose() }
+  const active = videoPipeline(10, undefined, [64, 32, 60, false], new Set(), () => {}, 2)
+  try {
+    await assert.rejects(active.push({ ...denseFrame(0), invalid: () => {} }, 0), { name: 'DataCloneError' })
+  } finally { await active.dispose() }
+  assert.equal(exits.length, 4)
+  await Promise.all(exits)
+})
+
+test('pipeline propagates nested encoder failure and can terminate with paints outstanding', async () => {
+  const pipeline = videoPipeline(20, undefined, [64, 32, 60, false], new Set(), () => {}, 2)
+  try {
+    await pipeline.push({ ...denseFrame(0), width: 63 }, 0)
+    await assert.rejects(pipeline.finish(), /Invalid WebM frame size/)
+  } finally { await pipeline.dispose() }
+  const cancelled = videoPipeline(20, undefined, [64, 32, 60, false], new Set(), () => {}, 2)
+  await cancelled.push(denseFrame(1), 0)
+  await cancelled.dispose()
 })
 
 test('silent 60 fps WebM includes the final frame in its duration', async t => {

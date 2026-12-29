@@ -1,4 +1,5 @@
-import { parentPort } from 'node:worker_threads'
+import { parentPort, workerData } from 'node:worker_threads'
+import { startVideoLane } from './video-pipeline.js'
 import { normalizePlayerIndex } from 'qxqy-server'
 import { createStudio } from '../index.js'
 import { renderVideo } from './video-render.js'
@@ -340,7 +341,10 @@ function run(action, args = {}) {
   throw new Error(`unknown play action: ${action}`)
 }
 
-parentPort.on('message', async (message) => {
+if (workerData?.painters || workerData?.codec) {
+  if (workerData.catalogs) installCatalogs(workerData.catalogs)
+  startVideoLane(parentPort, workerData)
+} else parentPort.on('message', async (message) => {
   const { id, action, args = {} } = message || {}
   try {
     if (message.catalogs) {
@@ -353,7 +357,7 @@ parentPort.on('message', async (message) => {
     }
     if (action === 'encodeVideo' && !studio && message.videoWorker) {
       const isolated = createStudio(args.archive, { workspacePath: args.workspacePath })
-      const value = await renderVideo(isolated, args, progress => parentPort.postMessage({ progress }))
+      const value = await renderVideo(isolated, args, progress => parentPort.postMessage({ progress }), message.catalogs)
       parentPort.postMessage({ id, ok: true, value }, [value.data.buffer])
       return
     }

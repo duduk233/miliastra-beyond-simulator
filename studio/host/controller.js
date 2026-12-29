@@ -130,8 +130,6 @@ export class SimulatorController {
 
   importData(format, data, filename, { keepReviews = false } = {}) {
     const prepared = this.prepareImport(format, data, filename)
-    this.videos.recording = null
-    if (this.videos.job?.status === 'live') this.videos.abortLive()
     return this.commitImport({ ...prepared, keepReviews })
   }
 
@@ -247,8 +245,7 @@ export class SimulatorController {
       if (!discard && this.storageStatus().dirty) return { needsConfirmation: true }
     }
     const prepared = this.prepareArchive(path)
-    this.videos.recording = null
-    if (this.videos.job?.status === 'live') this.videos.abortLive()
+    this.videos.abortLive()
     await this.play('stop')
     return this.commitImport({ ...prepared, keepReviews: Boolean(keepReviews || reload) })
   }
@@ -355,8 +352,9 @@ export class SimulatorController {
   async terminateWorker(reason = new Error('play worker terminated')) {
     const worker = this.worker
     this.playArchive = null
-    this.videos.recording = null
-    if (this.videos.job?.status === 'live') this.videos.abortLive()
+    // Also invalidate a pending recording start that is still awaiting the
+    // old play snapshot. Standalone replay exports have their own Worker.
+    this.videos.abortLive()
     this.worker = null
     this.rejectPending(reason)
     if (worker) await worker.terminate().catch(() => {})

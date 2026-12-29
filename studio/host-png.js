@@ -184,32 +184,38 @@ function drawButtonItem(ctx, item, width, height) {
 
 // Owned by a single export. Bound both pixel memory and the number of tiny
 // canvases, with no references to projects or unprocessed source images.
-export function createVideoTintCache(maxBytes = 64 * 1024 * 1024) {
+export function createVideoTintCache(maxBytes = 64 * 1024 * 1024, maxEntries = 1024) {
   const entries = new Map()
+  let frame = 0
   const bytes = canvas => canvas.width * canvas.height * 4
   let used = 0
   return {
+    beginFrame() { frame++ },
     get(key) {
       const value = entries.get(key)
       if (value) {
         entries.delete(key)
         entries.set(key, value)
+        value.frame = frame
       }
-      return value
+      return value?.canvas
     },
     set(key, canvas) {
       const size = bytes(canvas)
-      if (size > maxBytes) return
+      if (size > maxBytes || maxEntries < 1) return
       if (entries.has(key)) {
-        used -= bytes(entries.get(key))
+        used -= bytes(entries.get(key).canvas)
         entries.delete(key)
       }
-      while (used + size > maxBytes || entries.size >= 1024) {
-        const oldest = entries.keys().next().value
-        used -= bytes(entries.get(oldest))
+      while (used + size > maxBytes || entries.size >= maxEntries) {
+        const [oldest, entry] = entries.entries().next().value
+        // A sequential scan larger than the cache would evict every hit on
+        // every frame. Admit new colors once old ones miss a complete frame.
+        if (frame && entry.frame >= frame - 1) return
+        used -= bytes(entry.canvas)
         entries.delete(oldest)
       }
-      entries.set(key, canvas)
+      entries.set(key, { canvas, frame })
       used += size
     },
   }

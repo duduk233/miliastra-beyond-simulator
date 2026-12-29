@@ -235,7 +235,7 @@ qxqy_studio_play { "action": "serverSend", "args": { "target": "PlayerSelf", "na
 
 - `start`（重建运行时，可带 `canvasId`、`playerCount` 1–16、`recordUpdates`）、`device`（按 `args.canvasId` 重建）、`fps`、`view`（按 `args.playerIndex` 切换视角）、`get`、`step`（`dt` 秒）、`pause/resume`、`stop`。
 - 已 `start` 后用 `pointer` 传逻辑画布 `x/y` 与 `type`：`move/down/up/click` 按坐标操作；`wheel` 带 `deltaX/deltaY`；`cancel` 结束捕获，可能有 Up、EndDrag，没有 Click；`recenter` 只在光标锁定或等待回中时复演系统位置。`down/up/click` 可传 `primaryAction:true` 先触发普通攻击，默认关闭。动作与光标需跨更新时独立发 `key`（`key` 或 `typeName`），避免重复触发。按名 `click` 不检查该点是否有遮挡。
-- `serverGet/serverSet/serverSend`、`history/saveCase/runCase`（可带 `canvasId` 和 `playerCount`）、`video`（`op`: `start/pause/resume/stop/export/status/save/show/frame/annotate/get/diff/cancel`）。`stop/export/status` 支持 `wait:true` 等待编码；导出默认标记失败断言，可用 `markAsserts:false` 跳过。
+- `serverGet/serverSet/serverSend`、`history/saveCase/runCase`（可带 `canvasId` 和 `playerCount`）、`video`（`op`: `start/pause/resume/stop/export/status/save/show/frame/annotate/get/diff/cancel`）。`stop/export/status` 支持 `wait:true` 限时等待；仍为 `encoding` 时读 `frames/total` 和 `exportStats`，`remainingMs` 在样本不足时为 `null`。导出默认标记失败断言，可用 `markAsserts:false` 跳过。
 
 常用 patch op：`select`（id）、`pick`（x/y 命中）、`setCanvas`（canvasId）、`addScript` / `updateScript` / `removeScript`（脚本由存档统一管理；服务端容器会被拒绝）、`setServerLogic`（规则定义）、`newAsset`（assetType）、`addTemplate`、`add`（parentId/kind/name）、`reparent`、`moveSibling`（direction=up/down）、`remove`、`set`（id/key/value）、`setControlGuid`（id/guid，改当前资产的控件索引，含服务端容器）、`acknowledgeControlGuidChanges`（changeIds，核验 Lua 同步后清理指定变更记录）、`replace`（project）。数据写操作必须带 `expectedRevision`。
 

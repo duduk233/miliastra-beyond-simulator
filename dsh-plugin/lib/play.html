@@ -229,6 +229,11 @@
     #videoPanel .video-assert-btn{color:var(--red);border-color:color-mix(in srgb,var(--red) 50%,var(--line))}
     #videoPanel #videoMarks,#videoPanel #videoAsserts{max-height:130px;overflow:auto}#videoPanel #videoMarks button,#videoPanel #videoAsserts button{max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:left}
     #videoPanel #videoError,#videoStop,#videoToggle[data-live]:not([data-paused]){color:var(--red)}
+    #videoEncoding{display:grid;gap:6px;margin:12px 0 6px;font-variant-numeric:tabular-nums}
+    #videoEncoding progress{width:100%;height:9px;accent-color:var(--blue)}
+    #videoEncoding .export-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 16px;font-size:12px;color:var(--muted)}
+    #videoEncoding strong{font-size:13px;color:var(--text);margin-right:auto}
+    #videoEstimate{color:var(--text);margin-left:auto}
     #videoToggle .lbl,#videoProgress,#videoMarks button,.video-assert-btn,.anno-state,.anno-delta input,.anno-zoom-readout,.anno-zoom-bar button{font-variant-numeric:tabular-nums}
     #videoToggle[data-live][data-paused]{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 55%,var(--line))}
     #videoToggle[data-live] .lbl,#videoToggle[data-progress] .lbl{position:static;width:auto;height:auto;overflow:visible;clip-path:none}
@@ -301,6 +306,11 @@
       <button id="videoStart" type="button" data-i18n="开始录制">开始录制</button><button id="videoExport" type="button" data-i18n="导出回放视频">导出回放视频</button>
       <button id="videoCancel" type="button" hidden data-i18n="取消导出">取消导出</button></div>
     <small data-i18n="只录游戏画面。回放使用已保存用例或本局历史。新录制会替换当前视频和批注，请先下载。">只录游戏画面。回放使用已保存用例或本局历史。新录制会替换当前视频和批注，请先下载。</small>
+    <section id="videoEncoding" hidden aria-labelledby="videoEncodingLabel">
+      <div class="export-line"><strong id="videoEncodingLabel"></strong><span id="videoFrames"></span></div>
+      <progress id="videoMeter" max="100" aria-labelledby="videoEncodingLabel" aria-describedby="videoFrames"></progress>
+      <div class="export-line"><span id="videoElapsed"></span><span id="videoRate"></span><span id="videoEstimate"></span></div>
+    </section>
     <small id="videoProgress" role="status"></small><small id="videoError" role="alert"></small>
     <div class="video-row" id="videoHistoryRow" hidden><div id="videoHistoryClips" class="video-clips"></div><label id="videoCompareLabel" class="video-ab-toggle"><input id="videoCompareToggle" type="checkbox"> <span data-i18n="A/B 对照上一段">A/B 对照上一段</span></label></div>
     <section id="videoResult" hidden>

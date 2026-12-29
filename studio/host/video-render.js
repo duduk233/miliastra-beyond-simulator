@@ -1,10 +1,8 @@
 import { applyEvent } from '../autotest/runner.js'
 import { replaySchedule } from '../autotest/clock.js'
 import { evaluateAssert } from '../autotest/assert.js'
-import { newTimeline, addVideoFrame, drawClick, videoFrameCount, finalizeTimeline, TRACK_BUDGET } from '../play/video-timeline.js'
-import { sharedImageAssets } from './image-assets.js'
-import { createVideoTintCache, renderScenePng } from '../host-png.js'
-import { createWebm } from './video-encoder.js'
+import { newTimeline, addVideoFrame, videoFrameCount, finalizeTimeline, TRACK_BUDGET } from '../play/video-timeline.js'
+import { videoPipeline } from './video-pipeline.js'
 
 function mapSimToVideoTime(simTime, segments) {
   let elapsed = 0
@@ -16,9 +14,10 @@ function mapSimToVideoTime(simTime, segments) {
   return elapsed
 }
 
-export async function renderVideo(studio, { spec, fps, segments, audio, clicks, markAsserts, warnings: initialWarnings }, progress) {
+export async function renderVideo(studio, { spec, fps, segments, audio, clicks, markAsserts, warnings: initialWarnings }, progress, catalogs) {
   const clock = replaySchedule(spec)
   const { events } = clock
+  let revision, nodes
   const silent = { observe: false }
   const adapter = {
     pointer: (type, x, y, opts) => studio.playPointer(type, x, y, { ...opts, ...silent }),
@@ -28,7 +27,7 @@ export async function renderVideo(studio, { spec, fps, segments, audio, clicks, 
     resume: () => studio.playResume(silent),
     serverSet: (...a) => studio.playServerSet(...a, silent),
     serverSend: (...a) => studio.playServerSend(...a, silent),
-    view: index => studio.playSetView(index, silent),
+    view: index => { revision = undefined; return studio.playSetView(index, silent) },
   }
   const dueAsserts = markAsserts === false ? [] : clock.asserts
   let assertIndex = 0
@@ -39,9 +38,25 @@ export async function renderVideo(studio, { spec, fps, segments, audio, clicks, 
       playerCount: spec.playerCount, viewPlayerIndex: spec.initialViewPlayerIndex,
       canvasId: spec.canvasId, language: spec.language, keyHintDevice: spec.keyHintDevice, playerSaves: spec.initialPlayerSaves })
     if (initial.mountError) throw new Error(String(initial.mountError.message || initial.mountError))
-    const warnings = new Set(initialWarnings), track = newTimeline(), tintCache = createVideoTintCache()
-    encoder = await createWebm(initial.canvasWidth, initial.canvasHeight, fps, audio, warnings)
-    let tick = 0, event = 0, index = 0, snapshot, canvas, renderedRevision, player, hadClick, lastClick
+    const warnings = new Set(initialWarnings), track = newTimeline()
+    const frames = videoFrameCount(segments.reduce((n, [a, b]) => n + (b - a), 0), fps)
+    encoder = videoPipeline(frames, catalogs, [initial.canvasWidth, initial.canvasHeight, fps, audio], warnings, progress)
+    let tick = 0, event = 0, index = 0, snapshot, renderedRevision, player, hadClick, lastClick
+    // Ask for each changed scene node once. The retained insertion order is
+    // the same as sceneView's Map, including deletion and later reinsertion.
+    // Control inspection stays independent (hidden cursor owners etc.).
+    function observe() {
+      const state = studio.playGet({ inspect: track.size < TRACK_BUDGET, view: true, compact: true, sceneRev: revision })
+      const scene = state.scene
+      if (scene.reset) nodes = new Map(scene.nodes.map(node => [node.id, node]))
+      else {
+        for (const id of scene.removed) nodes.delete(id)
+        for (const node of scene.changed) nodes.set(node.id, node)
+        state.scene = { revision: scene.revision, nodes: [...nodes.values()] }
+      }
+      revision = scene.revision
+      return state
+    }
 
     function checkDueAsserts(simTime) {
       if (assertIndex >= dueAsserts.length || dueAsserts[assertIndex].update > tick) return
@@ -111,20 +126,17 @@ export async function renderVideo(studio, { spec, fps, segments, audio, clicks, 
         advance(target)
         // Once the track can only retain timeline positions, painting still
         // needs the scene but no longer needs a second full control tree.
-        snapshot ||= studio.playGet({ inspect: track.size < TRACK_BUDGET, view: true, compact: true })
+        snapshot ||= observe()
         const { scene, canvasWidth, canvasHeight, viewPlayerIndex } = snapshot
         if (snapshot.effects.length) warnings.add('Offline video omits browser-only UI effect planes. Use live recording to capture them.')
         const point = lastClick && target - lastClick.at < .28 ? lastClick.point : null
-        if (!canvas || scene.revision !== renderedRevision || player !== viewPlayerIndex || point || hadClick) {
-          const assets = await sharedImageAssets().prepare(scene.nodes)
-          for (const item of assets.warnings) warnings.add(`${item.imageSource}:${item.imageId} [${item.code}]: ${item.error}`)
-          canvas = renderScenePng(scene, canvasWidth, canvasHeight, { ...assets, tintCache, returnCanvas: true })
-          if (point) drawClick(canvas.getContext('2d'), point, canvasHeight)
+        let frame = null
+        if (!index || scene.revision !== renderedRevision || player !== viewPlayerIndex || point || hadClick) {
+          frame = { scene, width: canvasWidth, height: canvasHeight, point }
           renderedRevision = scene.revision; player = viewPlayerIndex; hadClick = !!point
         }
         addVideoFrame(track, Math.round(index * 1000 / fps) / 1000, snapshot)
-        await encoder.push(canvas, index++)
-        if (index % 10 === 0) progress(index)
+        await encoder.push(frame, index++)
       }
       if (audio) await mixTo(end)
       // Mixing consumes [start,end); assertion coverage of the endpoint
@@ -137,7 +149,7 @@ export async function renderVideo(studio, { spec, fps, segments, audio, clicks, 
     finalizeTimeline(track)
     return { data: await encoder.finish(), track, warnings: [...warnings], frames: index }
   } finally {
-    encoder?.dispose?.()
     try { studio.playStop() } catch {}
+    await encoder?.dispose()
   }
 }

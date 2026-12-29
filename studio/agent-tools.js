@@ -193,7 +193,7 @@ export function agentTools(host) {
     },
     {
       name: 'qxqy_studio_play',
-      description: `控制当前工程的 Lua 试玩、录制、回放视频、时间点批注与回归对比。start 默认 ${mcp ? 'manual' : 'realtime'} 时钟；manual 仅 step 或回放推进时间。画布坐标默认左下角原点（x 向右、y 向上）；pointer 传 origin:"top-left" 可翻转 Y。高倍率截图先将两轴像素除以 scale。video 的 stop/export/status 传 wait:true（或 waitMs）可直接等待编码完成免轮询；frame 支持 compact:true 过滤隐藏节点并省略 scene 以节省 Token、includeImage:true 返回该时间点的合成批注图；op:"diff" 对比 baseVideoId 与 videoId 在指定 at 或批注时间点的控件差异。`,
+      description: `控制当前工程的 Lua 试玩、录制、回放视频、时间点批注与回归对比。start 默认 ${mcp ? 'manual' : 'realtime'} 时钟；manual 仅 step 或回放推进时间。画布坐标默认左下角原点（x 向右、y 向上）；pointer 传 origin:"top-left" 可翻转 Y。高倍率截图先将两轴像素除以 scale。video 的 stop/export/status 传 wait:true（或 waitMs）可限时等待编码，encoding 时查 frames/total 和 exportStats；frame 支持 compact:true 过滤隐藏节点并省略 scene 以节省 Token、includeImage:true 返回该时间点的合成批注图；op:"diff" 对比 baseVideoId 与 videoId 在指定 at 或批注时间点的控件差异。`,
       inputSchema: {
         ...project({
           action: {

@@ -20,7 +20,7 @@ export async function createWebm(width, height, fps, sound, warnings, audioStore
     try { av.terminate() } catch {}
   }
 
-  let video, audio, mux, file, src, scale
+  let video, audio, mux, file, src, scale, converted, previous
   try {
     await av.av_log_set_level(av.AV_LOG_ERROR)
     video = await av.ff_init_encoder('libvpx', {
@@ -36,6 +36,7 @@ export async function createWebm(width, height, fps, sound, warnings, audioStore
     ;[mux,, file] = await av.ff_init_muxer({ filename: 'play.webm', open: true }, streams)
     if (await av.avformat_write_header(mux, 0) < 0) throw new Error('WebM header failed')
     src = await av.av_frame_alloc()
+    converted = await av.av_frame_alloc()
     scale = await av.sws_getContext(width, height, av.AV_PIX_FMT_RGBA, width, height, av.AV_PIX_FMT_YUV420P, 2, 0, 0, 0)
     if (!scale) throw new Error('Cannot prepare WebM color conversion')
   } catch (error) {
@@ -117,10 +118,20 @@ export async function createWebm(width, height, fps, sound, warnings, audioStore
     mixUntil,
     dispose,
     async push(canvas, pts) {
-      const data = canvas.getContext('2d').getImageData(0, 0, width, height).data
-      await av.ff_copyin_frame(src, { format: av.AV_PIX_FMT_RGBA, width, height, data, layout: [{ offset: 0, stride: width * 4 }] })
-      const dst = await av.av_frame_alloc()
-      if (await av.sws_scale_frame(scale, dst, src) < 0) throw new Error('WebM frame conversion failed')
+      // The pipeline only repeats immutable readbacks. Canvas callers may
+      // repaint the same surface, so they must always take a new readback.
+      const data = canvas instanceof Uint8ClampedArray ? canvas : canvas.getContext('2d').getImageData(0, 0, width, height).data
+      if (previous !== data) {
+        if (data.length !== width * height * 4) throw new Error('Invalid WebM frame size')
+        await av.ff_copyin_frame(src, { format: av.AV_PIX_FMT_RGBA, width, height, data, layout: [{ offset: 0, stride: width * 4 }] })
+        await av.av_frame_unref(converted)
+        if (await av.sws_scale_frame(scale, converted, src) < 0) throw new Error('WebM frame conversion failed')
+        previous = data
+      }
+      // ff_encode_multi consumes the frame. Clone its header and reference
+      // the same YUV planes; even a held scene gets a packet at every PTS.
+      const dst = await av.av_frame_clone(converted)
+      if (!dst) throw new Error('WebM frame allocation failed')
       await av.AVFrame_pts_s(dst, pts); await av.AVFrame_ptshi_s(dst, 0)
       await encode(video, [dst])
       // In-process LibAV may only yield to microtasks. Give Node a turn to

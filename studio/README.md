@@ -35,6 +35,7 @@ Authoring JSON、GIA、四平台布局、试玩编排、日志、回放与断言
 | `play/pixi-renderer.js`、`play/browser-session.js`、`play/browser-input.js` | Web/DSH 共用增量渲染、浏览器帧循环与输入绑定 |
 | `play/annotation.js` | 截图批注：场景命中、位移反算、提示词生成与批注层 |
 | `play/video-timeline.js`、`play/video-layout.js`、`host/videos.js` | 录制、按采样还原控件与捕获、时间点批注和跨录像对比 |
+| `host/video-render.js`、`host/video-pipeline.js`、`host/video-encoder.js` | 按用例复演、并行绘制、顺序混音和编码 |
 | `host-png.js` | 无浏览器的编辑器/试玩 PNG |
 | `log/`、`autotest/` | 日志、录制回放与断言 |
 

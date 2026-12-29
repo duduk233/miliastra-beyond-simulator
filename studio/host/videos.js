@@ -17,6 +17,38 @@ const MAX_SEGMENTS = 1000
 const MAX_ARCHIVED_JOBS = 3
 const MAX_ARCHIVED_BYTES = 192 * 1024 * 1024
 
+// Time completed batches in the host, independent of the viewing tab, the
+// replay clock and status polling. Exclude worker startup from the projection.
+function noteExportProgress(job, frames) {
+  const now = performance.now()
+  const { samples } = job.meter
+  job.frames = frames
+  job.meter.lastAt = now
+  if (!samples.length || now - samples.at(-1).at >= 500) samples.push({ at: now, frames })
+  while (samples.length > 2 && samples[1].at <= now - 15000) samples.shift()
+}
+
+function exportStats({ meter, frames, total, status, exportElapsedMs }) {
+  const now = performance.now()
+  const elapsedMs = exportElapsedMs ?? Math.round(now - meter.start)
+  let framesPerSecond = null, remainingMs = null
+  if (status === 'ready') {
+    remainingMs = 0
+    if (elapsedMs > 0) framesPerSecond = frames * 1000 / elapsedMs
+  } else if (status === 'encoding' && frames < total) {
+    const first = meter.samples[0]
+    if (first && meter.lastAt - first.at >= 1000 && frames > first.frames) {
+      const msPerFrame = (meter.lastAt - first.at) / (frames - first.frames)
+      // A batch contains ten pictures. Do not count down through a stall.
+      if (now - meter.lastAt < Math.max(15000, 30 * msPerFrame)) {
+        framesPerSecond = 1000 / msPerFrame
+        remainingMs = Math.ceil((total - frames) * msPerFrame)
+      }
+    }
+  }
+  return { elapsedMs, framesPerSecond, remainingMs }
+}
+
 function checkStart(time) {
   if (time >= MAX_TIME - 1e-9) throw new Error('Recording is limited to the first 300 seconds of play. Restart play to record again.')
 }
@@ -326,11 +358,12 @@ export class PlayVideos {
 
   // The separate MCP process explicitly publishes one completed export to
   // Web. Only the generated filename can be opened, under the same workspace.
-  importReview(workspace, { videoId, track, fps, warnings, bytes }) {
+  importReview(workspace, { videoId, track, fps, warnings, bytes, exportStats: stats }) {
     if (typeof videoId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(videoId) ||
         !Array.isArray(track?.frames) || !track.frames.length || track.frames.length > 20000 ||
         !Array.isArray(track.records) || !Array.isArray(track.layouts) || !Number.isFinite(track.duration) || track.duration <= 0 ||
-        !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 132 * 1024 * 1024) throw new Error('Invalid video review')
+        !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 132 * 1024 * 1024 ||
+        (stats != null && (!Number.isSafeInteger(stats.elapsedMs) || stats.elapsedMs < 0))) throw new Error('Invalid video review')
     validateVideoMarks(track)
     validateVideoLayouts(track)
     if (this.job?.videoId === videoId) return this.status()
@@ -359,6 +392,7 @@ export class PlayVideos {
       fps: outputFps,
       warnings,
       frames: Math.round(track.duration * outputFps),
+      exportElapsedMs: stats?.elapsedMs,
     }
     return this.status()
   }
@@ -385,6 +419,7 @@ export class PlayVideos {
   }
 
   abortLive() {
+    if (this.starting?.op !== 'export') this.starting = null
     this.recording = null
     if (this.job?.status === 'live') {
       this.job.cancel?.()
@@ -393,6 +428,7 @@ export class PlayVideos {
   }
 
   cancelActive() {
+    this.starting = null
     this.recording = null
     this.job?.cancel?.()
     this.job = null
@@ -415,6 +451,7 @@ export class PlayVideos {
       frames,
       fps,
       total,
+      ...(job.meter || job.exportElapsedMs != null ? { exportStats: exportStats(job) } : {}),
       error,
       path,
       warnings,
@@ -436,13 +473,64 @@ export class PlayVideos {
       const done = () => {
         clearTimeout(timer)
         signal?.removeEventListener('abort', done)
+        job.waiters.delete(done)
         resolve()
       }
       const timer = setTimeout(done, timeoutMs)
       signal?.addEventListener('abort', done, { once: true })
-      void job.done.then(done)
+      // Short waits may expire thousands of times over a long export. A
+      // handler chained to job.done would retain each request until the end.
+      job.waiters.add(done)
     })
-    return this.status()
+    return job === this.job ? this.status() : { status: 'idle' }
+  }
+
+  // Loading catalogs or reading the current play position can yield. Reserve
+  // one slot before that happens; cancel/dispose invalidates the reservation.
+  async startJob(host, args, signal) {
+    if (this.starting || this.recording || ['live', 'encoding'].includes(this.job?.status)) throw new Error('A recording is already active')
+    const token = this.starting = { op: args.op }
+    const check = () => {
+      if (this.starting !== token || signal?.aborted) throw new Error('Cancelled')
+    }
+    try {
+      const { op, audio, clicks, markAsserts } = args
+      if (op === 'export') {
+        const spec = normalizeCase(args.case)
+        const fps = validatePlayFps(args.fps ?? 30)
+        const warnings = []
+        const duration = args.duration ?? exportDuration(spec, fps, warnings)
+        const archive = args.fromPlay && host.playArchive ? host.playArchive : host.studio.archiveData()
+        await preResolveExportCatalogs(host, archive, spec)
+        check()
+        this.encode(host, { fps, audio, clicks, markAsserts, archive, warnings }, spec, [[0, duration]])
+        return this.waitForEncoding(args, signal)
+      }
+      if (op === 'liveStart') {
+        const fps = validatePlayFps(args.fps)
+        const snapshot = await host.play('get', { driverId: args.driverId, inspect: true, view: true, compact: true }, signal)
+        check()
+        if (!snapshot.running || snapshot.preempted) throw new Error('Play session changed')
+        const track = newTimeline()
+        addVideoFrame(track, 0, snapshot)
+        this.archiveCurrentJob()
+        this.job = { videoId: randomUUID(), track, fps, frames: 1, status: 'live',
+          nodes: new Map(snapshot.scene.nodes.map(node => [node.id, node])) }
+      } else {
+        if (!host.worker) throw new Error('Start play before recording')
+        const state = await host.request('get', { compact: true }, signal)
+        check()
+        checkStart(state.time)
+        const fps = validatePlayFps(args.fps ?? host.playFps)
+        this.archiveCurrentJob()
+        this.job = null
+        this.recording = { from: state.time, segments: [], session: state.audio.sessionId,
+          options: { fps, audio, clicks, archive: host.playArchive, warnings: [] } }
+      }
+      return this.status()
+    } finally {
+      if (this.starting === token) this.starting = null
+    }
   }
 
   async request(host, args, signal, resolveExternalJob) {
@@ -459,17 +547,7 @@ export class PlayVideos {
     if (videoId != null && videoId !== job?.videoId) throw new Error('Unknown or expired videoId')
     if (op === 'status') return this.waitForEncoding(args, signal)
     if (op === 'cancel') { this.cancelActive(); return this.status() }
-    if (['start', 'export', 'liveStart'].includes(op) && (this.recording || job?.status === 'encoding' || job?.status === 'live')) throw new Error('A recording is already active')
-    if (op === 'liveStart') {
-      const snapshot = await host.play('get', { driverId: args.driverId, inspect: true, view: true, compact: true }, signal)
-      if (!snapshot.running || snapshot.preempted) throw new Error('Play session changed')
-      const track = newTimeline()
-      addVideoFrame(track, 0, snapshot)
-      this.archiveCurrentJob()
-      this.job = { videoId: randomUUID(), track, fps: validatePlayFps(args.fps), frames: 1, status: 'live',
-        nodes: new Map(snapshot.scene.nodes.map(node => [node.id, node])) }
-      return this.status()
-    }
+    if (['start', 'export', 'liveStart'].includes(op)) return this.startJob(host, args, signal)
     if (op === 'liveEnd' && videoId && job?.status === 'live') {
       if (!Number.isFinite(args.duration) || args.duration <= 0 || args.duration > 3601) throw new Error('Invalid duration')
       // The renderer can skip a Worker frame while the encoder is busy. Only
@@ -489,54 +567,35 @@ export class PlayVideos {
       job.warnings = job.track.size >= TRACK_BUDGET ? ['Control data budget reached; later frames support coordinate notes only.'] : []
       return this.status()
     }
-    if (op === 'export') {
-      const spec = normalizeCase(args.case)
-      const { audio, clicks, markAsserts } = args
-      const fps = validatePlayFps(args.fps ?? 30)
-      const warnings = []
-      const duration = args.duration ?? exportDuration(spec, fps, warnings)
-      const archive = args.fromPlay && host.playArchive ? host.playArchive : host.studio.archiveData()
-      await preResolveExportCatalogs(host, archive, spec)
-      this.encode(host, { fps, audio, clicks, markAsserts, archive, warnings }, spec, [[0, duration]])
-      return this.waitForEncoding(args, signal)
-    }
-    if (['start', 'pause', 'resume', 'stop'].includes(op)) {
+    if (['pause', 'resume', 'stop'].includes(op)) {
       if (!host.worker) throw new Error('Start play before recording')
+      const rec = this.recording
       const state = await host.request('get', { compact: true }, signal)
-      if (op === 'start') {
+      if (!rec || rec !== this.recording || rec.session !== state.audio.sessionId) throw new Error('No recording for this session')
+      if (op === 'resume') {
+        if (rec.from != null) throw new Error('Recording is already running')
         checkStart(state.time)
-        const fps = validatePlayFps(args.fps ?? host.playFps)
-        this.archiveCurrentJob()
-        this.job = null
-        this.recording = { from: state.time, segments: [], session: state.audio.sessionId,
-          options: { fps, audio: args.audio, clicks: args.clicks, archive: host.playArchive, warnings: [] } }
+        if (rec.segments.length >= MAX_SEGMENTS) throw new Error('1000 recording segments reached. Stop to export the recorded segments.')
+        rec.from = state.time
       } else {
-        const rec = this.recording
-        if (!rec || rec.session !== state.audio.sessionId) throw new Error('No recording for this session')
-        if (op === 'resume') {
-          if (rec.from != null) throw new Error('Recording is already running')
-          checkStart(state.time)
-          if (rec.segments.length >= MAX_SEGMENTS) throw new Error('1000 recording segments reached. Stop to export the recorded segments.')
-          rec.from = state.time
-        } else {
-          const hasNewSegment = rec.from != null && state.time > rec.from
-          if (op === 'stop' && !rec.segments.length && !hasNewSegment) {
-            throw new Error('No play time recorded. Resume recording and advance play before stopping.')
-          }
-          if (hasNewSegment) {
-            const time = Math.min(state.time, MAX_TIME)
-            rec.segments.push([rec.from, time])
-            rec.through = { sessionId:rec.session, time, frame:state.frame, historyCount:state.historyCount, fps:state.fps }
-            if (state.time > MAX_TIME + 1e-9) rec.options.warnings.push('Recording trimmed at 300 seconds of play.')
-          }
-          rec.from = null
-          if (op === 'stop') {
-            const { case: spec } = await host.request('history', { through:rec.through }, signal)
-            if (this.recording !== rec) throw new Error('Recording changed before export')
-            this.encode(host, rec.options, spec, rec.segments)
-            this.recording = null
-            return this.waitForEncoding(args, signal)
-          }
+        const hasNewSegment = rec.from != null && state.time > rec.from
+        if (op === 'stop' && !rec.segments.length && !hasNewSegment) {
+          throw new Error('No play time recorded. Resume recording and advance play before stopping.')
+        }
+        if (hasNewSegment) {
+          const time = Math.min(state.time, MAX_TIME)
+          rec.segments.push([rec.from, time])
+          rec.through = { sessionId:rec.session, time, frame:state.frame, historyCount:state.historyCount, fps:state.fps }
+          if (state.time > MAX_TIME + 1e-9) rec.options.warnings.push('Recording trimmed at 300 seconds of play.')
+        }
+        rec.from = null
+        if (op === 'stop') {
+          const through = rec.through
+          const { case: spec } = await host.request('history', { through }, signal)
+          if (this.recording !== rec || rec.from != null || rec.through !== through) throw new Error('Recording changed before export')
+          this.encode(host, rec.options, spec, rec.segments)
+          this.recording = null
+          return this.waitForEncoding(args, signal)
         }
       }
       return this.status()
@@ -593,9 +652,9 @@ export class PlayVideos {
     if (!Number.isFinite(end) || end <= 0 || end > MAX_TIME + 1e-9 || !Number.isFinite(spec.dt) || spec.dt < 1/240 || spec.dt > 1 ||
         segments.length > MAX_SEGMENTS || spec.events.length > 50000) throw new Error('Expected 0–300 seconds of play, dt 1/240–1, up to 50000 events')
     if (spec.updateDts?.length > MAX_TIME * 240) throw new Error('Video export supports at most 72000 recorded updates')
-    this.archiveCurrentJob()
     const workspacePath = host.activeWorkspacePath()
     const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module', execArgv: [], workerData: { localFont: localFont()?.data ?? null } })
+    this.archiveCurrentJob()
     let resolveDone
     const done = new Promise((resolve) => { resolveDone = resolve })
     const job = this.job = {
@@ -604,6 +663,8 @@ export class PlayVideos {
       status: 'encoding',
       fps,
       frames: 0,
+      meter: { start: performance.now(), samples: [] },
+      waiters: new Set(),
       warnings: options.warnings,
       total: videoFrameCount(segments.reduce((sum, [a, b]) => sum + (b-a), 0), fps),
       done,
@@ -618,6 +679,8 @@ export class PlayVideos {
       if (job.status !== 'encoding') return
       clearTimeout(idle)
       clearTimeout(deadline)
+      job.exportElapsedMs = Math.round(performance.now() - job.meter.start)
+      delete job.meter
       delete job.cancel
       delete job.done
       if (error) Object.assign(job, { status: 'failed', error })
@@ -626,6 +689,8 @@ export class PlayVideos {
         const buf = Buffer.from(result.data.buffer, result.data.byteOffset, result.data.length)
         Object.assign(job, result, { status: 'ready', data: buf, bytes: buf.length })
       }
+      for (const notify of job.waiters) notify()
+      delete job.waiters
       resolveDone()
       void worker.terminate()
     }
@@ -633,30 +698,35 @@ export class PlayVideos {
     worker.on('message', msg => {
       if (job.status !== 'encoding') return
       if (msg.progress === undefined) return finish(msg.error, msg.value)
-      if (msg.progress > job.frames && msg.progress <= job.total) {
-        job.frames = msg.progress
+      if (Number.isSafeInteger(msg.progress) && msg.progress > job.frames && msg.progress <= job.total) {
+        noteExportProgress(job, msg.progress)
         clearTimeout(idle)
         idle = setTimeout(expire, idleMs)
       }
     })
     worker.on('error', err => finish(err.message))
     worker.on('exit', code => finish(`Video worker exited (${code})`))
-    worker.postMessage({
-      action: 'encodeVideo',
-      videoWorker: true,
-      catalogs: host.catalogs?.since(),
-      args: {
-        archive: options.archive ?? host.studio.archiveData(),
-        workspacePath,
-        spec,
-        segments,
-        fps,
-        warnings: options.warnings,
-        audio: options.audio !== false,
-        clicks: !!options.clicks,
-        markAsserts: options.markAsserts,
-      },
-    })
+    try {
+      worker.postMessage({
+        action: 'encodeVideo',
+        videoWorker: true,
+        catalogs: host.catalogs?.since(),
+        args: {
+          archive: options.archive ?? host.studio.archiveData(),
+          workspacePath,
+          spec,
+          segments,
+          fps,
+          warnings: options.warnings,
+          audio: options.audio !== false,
+          clicks: !!options.clicks,
+          markAsserts: options.markAsserts,
+        },
+      })
+    } catch (error) {
+      finish(error.message || String(error))
+      throw error
+    }
     return this.status()
   }
 }

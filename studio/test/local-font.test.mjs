@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
+import { BufferSource, EncodedPacketSink, Input, WEBM } from 'mediabunny'
+import { videoPipeline } from '../host/video-pipeline.js'
 import { readLocalFont, localFont, localFontStack, serveLocalFont } from '../host/local-font.js'
 import { SimulatorController } from '../host/controller.js'
 import { textWindowMetrics } from '../play/scroll.js'
@@ -67,6 +69,29 @@ test('local font validates input, stays out of serializable state and drives PNG
   } finally {
     await controller.dispose()
   }
+
+  // A second generation of workers paints the replay. The replaced path is
+  // invalid, so every lane must inherit exactly the original bytes too.
+  const film = async lanes => {
+    const warnings = new Set(), packets = []
+    const pipeline = videoPipeline(10, undefined, [80, 80, 30, false], warnings, () => {}, lanes)
+    try {
+      for (let i = 0; i < 10; i++) {
+        const nodes = Array.from({ length: 199 }, (_, id) => ({ id: id + 2, kind: 'container', z: id }))
+        nodes.push({ ...item, text: i % 2 ? 'AB' : 'BA' })
+        await pipeline.push({ scene: { nodes }, width: 80, height: 80 }, i)
+      }
+      const bytes = await pipeline.finish()
+      assert.deepEqual([...warnings], [])
+      const input = new Input({ source: new BufferSource(bytes), formats: [WEBM] })
+      try {
+        for await (const packet of new EncodedPacketSink(await input.getPrimaryVideoTrack()).packets()) packets.push(packet.data)
+        assert.equal(packets.length, 10)
+        return packets
+      } finally { input.dispose() }
+    } finally { await pipeline.dispose() }
+  }
+  assert.deepEqual(await film(2), await film(1))
 
   const request = { url: '/qxqy-font/manifest', method: 'GET', headers: { host: '127.0.0.1:1234' }, socket: { remoteAddress: '127.0.0.1' } }
   const call = overrides => {

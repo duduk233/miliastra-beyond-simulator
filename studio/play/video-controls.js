@@ -129,7 +129,7 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
   const call = (op, args = {}) => api('video', { op, ...args })
   const abort = new AbortController()
   const { signal } = abort
-  let live, current, framesAt = [], marking = false, disposed = false, timer, finishing, busy = false, encodingId
+  let live, current, framesAt = [], marking = false, disposed = false, timer, finishing, busy = false, encoding
   let pausedPlayForPanel = false, panelDismissedDuringExport = false, clipSeq = 0, noticeKey = ''
   const historyClips = []
   const localSampleTimes = new Map()
@@ -180,6 +180,47 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
     toggle._label.textContent = t(label)
   }
 
+  function renderEncoding() {
+    if (!encoding) return
+    const { frames, total, exportStats: stats } = encoding
+    const percent = total > 0 ? Math.min(99, Math.floor(frames * 100 / total)) : 0
+    $('videoEncoding').hidden = false
+    $('videoEncodingLabel').textContent = !total ? t('正在准备导出…')
+      : frames === total ? t('正在完成导出…') : t('正在导出回放')
+    $('videoFrames').textContent = total ? t('已处理 {0} / {1} 帧', frames, total) : ''
+    const meter = $('videoMeter')
+    if (total) {
+      meter.value = 100 * frames / total
+      meter.setAttribute('aria-valuetext', $('videoFrames').textContent)
+    } else {
+      meter.removeAttribute('value')
+      meter.removeAttribute('aria-valuetext')
+    }
+    $('videoElapsed').textContent = stats ? t('已用 {0}', stamp(stats.elapsedMs / 1000)) : ''
+    $('videoRate').textContent = stats?.framesPerSecond > 0
+      ? t('导出速度 {0} 帧/秒', stats.framesPerSecond.toFixed(stats.framesPerSecond < 1 ? 2 : 1)) : ''
+    $('videoEstimate').textContent = stats?.remainingMs > 0
+      ? t('预计还需 {0}', stamp(Math.ceil(stats.remainingMs / 1000))) : ''
+    if (!panel.open) {
+      toggle.dataset.progress = '1'
+      delete toggle._label.dataset.i18n
+      toggle._label.textContent = total ? `${percent}%` : '…'
+      toggle.title = [$('videoFrames').textContent, $('videoEstimate').textContent].filter(Boolean).join('  ')
+    }
+  }
+
+  function resetEncoding() {
+    clearTimeout(timer)
+    encoding = null
+    panelDismissedDuringExport = false
+    restoreToggleLabel()
+    toggle.title = noticeKey ? t(noticeKey) : ''
+    $('videoEncoding').hidden = true
+    $('videoCancel').hidden = true
+    $('videoProgress').textContent = ''
+    lock(false)
+  }
+
   function syncState() {
     if (disposed || reviewId) return
     $('videoStart').disabled = busy || !play?.running
@@ -189,7 +230,7 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
 
   function open() {
     if (panel.open || disposed) return
-    if (noticeKey === '回放视频已就绪') setNotice('')
+    if (!live && noticeKey) setNotice('')
     void play?.releaseInputs()
     if (!live && play?.running && !play.snapshot?.paused) {
       pausedPlayForPanel = true
@@ -201,7 +242,11 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
     focusTarget.focus?.({ preventScroll: true })
   }
 
-  const error = e => { $('videoError').textContent = t(e?.message || String(e)); open() }
+  function error(e) {
+    if (disposed) return
+    $('videoError').textContent = t(e?.message || String(e))
+    open()
+  }
   function lock(value) {
     busy = value
     syncState()
@@ -520,7 +565,9 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
       }))
     }
     const warnings = data.warnings?.length ? ' ' + data.warnings.map(w => t(w)).join(' ') : ''
-    $('videoInfo').textContent = `videoId: ${data.videoId}  ${Number(data.duration || 0).toFixed(2)} s  ${data.fps} FPS${warnings}`
+    const elapsed = data.exportStats?.elapsedMs
+    const timing = elapsed == null ? '' : '  ' + t('导出耗时 {0}', elapsed < 1000 ? `${elapsed} ms` : stamp(elapsed / 1000))
+    $('videoInfo').textContent = `videoId: ${data.videoId}  ${Number(data.duration || 0).toFixed(2)} s  ${data.fps} FPS${timing}${warnings}`
     renderHistoryClips()
     updatePosition()
   }
@@ -583,42 +630,33 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
   async function receive(status) {
     if (disposed) return
     if (status.status === 'encoding') {
-      encodingId = status.videoId
+      encoding = status
       lock(true); $('videoCancel').hidden = false
-      const pct = status.total > 0 ? Math.min(99, Math.floor(status.frames * 100 / status.total)) : 0
-      $('videoProgress').textContent = `${t('导出回放视频')}  ${status.frames} / ${status.total} (${pct}%)`
-      if (!panel.open) {
-        toggle.dataset.progress = '1'
-        delete toggle._label.dataset.i18n
-        toggle._label.textContent = `${pct}%`
-      }
+      renderEncoding()
       clearTimeout(timer)
       timer = setTimeout(task(async () => {
+        let next
         try {
-          const next = await call('status', { videoId: status.videoId })
-          if (encodingId === status.videoId) await receive(next)
+          next = await call('status', { videoId: status.videoId })
         } catch (e) {
-          if (encodingId === status.videoId) {
-            encodingId = null
-            panelDismissedDuringExport = false
-            $('videoCancel').hidden = true
-            restoreToggleLabel()
-            lock(false)
-            throw e
-          }
+          if (disposed || encoding !== status) return
+          resetEncoding()
+          throw e
         }
-      }), 500)
+        // receive() clears the active job before reporting an encoder error.
+        // Only a stale transport response may be ignored after cancellation.
+        if (encoding === status) await receive(next)
+      }), panel.open && !document.hidden ? 500 : 1500)
       return
     }
-    const wasEncoding = encodingId != null && encodingId === status.videoId
-    const autoOpen = !wasEncoding || !panelDismissedDuringExport || panel.open
-    encodingId = null
-    panelDismissedDuringExport = false
-    restoreToggleLabel()
-    $('videoCancel').hidden = true
-    lock(false)
-    $('videoProgress').textContent = ''
-    if (status.status === 'failed') throw new Error(t(status.error))
+    const autoOpen = !encoding || !panelDismissedDuringExport || panel.open
+    resetEncoding()
+    if (status.status === 'failed') {
+      if (autoOpen) throw new Error(t(status.error))
+      // Do not interrupt a resumed playtest with a modal error.
+      setNotice('回放导出失败，点录制查看')
+      return
+    }
     if (status.status !== 'ready') return
     if (current?.videoId === status.videoId) return notes()
     if (!status.bytes) {
@@ -657,13 +695,16 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
       open()
       return
     }
-    if (encodingId) {
+    if (encoding) {
       panelDismissedDuringExport = false
       restoreToggleLabel()
     }
     open()
     if (current?.localOnly && !play?.running) return
-    if (!busy) await receive(await call('status', { videoId: reviewId }))
+    if (!busy) {
+      const status = await call('status', { videoId: reviewId })
+      if (!busy) await receive(status)
+    }
   })
 
   function notifyParentVideoClosed() {
@@ -676,8 +717,9 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
   panel.onclose = () => {
     preview.pause()
     compareVideo?.pause()
-    if (encodingId) {
+    if (encoding) {
       panelDismissedDuringExport = true
+      renderEncoding()
     }
     if (!marking && pausedPlayForPanel) {
       pausedPlayForPanel = false
@@ -689,13 +731,14 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
   }
 
   $('videoCancel').onclick = task(async () => {
+    const videoId = encoding?.videoId
+    if (!videoId) return
     clearTimeout(timer)
-    const videoId = encodingId
-    encodingId = null
-    panelDismissedDuringExport = false
-    restoreToggleLabel()
-    try { await receive(await call('cancel', { videoId })) }
-    finally { lock(false); $('videoCancel').hidden = true }
+    encoding = null
+    $('videoCancel').hidden = true
+    try { await call('cancel', { videoId }) }
+    finally { if (!disposed) resetEncoding() }
+    if (!disposed) $('videoProgress').textContent = t('已取消导出')
   })
   $('videoExport').onclick = task(async () => {
     if (busy) return
@@ -703,12 +746,17 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
     lock(true)
     try {
       const saved = getCase?.({ exporting: true })
+      $('videoProgress').textContent = ''
+      encoding = { status: 'preparing' }
+      renderEncoding()
       const spec = saved || await api('saveCase', { driverId: play.driverId })
+      if (disposed) return
       if (spec.preempted) throw new Error(t('AI或其他进程开启了试玩，本试玩自动退出'))
       const status = await call('export', { ...options(), case: spec, fromPlay: !!play?.running })
+      if (disposed) return
       clearPreview()
       await receive(status)
-    } catch (e) { lock(false); throw e }
+    } catch (e) { if (!disposed) resetEncoding(); throw e }
   })
   $('videoMark').onclick = task(async () => {
     preview.pause()
@@ -753,6 +801,7 @@ export function mountVideoControls({ play, renderer, api, getCase, videoId: revi
   })
 
   const unsubscribeLocale = subscribeLocale(() => {
+    if (encoding) renderEncoding()
     if (noticeKey) {
       notice.textContent = t(noticeKey)
       toggle.title = t(noticeKey)

@@ -368,6 +368,20 @@ test('offline frames reuse tinted pixels only for the matching sprite, grid and 
   small.set('c', dot)
   assert.equal(small.get('a'), undefined)
   assert.equal(small.get('b'), dot)
+  const lane = createVideoTintCache(8, 1)
+  lane.beginFrame()
+  lane.set('a', dot)
+  for (let i = 0; i < 3; i++) {
+    lane.beginFrame()
+    lane.set('b', dot)
+    assert.equal(lane.get('a'), dot, 'a repeated scan should keep a warm entry')
+    assert.equal(lane.get('b'), undefined)
+  }
+  lane.beginFrame()
+  lane.beginFrame()
+  lane.set('b', dot)
+  assert.equal(lane.get('a'), undefined)
+  assert.equal(lane.get('b'), dot)
 })
 
 test('two stores share disk downloads, restart works offline, refresh and corruption regenerate', async t => {
