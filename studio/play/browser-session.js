@@ -46,7 +46,7 @@ function preferredFps() {
  * Worker semantics stay in studio/host/worker.js, including the single-driver
  * lease: a newer page or a tool that starts or steps play preempts this one.
  */
-export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError, onAudioStatus, onPreempted, audio,
+export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError, onAudioStatus, onPreempted, audio, frameObserver,
   audioMuted, isActive, isInputActive, keyInputEnabled = true, frameScheduler = defaultFrameScheduler(),
   driverId = newDriverId() } = {}) {
   const agentMuted = audioMuted ?? (typeof window !== 'undefined' && browserAudioMutedByDefault())
@@ -192,11 +192,15 @@ export function createPlaySession({ renderer, api, onSnapshot, onStatus, onError
     const current = generation
     frameInFlight = true
     try {
+      const observe = frameObserver?.()
+      const start = observe && performance.now()
       const next = await api('frame', sceneArgs({ dt }))
+      const received = observe && performance.now()
       if (current !== generation) return
       if (next?.preempted) return handlePreempted()
       leased = true
       await applyScene(next)
+      if (observe && current === generation) observe(next, received - start, performance.now() - received)
     } catch (error) {
       if (current === generation) failPlay(error)
     } finally {

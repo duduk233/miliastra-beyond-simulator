@@ -280,13 +280,15 @@ export class LuaRuntime {
     return root
   }
 
-  registerControlTree(spec, control) {
+  registerControlTree(spec, control, dynamic = false) {
     // Register the original tree first. A bound reference owns an ordinary
     // template instance already reachable by the host's initial OnStart.
     // Expansion happens once; reparenting or destroying that child is final.
     const refs = [], instances = []
     const register = c => {
       this.controlsById.set(c.Id, c)
+      if (dynamic) c._runtimeCreated = true
+      this.profile?.created(c)
       if (c.kind === 'container' && c.showCursor === true) this.cursorContainers.add(c)
       if (c.kind === 'reference' && !c.children.length && c.referencedPrefabIndex) refs.push(c)
     }
@@ -824,7 +826,7 @@ export class LuaRuntime {
     const spec = this.templates.get(Number(prefabIndex))
     if (!spec || !parent?.alive || parent._destroying) return null
     const control = this.attachTemplate(Number(prefabIndex), spec, parent)
-    this.registerControlTree(spec, control)
+    this.registerControlTree(spec, control, true)
     return control
   }
 
@@ -919,6 +921,7 @@ export class LuaRuntime {
       if (rootIndex >= 0) this.roots.splice(rootIndex, 1)
     }
     this.controlsById.delete(control.Id)
+    this.profile?.destroyed(control)
     if (this.focus === control) this.focus = null
     for (const tween of [...this.tweens]) {
       if (tween.object === control) tween.Kill(false)
@@ -1082,7 +1085,7 @@ export class LuaRuntime {
     lua.lua_pop(L, 1)
   }
 
-  method(fn, { allowWideIntegers = false } = {}) {
+  method(fn, { allowWideIntegers = false, write } = {}) {
     const rt = this
     return (LL) => {
       const obj = hostFromLua(LL, 1) || hostOf(lua.lua_touserdata(LL, 1))
@@ -1094,6 +1097,7 @@ export class LuaRuntime {
           throw new RangeError('argument exceeds the host safe integer range')
         }
         const ret = fn(obj, ...args)
+        if (write && ret !== false) rt.profile?.write(obj, write, LL.owner)
         if (ret === obj) {
           lua.lua_pushvalue(LL, 1)
           return 1
@@ -1168,7 +1172,7 @@ export class LuaRuntime {
 
   mtControl(L) {
     const booleanSetter = name => {
-      const apply = this.method((o, v) => o[name](v))
+      const apply = this.method((o, v) => o[name](v), { write: name })
       return LL => {
         if (!lua.lua_isboolean(LL, 2)) return lauxlib.luaL_error(LL,
           sl(`bad argument #2 to '${name}' (boolean expected, got %s)`), lauxlib.luaL_typename(LL, 2))
@@ -1178,12 +1182,12 @@ export class LuaRuntime {
     const vectorSetter = (name, count = 2) => this.method((o, ...args) => {
       if (args.length !== count || !args.every(Number.isFinite)) throw new Error(`${name} requires ${count} finite numbers`)
       o[name](...args)
-    })
+    }, { write: name })
     const fillSetter = (name, enumType) => this.method((o, direction, amount) => {
       if (direction?.EnumType !== enumType || !Number.isFinite(amount)) throw new Error(`${name} requires Enum.${enumType} and a number`)
       o[name](direction, amount)
-    })
-    const setSiblingIndex = this.method((o, i) => o.SetSiblingIndex(Math.max(0, Math.min(i, (o.parent?.children.length ?? 1) - 1))))
+    }, { write: name })
+    const setSiblingIndex = this.method((o, i) => o.SetSiblingIndex(Math.max(0, Math.min(i, (o.parent?.children.length ?? 1) - 1))), { write: 'SetSiblingIndex' })
     const methods = {
       GetChildren: this.method((o) => {
         // Lua enumerates increasing sibling indices, opposite the authoring tree.
@@ -1197,8 +1201,8 @@ export class LuaRuntime {
       SetVisible: booleanSetter('SetVisible'),
       GetSiblingIndex: this.method((o) => o.GetSiblingIndex()),
       SetSiblingIndex: LL => lua.lua_isinteger(LL, 2) ? setSiblingIndex(LL) : lauxlib.luaL_error(LL, sl('SetSiblingIndex requires an integer')),
-      SetAsFirstSibling: this.method((o) => o.SetAsFirstSibling()),
-      SetAsLastSibling: this.method((o) => o.SetAsLastSibling()),
+      SetAsFirstSibling: this.method((o) => o.SetAsFirstSibling(), { write: 'SetAsFirstSibling' }),
+      SetAsLastSibling: this.method((o) => o.SetAsLastSibling(), { write: 'SetAsLastSibling' }),
       GetAnchoredPosition: this.method((o) => o.GetAnchoredPosition()),
       SetAnchoredPosition: vectorSetter('SetAnchoredPosition'),
       GetSizeDelta: this.method((o) => o.GetSizeDelta()),
@@ -1233,30 +1237,30 @@ export class LuaRuntime {
       RemoveNavigationEventListener: this.method((o, t, fn) => o.RemoveNavigationEventListener(enumName(t), fn)),
       RemoveNavigationEventListeners: this.method((o, t) => o.RemoveNavigationEventListeners(enumName(t))),
       RemoveAllNavigationEventListeners: this.method((o) => o.RemoveAllNavigationEventListeners()),
-      SetControllerNavigation: this.method((o, d, m, t) => o.SetControllerNavigation(enumName(d), m, t)),
+      SetControllerNavigation: this.method((o, d, m, t) => o.SetControllerNavigation(enumName(d), m, t), { write: 'SetControllerNavigation' }),
       GetControllerNavigation: this.method((o, d) => o.GetControllerNavigation(enumName(d))),
       SetImage: this.method((o, s, id) => {
         if (s?.EnumType !== 'ImageSource' || !Number.isSafeInteger(id)) throw new Error('SetImage requires Enum.ImageSource and an integer')
         o.SetImage(s, id)
-      }),
+      }, { write: 'SetImage' }),
       SetSoftEdgeWidth: vectorSetter('SetSoftEdgeWidth'),
-      SetFillUnused: this.method((o) => o.SetFillUnused()),
+      SetFillUnused: this.method((o) => o.SetFillUnused(), { write: 'SetFillUnused' }),
       SetFillHorizontal: fillSetter('SetFillHorizontal', 'ImageFillHorizontalType'),
       SetFillVertical: fillSetter('SetFillVertical', 'ImageFillVerticalType'),
       SetFillRadial90: fillSetter('SetFillRadial90', 'ImageFillRadial90Type'),
       SetFillRadial180: fillSetter('SetFillRadial180', 'ImageFillRadialType'),
       SetFillRadial360: fillSetter('SetFillRadial360', 'ImageFillRadialType'),
-      PlayAnimation: this.method((o) => o.PlayAnimation()),
-      StopAnimation: this.method((o) => o.StopAnimation()),
+      PlayAnimation: this.method((o) => o.PlayAnimation(), { write: 'PlayAnimation' }),
+      StopAnimation: this.method((o) => o.StopAnimation(), { write: 'StopAnimation' }),
       RefreshItems: this.method((o, count, callback) => {
         this.retainLuaCallback(callback)
         try { o.RefreshItems(count, callback) } finally { this.unrefLuaCallback(callback) }
-      }),
+      }, { write: 'RefreshItems' }),
       GetItemIndex: this.method((o, control) => o.GetItemIndex(control)),
       GetItemSize: this.method((o) => o.GetItemSize()),
       GetItemSpacing: this.method((o) => o.GetItemSpacing()),
       GetPadding: this.method((o) => o.GetPadding()),
-      ScrollToItemAt: this.method((o, index, align) => o.ScrollToItemAt(index, align)),
+      ScrollToItemAt: this.method((o, index, align) => o.ScrollToItemAt(index, align), { write: 'ScrollToItemAt' }),
       GetContentLength: this.method((o) => new LuaFloat(o.GetContentLength())),
     }
     this.mtIndexNewindex(
@@ -1305,6 +1309,7 @@ export class LuaRuntime {
           if (typeof obj.markPlayDirty === 'function') {
             obj.markPlayDirty(DEEP_DIRTY_FIELDS.has(key))
           }
+          this.profile?.write(obj, key, LL.owner)
           return
         }
         throw new Error(`cannot set ${key}, no such field`)
@@ -1718,7 +1723,11 @@ export class LuaRuntime {
       if (!s.alive || (s.object && !s.object.activeInHierarchy)) continue
       if (phaseName === 'OnUpdate' && (!s.enabled || !s.updateEnabled)) continue
       const L = this.bindScriptEnv(s)
-      if (L) this.callGlobal(L, phaseName, dt)
+      if (L) {
+        const start = this.profile && performance.now()
+        this.callGlobal(L, phaseName, dt)
+        if (this.profile) this.profile.luaMs += performance.now() - start
+      }
     }
   }
 
@@ -1869,6 +1878,7 @@ export class LuaRuntime {
   }
 
   destroy() {
+    this.profile = null
     for (const root of this.roots.slice()) this.destroyControl(root)
     for (const script of this.mountedScripts.slice()) this.unmountScript(script)
     this.lifecyclePhase = 'idle'

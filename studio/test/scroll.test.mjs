@@ -190,6 +190,25 @@ test('GRID74: viewport-dependent pool, adjacent rebind, refresh reset and empty 
   assert.equal(g.GetContentLength(),27)
 })
 
+test('profiling distinguishes grid pool reuse from construction and does not rebind on read', t => {
+  const { control, session } = gridFixture(t, verticalGrid)
+  control.SetSizeDelta(230, 126)
+  const bound = []
+  control.RefreshItems(40, (_, index) => bound.push(index))
+  const read = profile => playSnapshot(session, { profile }).profile.sample
+  assert.equal(read({ op: 'start' }).dynamic, 6)
+  assert.deepEqual(bound.splice(0), [0, 1, 2])
+  control.ScrollToItemAt(8, 'Top')
+  stepPlay(session, 0)
+  const next = read({})
+  assert.deepEqual([next.created, next.dynamic, next.destroyed, next.gridReuses], [0, 6, 0, 3])
+  assert.deepEqual(bound.splice(0), [8, 9, 10])
+  control.RefreshItems(0, () => {})
+  stepPlay(session, 0)
+  assert.equal(read({}).destroyed, 6)
+  assert.deepEqual(bound, [])
+})
+
 test('grid refresh uses Lua callback/control/index, zero-based indexes, reuse, size getters and programmatic scrolling', t => {
   const { runtime, control, session } = gridFixture(t)
   const firstItem = control._gridItems[0]

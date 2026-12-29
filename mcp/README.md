@@ -65,7 +65,7 @@ npm install -g beyond-simulator-mcp
 - `qxqy_script_sync`
 - `qxqy_studio_import` / `qxqy_studio_export`
 - `qxqy_server_logic_get` / `qxqy_server_logic_patch` / `qxqy_server_logic_test`
-- `qxqy_studio_play`
+- `qxqy_studio_play`：`get` 单独传 `args.profile` 可[分析控件数、写入和耗时](../studio/docs/play-profile.md)。
 - `qxqy_studio_ui_screenshot` / `qxqy_studio_play_screenshot`
 - `qxqy_studio_play_annotate`：[AI 双向批注](../studio/docs/play-annotation.md#ai-双向批注)。`inspect:true` 截图后用 `captureId` 展示批注，把 Web 链接发给用户，按 `reviewId` 读取用户保存的批注。
 - `qxqy_studio_play` 的 `video` 动作：[录制、用例导出和时间点批注](../studio/docs/play-video.md#ai-操作)。`save` 可离线写 WebM；`show` 需要同工作区 Web，返回可发给用户的链接。新录像要求 Web 的 `videoLayoutVersion` 至少为 2。若旧版不能读取，先保存草稿再更新并重启宿主，本地仍可 `save`、`frame`。

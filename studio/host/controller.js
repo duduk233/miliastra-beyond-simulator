@@ -476,6 +476,9 @@ export class SimulatorController {
 
   async play(action, args = {}, signal) {
     if (signal?.aborted) throw abortError()
+    // Reject profile commands on the wrong action before it can replace the
+    // Worker, terminate a recording or change the driving page.
+    if (args.profile !== undefined && action !== 'get') throw new Error('Use profile only with action get')
     // Once posted, a page disconnect cannot undo these Worker operations. We
     // still need the response to distinguish a takeover from a rejected call
     // before changing the recording, FPS or player saves.

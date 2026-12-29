@@ -48,6 +48,11 @@ const KIND_RW = {
   animation: ['animationId', 'playSoundEffect', 'layer'],
   fullscreen: ['animationId', 'playSoundEffect'],
 }
+// Compare stored state without invoking computed getters (notably grid metrics).
+const profileFields = Object.fromEntries(Object.entries(KIND_RW).map(([kind, fields]) =>
+  [kind, Object.freeze(fields.map(k => k === 'scrollProgress' ? '_scrollProgress' : k))]))
+export function profileKindFields(kind) { return profileFields[kind] || [] }
+
 const BASE_METHODS = [
   'GetChildren', 'GetChild', 'FindChild',
   'SetActive', 'SetVisible',
@@ -279,6 +284,8 @@ export class Control {
   }
 
   markPlayDirty(deep = false) {
+    // A scene read can consume _playDirty before the next profile sample.
+    this.runtime?.profile?.invalidate(this)
     this._playDirty = true
     if (deep) this._playDeepDirty = true
     for (let parent = this._parent; parent; parent = parent._parent) {
@@ -733,7 +740,9 @@ export class Control {
       this._gridItems = kept
       for (let i = 0; i < kept.length; i++) {
         if (!kept[i]) {
-          const item = pool.shift() || this.runtime.instantiate(this.itemPrefabIndex, this, this.runtime.lifecyclePhase)
+          const reused = pool.shift()
+          const item = reused || this.runtime.instantiate(this.itemPrefabIndex, this, this.runtime.lifecyclePhase)
+          if (reused && this.runtime.profile) this.runtime.profile.gridReuses++
           if (!item) throw new Error('RefreshItems: could not instantiate item')
           kept[i] = item
           item.SetActive(true)

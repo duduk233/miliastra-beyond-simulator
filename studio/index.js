@@ -1253,7 +1253,7 @@ export function createStudio(seed, options = {}) {
       ...(options.controlIds !== undefined || options.controlNames !== undefined ? { controls: [] } : {}) })
     const snap = playSnapshot(play, options)
     snap.running = true
-    if (options.logsOnly) return snap
+    if (options.logsOnly || options.profile) return snap
     snap.logs = filterLogs(snap.logs)
     snap.serverLogs = filterLogs(snap.server?.logs || [])
     snap.serverVars = listServerVars(snap.server, snap.playerCount || 1)
@@ -1497,6 +1497,9 @@ export function createStudio(seed, options = {}) {
     playSetCanvas,
     playSetView,
     playGet,
+    releasePlayProfile(owner) {
+      for (const rt of play?.runtimes || []) if (rt.profile?.owner === owner) rt.profile = null
+    },
     playRefreshAssets,
     playStatus,
     playStep,

@@ -3,6 +3,7 @@ import { createServer, luaValueFromJson, luaValueToJson, normalizePlayerCount, n
 import { compileProject } from './compile.js'
 import { BUTTON_STATE_KEYS, buttonStateVisibility, PAINT_KINDS } from '../ui/visual-rules.js'
 import { paintGeometry, scrollInfo } from './paint-geometry.js'
+import { PlayProfile } from './profile.js'
 import { assertLosslessJson } from '../json.js'
 import { CANVAS_PRESETS, imagePrimitive } from '../constants.js'
 import {
@@ -762,11 +763,26 @@ function sceneView(session, sceneRev) {
 }
 
 export function playSnapshot(session, options = {}) {
-  validatePlayObservation(options)
+  validatePlayObservation(options, true)
   const { inspect, probe, outlines, logLimit, view, paint, sceneRev, sceneSessionId,
     compact, logsOnly, controlIds, controlNames, firstPerName } = options
   const rt = session.runtime
   const count = Number.isInteger(logLimit) ? Math.max(1, Math.min(logLimit, 1000)) : 100
+  if (options.profile) {
+    const { profile, profileOwner = null } = options
+    session.audioSessionId ||= randomUUID()
+    if ((profile.sessionId != null && profile.sessionId !== session.audioSessionId) ||
+        (profile.player != null && profile.player !== session.viewPlayerIndex)) throw new Error('Profile session or player changed')
+    const owner = rt.profile?.owner
+    const writable = !rt.profile || owner === profileOwner
+    if (profile.op === 'start' && writable) rt.profile = new PlayProfile(rt, profileOwner, snapshotRect)
+    if (profile.op === 'stop' && writable) rt.profile = null
+    const capture = rt.profile ?? (profile.op === 'snapshot' ? new PlayProfile(rt, null, snapshotRect) : null)
+    return { sessionId: session.audioSessionId, viewPlayerIndex: session.viewPlayerIndex || 1, playerCount: session.playerCount || 1,
+      canvasId: session.compiled?.canvasId || '', canvasWidth: rt.canvasWidth, canvasHeight: rt.canvasHeight, frame: rt.clock.frame,
+      time: rt.clock.time, paused: !!session.debugPaused, writable,
+      profile: capture ? { ...capture.report(profile), enabled: !!rt.profile } : { enabled: false } }
+  }
   const clientLogs = () => (compact ? rt.logs.slice(-count) : rt.logs)
     .map(l => ({ source: 'client', level: l.level, text: l.text, time: l.time }))
   const targeted = controlIds !== undefined || controlNames !== undefined
@@ -839,7 +855,11 @@ export function playSnapshot(session, options = {}) {
     }
     if (paint) payload.paint = paintList(session, boxes)
   }
-  if (view) payload.scene = sceneView(session, sceneSessionId && sceneSessionId !== session.audioSessionId ? undefined : sceneRev)
+  if (view) {
+    const start = rt.profile && performance.now()
+    payload.scene = sceneView(session, sceneSessionId && sceneSessionId !== session.audioSessionId ? undefined : sceneRev)
+    if (rt.profile) rt.profile.samples.at(-1).sceneMs ??= performance.now() - start
+  }
   // payload 全部由本次调用新建（无共享可变对象），只做无损校验，不再 parse/stringify 克隆。
   assertLosslessJson(payload)
   return payload
@@ -882,6 +902,7 @@ export function uiVfxSnapshot(session) {
 
 export function stepPlay(session, dt = 1 / 30) {
   const runtimes = session.runtimes || (session.runtime ? [session.runtime] : [])
+  const start = runtimes.some(rt => rt.profile) ? performance.now() : null
   for (const [index, rt] of runtimes.entries()) {
     rt.step(dt)
     refreshStationaryPointer(session.views?.[index] ?? session)
@@ -893,6 +914,10 @@ export function stepPlay(session, dt = 1 / 30) {
   // A shared clock advances once for all players. Also retain the actual
   // prefix during replay, when user event recording is temporarily disabled.
   session.history?.updateDts?.push(dt)
+  if (start !== null) {
+    const elapsed = performance.now() - start
+    for (const rt of runtimes) rt.profile?.sample(elapsed)
+  }
 }
 
 export function injectPlayKey(session, typeName) {

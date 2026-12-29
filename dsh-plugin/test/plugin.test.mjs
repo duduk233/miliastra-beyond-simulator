@@ -34,6 +34,16 @@ test('a PTC-style eval host can start and stop play through the bundled DSH tool
       assert.equal(state.update, 0);
       assert.equal(state.cursor.capture.id, state.cursor.downId);
       assert.equal((await play('saveCase')).events.length, 1);
+      const profile = op => play('get', { profile: { op } });
+      const initial = await profile('start');
+      assert.equal(initial.profile.latest, 0);
+      assert.ok(initial.profile.sample.total > 0);
+      const clip = await play('video', { op: 'export', case: { events: [] }, duration: .05, audio: false, wait: true });
+      assert.equal(clip.status, 'ready', clip.error);
+      assert.equal(clip.exportStats.remainingMs, 0);
+      assert.deepEqual((await profile('read')).profile.sample, initial.profile.sample);
+      assert.equal((await profile('stop')).profile.enabled, false);
+      assert.equal((await play('get', { inspect: true })).cursor.capture.id, state.cursor.capture.id);
       assert.equal((await play('stop')).running, false);
     } finally { await Promise.all(effects.map(dispose => dispose?.())); }
   `

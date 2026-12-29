@@ -37,6 +37,7 @@
 ```
 qxqy_studio_play { "action": "start", "args": {} }
 qxqy_studio_play { "action": "get" }          ← 日志 / 时间 / 历史；默认不含运行树
+qxqy_studio_play { "action": "get", "args": { "profile": { "op": "snapshot", "summary": false } } }  ← 单次统计实例和同屏图片，读 profile.sample
 qxqy_studio_play { "action": "get", "args": { "inspect": true } }  ← 按需拉完整运行树
 qxqy_studio_play { "action": "pointer", "args": { "type": "click", "x": 800, "y": 450 } }
 qxqy_studio_play_screenshot {}                    ← Host 按试玩页同一套 scene 树渲染当前试玩帧 PNG，无需打开试玩页
@@ -234,6 +235,7 @@ qxqy_studio_play { "action": "serverSend", "args": { "target": "PlayerSelf", "na
 `qxqy_studio_play` 动作：
 
 - `start`（重建运行时，可带 `canvasId`、`playerCount` 1–16、`recordUpdates`）、`device`（按 `args.canvasId` 重建）、`fps`、`view`（按 `args.playerIndex` 切换视角）、`get`、`step`（`dt` 秒）、`pause/resume`、`stop`。
+- [性能分析](../studio/docs/play-profile.md)用 `get` 单独传 `args.profile`。只查数量用 `op:"snapshot"`。查刷新峰值时 `op:"start"` 开启深度采样，推进后用 `op:"read",group:"subtree"` 查 `dirtyImages`、`writes` 与 `changed`，结束用 `op:"stop"` 释放。`writable:false` 时只能读对方的采样。深度采样会拖慢试玩，计时只反映模拟器。
 - 已 `start` 后用 `pointer` 传逻辑画布 `x/y` 与 `type`：`move/down/up/click` 按坐标操作；`wheel` 带 `deltaX/deltaY`；`cancel` 结束捕获，可能有 Up、EndDrag，没有 Click；`recenter` 只在光标锁定或等待回中时复演系统位置。`down/up/click` 可传 `primaryAction:true` 先触发普通攻击，默认关闭。动作与光标需跨更新时独立发 `key`（`key` 或 `typeName`），避免重复触发。按名 `click` 不检查该点是否有遮挡。
 - `serverGet/serverSet/serverSend`、`history/saveCase/runCase`（可带 `canvasId` 和 `playerCount`）、`video`（`op`: `start/pause/resume/stop/export/status/save/show/frame/annotate/get/diff/cancel`）。`stop/export/status` 支持 `wait:true` 限时等待；仍为 `encoding` 时读 `frames/total` 和 `exportStats`，`remainingMs` 在样本不足时为 `null`。导出默认标记失败断言，可用 `markAsserts:false` 跳过。
 

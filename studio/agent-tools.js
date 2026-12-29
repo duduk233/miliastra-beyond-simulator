@@ -193,7 +193,7 @@ export function agentTools(host) {
     },
     {
       name: 'qxqy_studio_play',
-      description: `控制当前工程的 Lua 试玩、录制、回放视频、时间点批注与回归对比。start 默认 ${mcp ? 'manual' : 'realtime'} 时钟；manual 仅 step 或回放推进时间。画布坐标默认左下角原点（x 向右、y 向上）；pointer 传 origin:"top-left" 可翻转 Y。高倍率截图先将两轴像素除以 scale。video 的 stop/export/status 传 wait:true（或 waitMs）可限时等待编码，encoding 时查 frames/total 和 exportStats；frame 支持 compact:true 过滤隐藏节点并省略 scene 以节省 Token、includeImage:true 返回该时间点的合成批注图；op:"diff" 对比 baseVideoId 与 videoId 在指定 at 或批注时间点的控件差异。`,
+      description: `控制当前工程的 Lua 试玩、性能分析、录制、回放视频、时间点批注与回归对比。start 默认 ${mcp ? 'manual' : 'realtime'} 时钟；manual 仅 step 或回放推进时间。画布坐标默认左下角原点（x 向右、y 向上）；pointer 传 origin:"top-left" 可翻转 Y。高倍率截图先将两轴像素除以 scale。get 单独传 profile 可统计控件和同屏图片。video 的 stop/export/status 传 wait:true（或 waitMs）可限时等待编码，encoding 时查 frames/total 和 exportStats；frame 支持 compact:true 过滤隐藏节点并省略 scene 以节省 Token、includeImage:true 返回该时间点的合成批注图；op:"diff" 对比 baseVideoId 与 videoId 在指定 at 或批注时间点的控件差异。`,
       inputSchema: {
         ...project({
           action: {
@@ -205,6 +205,12 @@ export function agentTools(host) {
             description: 'pointer 用 type/x/y（可选 origin:"top-left"|"bottom-left"）。key 用 key 或 typeName。step 用 dt（秒），省略推进一帧。start/device 可传 canvasId、clockMode（manual|realtime）、muteAudio（默认 true）。start/device/fps 可传 fps（30|60）。start 可传 playerCount（1–16）。get/start 可传 inspect:true、outlines:true、probe:{x,y}。view 用 playerIndex。serverSet 用 entityType/name/value，serverSend 用 name/params/target，runCase 用 case。video 用 op:start/pause/resume/stop 按试玩时间录制，或 op:export + case + duration(秒，最多300)；stop/export/status 可传 wait:true 或 waitMs 直接等待就绪；ready 后 save 写工作区 WebM，show 打开可批注页面，frame + at(秒) 读控件（可选 compact:true、includeImage:true），annotate + at + revision + annotations(0–100条) 更新时间点，get 读全部批注，diff + baseVideoId + videoId(+可选 at) 对比回归差异，cancel 释放。',
             additionalProperties: true,
             properties: {
+              profile: { type: 'object', description: 'action:get 单独传 profile。snapshot 单次统计，start 清空并连续深度采样，read 查询，stop 释放。控件按当前玩家统计，更新墙钟含所有玩家。深度采样有额外开销。writable:false 时只读。', properties: {
+                op: { type: 'string', enum: ['snapshot', 'start', 'read', 'stop'] }, frame: { type: 'integer', minimum: 0 },
+                group: { type: 'string', enum: ['parent', 'subtree', 'type', 'script', 'resource', 'all'], description: '默认按直接父级。subtree 含自身与全部后代，嵌套子树有重叠。排行保留最近 60 帧。' },
+                history: { type: 'integer', minimum: 0, maximum: 300 }, summary: { type: 'boolean', description: 'false 省略统计和趋势。' },
+                budgetMs: { type: 'number', exclusiveMinimum: 0, description: '慢更新阈值，默认 1000/60 毫秒。' },
+              } },
               op: { type: 'string', enum: ['start', 'pause', 'resume', 'stop', 'export', 'status', 'save', 'show', 'frame', 'annotate', 'get', 'diff', 'cancel'], description: 'action:"video" 的子操作。' },
               videoId: { type: 'string', description: 'stop 或 export 返回的视频 ID。' },
               baseVideoId: { type: 'string', description: 'video op:"diff" 的基准视频 ID。' },

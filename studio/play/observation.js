@@ -2,6 +2,7 @@
 // Never include input, player data or a full startup archive in that read.
 export function observeOptions(args = {}) {
   return {
+    ...(args.profile ? { profile: args.profile, profileOwner: args.driverId == null ? null : String(args.driverId) } : {}),
     ...(args.inspect ? { inspect: true } : {}),
     ...(args.logsOnly ? { logsOnly: true } : {}),
     ...(args.controlIds !== undefined ? { controlIds: args.controlIds } : {}),
@@ -42,7 +43,17 @@ export function validateProbePoint(x, y) {
 
 // An observation can accompany a mutating request. Check it before changing
 // the driver, playing input or preparing scroll bindings for the snapshot.
-export function validatePlayObservation({ logsOnly, inspect, view, paint, probe, controlIds, controlNames }) {
+export function validatePlayObservation({ logsOnly, inspect, view, paint, probe, controlIds, controlNames, profile, light, outlines, videoId }, allowProfile = false) {
+  if (profile !== undefined) {
+    if (!allowProfile || !profile || typeof profile !== 'object' || Array.isArray(profile) ||
+        light || logsOnly || inspect || outlines || view || paint || probe || videoId || controlIds !== undefined || controlNames !== undefined ||
+        (profile.op !== undefined && !['snapshot', 'start', 'read', 'stop'].includes(profile.op)) ||
+        (profile.group !== undefined && !['all', 'type', 'parent', 'subtree', 'resource', 'script'].includes(profile.group)) ||
+        (profile.history !== undefined && (!Number.isSafeInteger(profile.history) || profile.history < 0 || profile.history > 300)) ||
+        (profile.frame !== undefined && (!Number.isSafeInteger(profile.frame) || profile.frame < 0)) ||
+        (profile.budgetMs !== undefined && (!Number.isFinite(profile.budgetMs) || profile.budgetMs <= 0)) ||
+        (profile.summary !== undefined && typeof profile.summary !== 'boolean')) throw new Error('Invalid profile observation; use get separately, history 0..300')
+  }
   if (logsOnly && (inspect || controlIds !== undefined || controlNames !== undefined || view || paint || probe)) {
     throw new Error('logsOnly cannot be combined with control or scene observation')
   }

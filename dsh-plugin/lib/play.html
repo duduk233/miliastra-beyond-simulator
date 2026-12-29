@@ -180,7 +180,29 @@
       .anno-toolbar{flex-wrap:nowrap;padding:6px 8px}.anno-tool{height:30px;padding:0 9px}
       .anno-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(140px,35vh)}.anno-side{border-left:0;border-top:1px solid var(--line)}.anno-list{max-height:15vh}.anno-stage-wrap{padding:12px}
     }
-    #inspectToggle,#probePanel button,.log-panel select,.log-panel input{color:var(--text);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit}
+    #profileToggle,#profilePanel :is(button,input,select),#inspectToggle,#probePanel button,.log-panel select,.log-panel input{color:var(--text);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit}
+    #profileToggle[aria-pressed=true],#profilePanel button:hover{color:var(--blue);border-color:var(--blue)}
+    #profilePanel{position:absolute;inset:0 0 0 auto;width:min(415px,48%);overflow:auto;background:var(--panel);border-left:1px solid var(--line);z-index:4;padding:0 12px 14px;font-size:12px;font-variant-numeric:tabular-nums}
+    #profilePanel header,.pf-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+    #profilePanel header{position:sticky;top:0;background:var(--panel);padding:10px 0;z-index:1;border-bottom:1px solid var(--line)}
+    #profileSelection{color:var(--blue);font-weight:600;white-space:nowrap}
+    #profilePanel .pf-tools span{margin-right:auto;color:var(--muted)}#profilePanel .pf-table{overflow-x:auto;white-space:nowrap}
+    #profilePanel #profileBrowser{white-space:pre-line}#profilePanel button:disabled{opacity:.55;cursor:default}
+    #profilePanel :is(button,select):not(:disabled),#profileToggle{cursor:pointer}
+    #profilePanel dl{display:grid;grid-template-columns:1fr auto;align-items:center;font-size:13px;margin:10px 0}
+    #profilePanel :is(dt,dd){padding:7px 8px;border-bottom:1px solid var(--line);margin:0}#profilePanel dd{text-align:right;font-weight:600}
+    #profilePanel dl :nth-child(-n+4){background:var(--blue-soft);color:var(--text)}#profilePanel dl dd:nth-child(-n+4){color:var(--green)}
+    #profilePanel strong{margin-right:auto;font-size:14px}#profilePanel p{margin:8px 0;color:var(--muted)}#profilePanel #profileError{color:var(--amber)}
+    #profilePanel input{flex:1;min-width:70px;accent-color:var(--blue)}#profilePanel canvas{display:block;width:100%;height:54px;background:var(--input);margin:6px 0}
+    #profilePanel table{width:100%;border-collapse:collapse;text-align:right;margin:6px 0 12px}#profilePanel :is(th,td){font-weight:inherit;padding:4px 2px;border-bottom:1px solid var(--line)}
+    #profilePanel th:first-child{text-align:left}#profilePanel tr:first-child{color:var(--muted)}#profilePanel td:nth-child(2){color:var(--green)}
+    #profilePanel details{border-top:1px solid var(--line);padding:5px 0;overflow-wrap:anywhere}#profilePanel summary{cursor:pointer;padding:3px 0}#profilePanel details button{margin:2px}
+    .status-left{flex-wrap:wrap}.status #fpsSel,.status-left button{flex:none}
+    @media(min-width:801px) and (max-width:1160px){
+      .status #viewMode{display:none}.status #annotate{height:32px;padding:0 12px}
+      .status #annotate span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    }
+    @media(max-width:800px){#profilePanel{inset:auto 0 0;width:auto;height:62%;border-top:1px solid var(--line);border-left:0;font-size:11px}}
     #inspectToggle[aria-pressed=true],#probePanel button:hover,#probePanel button[aria-current=true]{color:var(--blue);border-color:var(--blue)}
     #probePanel{position:absolute;inset:0 0 0 auto;width:min(330px,42%);background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:12px;font-size:12px;z-index:4}
     #probeTitle,#probeCursor,#probePointer{overflow-wrap:anywhere}#probeCursor,#probePointer{margin:6px 0;color:var(--muted);line-height:1.5}#probeCursor[data-enabled=false]{color:var(--amber)}
@@ -322,7 +344,7 @@
     </section>
   </dialog>
   <script type="module">
-      import { MAX_PLAYERS, PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand, openPlayAnnotation, watchTheme, themeSelect, mountCaseControls, mountVideoControls, inspectionLabel, mountImageInspection } from '/qxqy-simulator/play-renderer.js'
+      import { MAX_PLAYERS, PixiPlayRenderer, createPlaySession, loadBrowserFont, t, getLocale, localizePage, subscribeLocale, loadSystemLanguage, applyPageBrand, openPlayAnnotation, watchTheme, themeSelect, mountCaseControls, mountVideoControls, inspectionLabel, mountImageInspection, mountProfile } from '/qxqy-simulator/play-renderer.js'
 
     (() => {
       'use strict'
@@ -545,7 +567,7 @@
         fittedCanvas = key
         // Account for responsive panel placement on every resize. Otherwise
         // flex can shrink just the width, leaving a stale margin and a warped UI.
-        const panel = inspecting ? $('probePanel') : null
+        const panel = inspecting ? $('probePanel') : $('profilePanel')?.hidden === false ? $('profilePanel') : null
         const below = panel && panel.offsetWidth === workspace.clientWidth
         const right = below ? 0 : panel?.offsetWidth || 0
         const bottom = below ? panel.offsetHeight : 0
@@ -652,6 +674,7 @@
       }
 
       async function renderChrome(next) {
+        profiler.sync(next)
         video.presented(next)
         $('fatal').classList.add('hidden')
         fitStage()
@@ -692,6 +715,7 @@
       // Another page or the AI took over the same play session: leave it running.
       function showPreempted() {
         if (closing) return
+        profiler.reset()
         closeInspector(false)
         void video.finish()
         stopped = true
@@ -707,6 +731,7 @@
         renderer,
         api,
         onSnapshot: renderChrome,
+        frameObserver: () => profiler.observe(),
         onStatus: applyStatus,
         onError: showError,
         onPreempted: showPreempted,
@@ -1013,9 +1038,20 @@
         fitStage(true)
         if (resume && resumeAfterInspect && play.running) void play.act('resume')
       }
+      const profiler = mountProfile({ after: inspectToggle, workspace, play, renderer, api, focusStage, fit: () => fitStage(true),
+        open() { setView('play'); closeInspector(false) },
+        async jump(id, key) {
+          if (!play.snapshot.paused) await play.act('pause')
+          await inspectToggle.onclick()
+          if (!inspectedFrame || key !== `${inspectedFrame.audio.sessionId}/${inspectedFrame.viewPlayerIndex}`) return
+          if (nodes.has(id)) showNode(id, nodes.get(id).node.outline, false)
+          else $('probeDetails').textContent = t('#{0} 已不在当前运行树', id)
+        },
+      })
       inspectToggle.onclick = async () => {
         if (inspecting) return closeInspector()
         if (!play.running || annotationOpen) return
+        if (!$('profilePanel').hidden && !await profiler.close()) return
         setView('play')
         inspecting = true
         const version = ++probeVersion
@@ -1143,6 +1179,7 @@
         closeInspector(false)
         await video.finish()
         try { await play.stop() } catch (error) { showError(error); return }
+        profiler.reset()
         setStateDisplay('■ 试玩已结束，可重新开始或返回编辑', '')
         $('pause').disabled = true
         $('step').disabled = true
@@ -1212,6 +1249,7 @@
         finally { select.disabled = false }
       })
       function quiesce() {
+        void profiler.close()
         closing = true
         document.querySelector('.app').inert = true
         play.reset()
@@ -1252,6 +1290,12 @@
           annotationSession?.close()
           return
         }
+        if (event.key === 'Escape' && !$('profilePanel').hidden && !$('videoPanel').open && !workspace.classList.contains('hidden')) {
+          event.preventDefault()
+          void profiler.close()
+          focusStage()
+          return
+        }
         if (embedded && event.key === 'Escape') { event.preventDefault(); requestEmbeddedClose() }
       })
       $('close').addEventListener('click', async () => {
@@ -1276,6 +1320,7 @@
       const stageResize = new ResizeObserver(() => { if (workspace.clientWidth) fitStage(true) })
       stageResize.observe(workspace)
       addEventListener('pagehide', () => {
+        profiler.dispose()
         video.dispose()
         stageResize.disconnect()
         closing = true

@@ -77,6 +77,7 @@ function releaseLease() {
 }
 
 function revokeDriver() {
+  if (lease.owner != null) studio?.releasePlayProfile(lease.owner)
   releaseLease()
   lease.owner = null
 }
@@ -173,8 +174,8 @@ const snapshotActions = new Set(['get', 'fps', 'step', 'pointer', 'key', 'click'
 function run(action, args = {}) {
   // The ownership check has already rejected stale pages. Validate before
   // touching held input or the clock; light responses only return status.
-  if (action === 'start' || action === 'attach' || action === 'frame' || action === 'device' ||
-      (!args.light && snapshotActions.has(action))) validatePlayObservation(args)
+  if (args.profile !== undefined || action === 'start' || action === 'attach' || action === 'frame' || action === 'device' ||
+      (!args.light && snapshotActions.has(action))) validatePlayObservation(args, action === 'get')
   if (action === 'start') {
     const requestedMode = args.clockMode ?? 'realtime'
     if (requestedMode !== 'manual' && requestedMode !== 'realtime') throw new Error('clockMode must be manual or realtime')
@@ -210,7 +211,10 @@ function run(action, args = {}) {
   if (action === 'attach') {
     if (args.driverId == null) throw new Error('attach requires driverId')
     tickClock()
-    if (String(args.driverId) !== lease.owner) releasePageInputs()
+    if (String(args.driverId) !== lease.owner) {
+      if (lease.owner != null) studio.releasePlayProfile(lease.owner)
+      releasePageInputs()
+    }
     lease = { owner: String(args.driverId), active: true, lastSeen: 0 }
     return studio.playGet(observeOptions(args))
   }
@@ -287,6 +291,7 @@ function run(action, args = {}) {
   if (action === 'view') {
     const { playerCount, viewPlayerIndex } = studio.playStatus()
     const next = normalizePlayerIndex(args.playerIndex ?? args.viewPlayerIndex, playerCount)
+    if (next !== viewPlayerIndex && lease.owner != null) studio.releasePlayProfile(lease.owner)
     if (next !== viewPlayerIndex && (pagePress || pageKeyUps.size)) {
       releasePageInputs()
       // A tool switching seats mid-gesture cannot let that page's late DOM
